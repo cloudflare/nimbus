@@ -3,4 +3,4 @@
 "@cloudflare/create-nimbus-docs": patch
 ---
 
-- A scalar union option's description renders as Markdown, like a field's, instead of showing its backticks and links as text.
+- An inline scalar union option's description renders as Markdown, like a field's, instead of showing its backticks and links as text.
