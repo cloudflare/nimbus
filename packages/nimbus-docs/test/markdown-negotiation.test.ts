@@ -158,6 +158,7 @@ test(`on server output a prerendered 404 builds without reading request headers 
   await site.write("src/pages/404.astro", "---\nexport const prerender = true;\n---\n<html><body>Not here</body></html>");
   await site.write("server-entry.mjs", 'import { createApp } from "astro/app/entrypoint";\nexport const app = createApp();\n');
   const log: string[] = [];
+  let staticHeaders: Map<string, { headers: Headers }> | undefined;
   const writes = { out: process.stdout.write, err: process.stderr.write };
   const previousNodeEnv = process.env.NODE_ENV;
   process.env.NODE_ENV = nodeEnv;
@@ -169,13 +170,30 @@ test(`on server output a prerendered 404 builds without reading request headers 
       ...site.config,
       logLevel: "warn",
       output: "server",
-      adapter: testAdapter(path.join(site.root, "server-entry.mjs")),
+      adapter: {
+        name: "test:headers",
+        hooks: {
+          "astro:config:done": ({ setAdapter }) =>
+            setAdapter({
+              name: "test:headers",
+              entrypointResolution: "auto",
+              serverEntrypoint: path.join(site.root, "server-entry.mjs"),
+              supportedAstroFeatures: { serverOutput: "stable" },
+              adapterFeatures: { staticHeaders: true },
+            }),
+          "astro:build:generated": ({ routeToHeaders }) => {
+            staticHeaders = routeToHeaders;
+          },
+        },
+      },
       build: { client: path.join(site.root, "dist"), server: path.join(site.root, ".server") },
     });
     process.stdout.write = writes.out;
     process.stderr.write = writes.err;
     assert.match(await site.read("dist/404.html"), /Not here/);
     assert.doesNotMatch(log.join(""), /Astro\.request\.headers/);
+    const notFound = [...(staticHeaders ?? new Map())].find(([pathname]) => /\/404\/?$/.test(pathname))?.[1];
+    assert.match(notFound?.headers.get("Vary") ?? "", /Accept/, "the built 404 keeps its Vary header");
   } finally {
     process.stdout.write = writes.out;
     process.stderr.write = writes.err;
@@ -186,7 +204,7 @@ test(`on server output a prerendered 404 builds without reading request headers 
 });
 }
 
-test("in dev a prerendered 404 still answers Markdown when Markdown is preferred", async () => {
+test("in dev a missing page negotiates through the request-rendered route, and the prerendered 404 itself stays HTML without reading headers", async () => {
   const site = await fixture("---\ntitle: Root entry\n---\nHome body.", "docs", false, undefined, {
     rendering: { default: "request" },
   });
@@ -195,7 +213,8 @@ test("in dev a prerendered 404 still answers Markdown when Markdown is preferred
     `---\nimport { getDocsPage, getDocsStaticPaths } from ${srcModule("runtime.ts")};\nexport const getStaticPaths = getDocsStaticPaths;\nconst page = await getDocsPage(Astro);\nif (page instanceof Response) return page;\n---\n<html><body>Page</body></html>`,
   );
   await site.write("src/pages/404.astro", "---\nexport const prerender = true;\n---\n<html><body>Not here</body></html>");
-  const server = await dev({ ...site.config, output: "server", server: { host: "127.0.0.1", port: 0 } });
+  const server = await dev({ ...site.config, logLevel: "warn", output: "server", server: { host: "127.0.0.1", port: 0 } });
+  const writes = { out: process.stdout.write, err: process.stderr.write };
   try {
     const origin = `http://127.0.0.1:${server.address.port}`;
     const missing = await fetch(`${origin}/docs/nowhere/`, { headers: { Accept: "text/markdown" } });
@@ -206,9 +225,19 @@ test("in dev a prerendered 404 still answers Markdown when Markdown is preferred
     assert.equal(html.status, 404);
     assert.match(await html.text(), /Not here/);
     assert.match(html.headers.get("Vary") ?? "", /Accept/);
+    const log: string[] = [];
+    const capture = (chunk: unknown) => (log.push(String(chunk)), true);
+    process.stdout.write = capture as typeof process.stdout.write;
+    process.stderr.write = capture as typeof process.stderr.write;
     const direct = await fetch(`${origin}/docs/404`, { headers: { Accept: "text/markdown" } });
-    assert.match(await direct.text(), /Not here/, "the prerendered page itself stays the owner's HTML");
+    const body = await direct.text();
+    process.stdout.write = writes.out;
+    process.stderr.write = writes.err;
+    assert.match(body, /Not here/, "the prerendered page itself stays the owner's HTML");
+    assert.doesNotMatch(log.join(""), /Astro\.request\.headers/);
   } finally {
+    process.stdout.write = writes.out;
+    process.stderr.write = writes.err;
     await server.stop();
     await rm(site.root, { recursive: true, force: true, maxRetries: 5 });
   }
