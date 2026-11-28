@@ -261,7 +261,7 @@ function unclosedFence(src: string, last: MdNode | undefined): string | undefine
  *  otherwise read `<string>` as an HTML tag and drop it, so Markdown's inline
  *  punctuation is escaped. */
 function plainText(text: string): string {
-  return inlineText(text).replace(/[\\<>[\]*_`#]/g, "\\$&");
+  return inlineText(text).replace(/[\\<>[\]*_`#~&]/g, "\\$&");
 }
 
 /** A field's type, worded as the page words it: a named schema by its name
@@ -594,7 +594,7 @@ function renderAuth(alternatives: ApiAuthView[][], out: string[]): void {
   if (alternatives.length === 0) return;
   out.push("## Authentication", "");
   const describe = (a: ApiAuthView): string => {
-    const bits: string[] = [inlineCode(a.scheme)];
+    const bits: string[] = [a.label ? `**${plainText(a.label)}** (${inlineCode(a.scheme)})` : inlineCode(a.scheme)];
     if (a.type) bits.push(inlineText(a.httpScheme ? `${a.type} ${a.httpScheme}` : a.type));
     if (a.in) bits.push(`in ${inlineText(a.in)}`);
     if (a.headerName) bits.push(`header ${inlineCode(a.headerName)}`);
@@ -604,13 +604,29 @@ function renderAuth(alternatives: ApiAuthView[][], out: string[]): void {
     }
     return bits.join(", ");
   };
+  const indent = (text: string, by: string): string =>
+    text
+      .split("\n")
+      .map((line) => (line ? `${by}${line}` : ""))
+      .join("\n");
+  const block = (description: string): string => safeBlock(description.replace(/^(?:[ \t]*\n)+/, "").trimEnd(), 2);
+  const item = (schemes: ApiAuthView[]): void => {
+    out.push(`- ${schemes.map(describe).join(" **and** ")}`);
+    const described = schemes.filter((scheme) => scheme.description);
+    if (schemes.length === 1) {
+      if (described[0]) out.push("", indent(block(described[0].description!), "  "));
+      return;
+    }
+    for (const scheme of described) {
+      const name = scheme.label ? `**${plainText(scheme.label)}** (${inlineCode(scheme.scheme)})` : inlineCode(scheme.scheme);
+      out.push("", `  - ${name}`, "", indent(block(scheme.description!), "    "));
+    }
+  };
   if (alternatives.length === 1) {
-    for (const scheme of alternatives[0] ?? []) out.push(`- ${describe(scheme)}`);
+    for (const scheme of alternatives[0] ?? []) item([scheme]);
   } else {
     out.push("Requires one of the following:", "");
-    for (const alt of alternatives) {
-      out.push(`- ${alt.map(describe).join(" **and** ")}`);
-    }
+    for (const alt of alternatives) item(alt);
   }
   out.push("");
 }

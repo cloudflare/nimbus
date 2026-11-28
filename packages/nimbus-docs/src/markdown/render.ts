@@ -63,10 +63,30 @@ const knownTags = new Set([...(defaultSchema.tagNames ?? []), ...(defaultSchema.
 type Node = ReturnType<typeof fromHtml>["children"][number];
 type Span = { start: { offset?: number }; end: { offset?: number } };
 
-function unknownTagsAsText(nodes: Node[], raw: string): Node[] {
+function imageWithoutSource(node: Node): boolean {
+  if (node.type !== "element" || node.tagName !== "img") return false;
+  const root = sanitize({ type: "root", children: [{ ...node, children: [] }] }, defaultSchema);
+  const kept = root.type === "root" ? root.children[0] : undefined;
+  return !(kept?.type === "element" && typeof kept.properties?.src === "string" && kept.properties.src !== "");
+}
+
+function usableSource(node: Node): boolean {
+  if (node.type !== "element" || node.tagName !== "source") return false;
+  const srcSet = node.properties?.srcSet;
+  return (Array.isArray(srcSet) ? srcSet.join(",") : String(srcSet ?? "")).trim() !== "";
+}
+
+function unknownTagsAsText(nodes: Node[], raw: string, inPicture = false): Node[] {
+  let sourced = false;
   return nodes.flatMap((node): Node[] => {
     if (node.type !== "element") return [node];
-    if (knownTags.has(node.tagName)) return [{ ...node, children: unknownTagsAsText(node.children, raw) } as Node];
+    if (inPicture && usableSource(node)) sourced = true;
+    const blocked = !(inPicture && sourced) && imageWithoutSource(node);
+    if (knownTags.has(node.tagName) && !blocked) {
+      return [{ ...node, children: unknownTagsAsText(node.children, raw, node.tagName === "picture") } as Node];
+    }
+    const alt = blocked ? node.properties?.alt : undefined;
+    if (typeof alt === "string" && alt.trim()) return [{ type: "text", value: alt }];
     const children = unknownTagsAsText(node.content?.children ?? node.children, raw);
     const { opening, closing } = (node.data as { position?: { opening?: Span; closing?: Span } } | undefined)
       ?.position ?? {};

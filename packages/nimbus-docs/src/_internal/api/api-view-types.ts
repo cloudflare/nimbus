@@ -154,6 +154,9 @@ export interface ApiAuthView {
    *  for `type: "http"`. */
   httpScheme?: string;
   scopes: string[];
+  label?: string;
+  description?: string;
+  descriptionHtml?: string;
 }
 
 export interface ApiResponseView {
