@@ -8,6 +8,8 @@ sidebar:
 
 OpenAPI lets a spec carry its own facts in `x-*` fields, such as which plans can use an operation or whether it can't be undone. Nimbus ignores them unless you list the ones you want. Listed fields are copied, unchanged, onto the pages that declare them, for your own components to show. Nimbus doesn't render them itself.
 
+One extension is read without listing it: a security scheme's `x-displayName` names the scheme in the Authorization section and the Markdown version (as `label` on each `auth` entry), with its key beside it in the Markdown. Without it, the scheme is named by its key. The starter's `api-layout` shows it from the release that added it; an existing site updates the component with `nimbus-docs add api-layout --overwrite`.
+
 ```ts title="astro.config.ts"
 api: [{
   collection: "api",

@@ -4,6 +4,7 @@
   "appliesTo": {
     "api": [
       "api-auth-details",
+      "api-auth-scheme-names",
       "api-body-request-example",
       "api-catalog-published-specs",
       "api-code-sample-before-paint",
@@ -1452,6 +1453,22 @@
       ],
       "verify": [
         "Switch the theme on a page with the search bar and a sidebar filter: both change colour with the page, and hovering the search bar still fades its border."
+      ]
+    },
+    {
+      "id": "api-auth-scheme-names",
+      "introducedIn": "0.20.3",
+      "mode": "optional",
+      "changeset": "scheme-names-deprecation-images",
+      "summary": "Optionally name each auth scheme by its x-displayName and show its description in an API page's Authorization section, instead of its key alone.",
+      "affected": "Sites with the api-layout registry component.",
+      "instructions": [
+        "Upgrade @cloudflare/nimbus-docs first: the new auth.ts reads ApiAuthView.label and ApiAuthView.descriptionHtml, which this release adds.",
+        "api-layout is a registry component, which nimbus-docs diff doesn't cover. If it is unmodified, update it with nimbus-docs add api-layout --overwrite.",
+        "If it is customized, in src/components/ui/api-layout/auth.ts toField: set name to a.label ?? a.scheme, keep anchor from a.scheme, and append a.descriptionHtml after the header example paragraph in descriptionHtml."
+      ],
+      "verify": [
+        "An operation whose security scheme has x-displayName shows that name in its Authorization section, with the scheme's description under it."
       ]
     }
   ]

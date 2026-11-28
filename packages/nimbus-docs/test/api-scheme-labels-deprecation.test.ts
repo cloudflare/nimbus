@@ -8,6 +8,8 @@ import {
   type ApiOperationPage,
 } from "../src/api/index.js";
 import { renderMarkdown } from "../src/markdown/render.js";
+import { buildRequestPlan } from "../src/_internal/api/request-plan.js";
+import { foldAllOf, parameterDeprecated } from "../src/_internal/api/schema-algebra.js";
 
 const spec = {
   openapi: "3.1.0",
@@ -60,7 +62,7 @@ describe("security schemes carry their display name and description", () => {
 
   test("the Markdown names a scheme by its label, its key beside it, then its description", () => {
     const md = renderApiPageMarkdown(page);
-    assert.match(md, /\*\*API Token\*\* \(`api_token`\), http bearer, header `Authorization` — The preferred way/);
+    assert.match(md, /^- \*\*API Token\*\* \(`api_token`\), http bearer, header `Authorization`\n\n  The preferred way to authenticate\. \[Create a token\]\(https:\/\/example\.com\/tokens\)\.$/m);
     assert.match(md, /- `api_key`, apiKey, in header, header `X-Auth-Key`$/m);
   });
 
@@ -69,7 +71,7 @@ describe("security schemes carry their display name and description", () => {
       ...page,
       auth: [[{ ...page.auth[0]![0]!, label: "Token **spoof** `x`", description: "Line one.\n\nLine two." }]],
     });
-    assert.match(md, /^- \*\*Token \\\*\\\*spoof\\\*\\\* \\`x\\`\*\* \(`api_token`\), http bearer, header `Authorization` — Line one\. Line two\.$/m);
+    assert.match(md, /^- \*\*Token \\\*\\\*spoof\\\*\\\* \\`x\\`\*\* \(`api_token`\), http bearer, header `Authorization`\n\n  Line one\.\n\n  Line two\.$/m);
   });
 
   test("a parameter deprecated only on its schema is deprecated; its own false wins", () => {
@@ -106,5 +108,59 @@ describe("an image quoted in a description", () => {
 
   test("with an http source, it stays an image", () => {
     assert.match(renderMarkdown('<img src="https://example.com/a.png" alt="A">'), /<img src="https:\/\/example\.com\/a\.png" alt="A">/);
+  });
+});
+
+describe("a scheme description in the Markdown keeps its structure", () => {
+  test("a reference link resolves, because its definition stays on its own line", async () => {
+    const withRef = structuredClone(spec) as Record<string, any>;
+    withRef.components.securitySchemes.api_token.description = "Use [setup][s].\n\n[s]: https://example.com/setup";
+    const model = await buildApiModel({ collection: "records", spec: withRef as Record<string, never>, label: "records" });
+    const md = renderApiPageMarkdown(getApiPageProps(model, "recordsList") as ApiOperationPage);
+    assert.match(md, /\n\n  Use \[setup\]\[s\]\.\n\n  \[s\]: https:\/\/example\.com\/setup\n/);
+    assert.match(renderMarkdown(md), /<a href="https:\/\/example\.com\/setup">setup<\/a>/);
+  });
+});
+
+describe("a parameter's deprecation reads the same on the page and in Try it", () => {
+  const param = (p: Record<string, unknown>) => ({ name: "q", in: "query", ...p }) as never;
+
+  test("a schema under content counts, and the parameter's own false still wins", () => {
+    assert.equal(parameterDeprecated(param({ content: { "application/json": { schema: { type: "object", deprecated: true } } } })), true);
+    assert.equal(parameterDeprecated(param({ deprecated: false, schema: { type: "string", deprecated: true } })), false);
+    assert.equal(parameterDeprecated(param({ schema: { type: "string" } })), undefined);
+  });
+
+  test("any allOf branch marking it deprecated is enough, in either order", () => {
+    for (const allOf of [[{ deprecated: true }, { deprecated: false }], [{ deprecated: false }, { deprecated: true }]]) {
+      assert.equal(foldAllOf({ allOf } as never).deprecated, true);
+      assert.equal(parameterDeprecated(param({ schema: { allOf } })), true);
+    }
+  });
+
+  test("Try it marks the same parameters", () => {
+    const params = [
+      param({ name: "a", schema: { type: "string", deprecated: true } }),
+      param({ name: "b", content: { "application/json": { schema: { deprecated: true } } } }),
+      param({ name: "c", deprecated: false, schema: { deprecated: true } }),
+    ];
+    const plan = buildRequestPlan({
+      id: "x", send: "direct" as never, method: "get", path: "/x", servers: [], params,
+      sampleValues: new Map(), media: [], bodyRequired: false, auth: [],
+    });
+    assert.deepEqual(plan.params.map((p) => [p.name, p.deprecated === true]), [["a", true], ["b", true], ["c", false]]);
+  });
+});
+
+describe("an image the sanitizer would empty", () => {
+  test("inside a picture with a source, it stays an image", () => {
+    const html = renderMarkdown('<picture><source srcset="/logo.webp"><img alt="Logo"></picture>');
+    assert.match(html, /<picture><source srcset="\/logo\.webp"><img alt="Logo"><\/picture>/);
+  });
+
+  test("written as Markdown, it reads as its alt text", () => {
+    const html = renderMarkdown("![Company logo](cid:logo)");
+    assert.doesNotMatch(html, /<img|&#x3C;img/);
+    assert.match(html, /Company logo/);
   });
 });

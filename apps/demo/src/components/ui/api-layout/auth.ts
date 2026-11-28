@@ -51,7 +51,6 @@ function toField(agg: AuthAgg): ApiFieldView {
   const html = [parts.length > 0 ? `<p>${parts.join(" · ")}</p>` : "", a.descriptionHtml ?? ""].join("");
   return {
     coordinate: `auth:${a.scheme}`,
-    // The scheme's display name when the spec gives one ("API Token"), else its key.
     name: a.label ?? a.scheme,
     type: authTypeLabel(a),
     required: agg.required,

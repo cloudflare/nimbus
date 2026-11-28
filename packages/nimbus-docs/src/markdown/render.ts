@@ -51,7 +51,7 @@ function render(trimmed: string): string {
   try {
     const raw = markdownToHtml(trimmed).html;
     const tree = fromHtml(raw, { fragment: true, verbose: true });
-    tree.children = unknownTagsAsText(tree.children, raw);
+    tree.children = unknownTagsAsText(tree.children, raw, trimmed);
     return toHtml(sanitize(tree, defaultSchema));
   } catch {
     return `<p>${escapeHtml(trimmed)}</p>`;
@@ -63,10 +63,6 @@ const knownTags = new Set([...(defaultSchema.tagNames ?? []), ...(defaultSchema.
 type Node = ReturnType<typeof fromHtml>["children"][number];
 type Span = { start: { offset?: number }; end: { offset?: number } };
 
-/** An `<img>` the sanitizer would leave without a `src`, such as one with a
- *  `cid:` or `data:` source. It is a description quoting HTML, like "e.g.
- *  `<img src="cid:logo">`", so it reads better as the text that was written.
- *  Asks the sanitizer itself, so the two never disagree. */
 function imageWithoutSource(node: Node): boolean {
   if (node.type !== "element" || node.tagName !== "img") return false;
   const root = sanitize({ type: "root", children: [{ ...node, children: [] }] }, defaultSchema);
@@ -74,15 +70,22 @@ function imageWithoutSource(node: Node): boolean {
   return !(kept?.type === "element" && typeof kept.properties?.src === "string" && kept.properties.src !== "");
 }
 
-function unknownTagsAsText(nodes: Node[], raw: string): Node[] {
+function unknownTagsAsText(nodes: Node[], raw: string, markdown: string, inPicture = false): Node[] {
   return nodes.flatMap((node): Node[] => {
     if (node.type !== "element") return [node];
-    if (knownTags.has(node.tagName) && !imageWithoutSource(node)) {
-      return [{ ...node, children: unknownTagsAsText(node.children, raw) } as Node];
+    const blockedImage = !inPicture && imageWithoutSource(node);
+    if (knownTags.has(node.tagName) && !blockedImage) {
+      const children = unknownTagsAsText(node.children, raw, markdown, inPicture || node.tagName === "picture");
+      return [{ ...node, children } as Node];
     }
-    const children = unknownTagsAsText(node.content?.children ?? node.children, raw);
     const { opening, closing } = (node.data as { position?: { opening?: Span; closing?: Span } } | undefined)
       ?.position ?? {};
+    const written = opening?.start.offset !== undefined ? raw.slice(opening.start.offset, opening.end.offset) : "";
+    if (blockedImage && !markdown.includes(written)) {
+      const alt = node.properties?.alt;
+      return typeof alt === "string" && alt ? [{ type: "text", value: alt }] : [];
+    }
+    const children = unknownTagsAsText(node.content?.children ?? node.children, raw, markdown, inPicture);
     return [...sourceText(raw, opening), ...children, ...sourceText(raw, closing)];
   });
 }

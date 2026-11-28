@@ -39,6 +39,7 @@ test("only universally skippable entries are optional", () => {
       "agent-discovery-opt-out",
       "agent-files-follow-rendering",
       "api-auth-details",
+      "api-auth-scheme-names",
       "api-code-rail-lines",
       "api-code-sample-before-paint",
       "api-code-sample-ids",
