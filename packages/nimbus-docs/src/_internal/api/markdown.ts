@@ -618,7 +618,7 @@ function renderAuth(alternatives: ApiAuthView[][], out: string[]): void {
       return;
     }
     for (const scheme of described) {
-      const name = scheme.label ? `**${plainText(scheme.label)}**` : inlineCode(scheme.scheme);
+      const name = scheme.label ? `**${plainText(scheme.label)}** (${inlineCode(scheme.scheme)})` : inlineCode(scheme.scheme);
       out.push("", `  - ${name}`, "", indent(block(scheme.description!), "    "));
     }
   };

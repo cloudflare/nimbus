@@ -134,6 +134,17 @@ describe("a scheme description in the Markdown keeps its structure", () => {
     assert.match(md, /\*\*and\*\* `api_key`[^\n]*\n\n {2}- `api_key`\n\n {4}Send the key with every request\./);
   });
 
+  test("two schemes sharing a display name are told apart by their keys", async () => {
+    const shared = structuredClone(spec) as Record<string, any>;
+    shared.paths["/records"].get.security = [{ api_token: [], api_key: [] }, { api_token: [] }];
+    shared.components.securitySchemes.api_key["x-displayName"] = "API Token";
+    shared.components.securitySchemes.api_key.description = "Send the key with every request.";
+    delete shared.components.securitySchemes.api_token.description;
+    const model = await buildApiModel({ collection: "records", spec: shared as Record<string, never>, label: "records" });
+    const md = renderApiPageMarkdown(getApiPageProps(model, "recordsList") as ApiOperationPage);
+    assert.match(md, /\n {2}- \*\*API Token\*\* \(`api_key`\)\n\n {4}Send the key with every request\./);
+  });
+
   test("a description that opens with an indented code example keeps it as code", async () => {
     const md = await exportWith({ api_token: "    curl -H \"Authorization: Bearer $TOKEN\"\n    https://api.example.com\n\nThen call the API." });
     assert.match(renderMarkdown(md), /<pre><code>curl -H "Authorization: Bearer \$TOKEN"\nhttps:\/\/api\.example\.com\n<\/code><\/pre>/);
