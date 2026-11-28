@@ -146,7 +146,8 @@ test("on server output a missing page answers Markdown with its 404 when Markdow
   }
 });
 
-test("on server output a prerendered 404 builds without reading request headers", async () => {
+for (const nodeEnv of ["production", "development"]) {
+test(`on server output a prerendered 404 builds without reading request headers (NODE_ENV=${nodeEnv})`, async () => {
   const site = await fixture("---\ntitle: Root entry\n---\nHome body.", "docs", false, undefined, {
     rendering: { default: "request" },
   });
@@ -158,10 +159,8 @@ test("on server output a prerendered 404 builds without reading request headers"
   await site.write("server-entry.mjs", 'import { createApp } from "astro/app/entrypoint";\nexport const app = createApp();\n');
   const log: string[] = [];
   const writes = { out: process.stdout.write, err: process.stderr.write };
-  // Build as `astro build` does, whatever an earlier dev server left, and put
-  // NODE_ENV back for the dev servers after it.
   const previousNodeEnv = process.env.NODE_ENV;
-  process.env.NODE_ENV = "production";
+  process.env.NODE_ENV = nodeEnv;
   const capture = (chunk: unknown) => (log.push(String(chunk)), true);
   process.stdout.write = capture as typeof process.stdout.write;
   process.stderr.write = capture as typeof process.stderr.write;
@@ -185,6 +184,7 @@ test("on server output a prerendered 404 builds without reading request headers"
     await rm(site.root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+}
 
 test("in dev a prerendered 404 still answers Markdown when Markdown is preferred", async () => {
   const site = await fixture("---\ntitle: Root entry\n---\nHome body.", "docs", false, undefined, {
@@ -206,6 +206,8 @@ test("in dev a prerendered 404 still answers Markdown when Markdown is preferred
     assert.equal(html.status, 404);
     assert.match(await html.text(), /Not here/);
     assert.match(html.headers.get("Vary") ?? "", /Accept/);
+    const direct = await fetch(`${origin}/docs/404`, { headers: { Accept: "text/markdown" } });
+    assert.match(await direct.text(), /Not here/, "the prerendered page itself stays the owner's HTML");
   } finally {
     await server.stop();
     await rm(site.root, { recursive: true, force: true, maxRetries: 5 });
