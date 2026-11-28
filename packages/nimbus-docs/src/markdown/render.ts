@@ -1,6 +1,7 @@
 import { fromHtml } from "hast-util-from-html";
 import { defaultSchema, sanitize } from "hast-util-sanitize";
 import { toHtml } from "hast-util-to-html";
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { markdownToHtml } from "satteri";
 
 // API pages repeat the same descriptions across many fields and operations,
@@ -49,9 +50,9 @@ export function renderMarkdown(source: string | undefined | null): string {
 
 function render(trimmed: string): string {
   try {
-    const raw = markdownToHtml(trimmed).html;
+    const raw = markdownToHtml(blockedImagesAsAlt(trimmed)).html;
     const tree = fromHtml(raw, { fragment: true, verbose: true });
-    tree.children = unknownTagsAsText(tree.children, raw, trimmed);
+    tree.children = unknownTagsAsText(tree.children, raw);
     return toHtml(sanitize(tree, defaultSchema));
   } catch {
     return `<p>${escapeHtml(trimmed)}</p>`;
@@ -70,22 +71,44 @@ function imageWithoutSource(node: Node): boolean {
   return !(kept?.type === "element" && typeof kept.properties?.src === "string" && kept.properties.src !== "");
 }
 
-function unknownTagsAsText(nodes: Node[], raw: string, markdown: string, inPicture = false): Node[] {
+type MdNode = { type: string; url?: string; alt?: string | null; children?: MdNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+
+function blockedImagesAsAlt(source: string): string {
+  if (!source.includes("![")) return source;
+  const edits: { start: number; end: number; alt: string }[] = [];
+  const stack: MdNode[] = [fromMarkdown(source) as MdNode];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (node.type === "image" && start !== undefined && end !== undefined) {
+      const img: Node = { type: "element", tagName: "img", properties: { src: node.url ?? "" }, children: [] };
+      if (imageWithoutSource(img)) edits.push({ start, end, alt: (node.alt ?? "").replace(/[\\`*_[\]<>!&]/g, "\\$&") });
+    }
+    stack.push(...(node.children ?? []));
+  }
+  let out = source;
+  for (const edit of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, edit.start) + edit.alt + out.slice(edit.end);
+  return out;
+}
+
+function pictureWithSource(node: Node): boolean {
+  return (
+    node.type === "element" &&
+    node.tagName === "picture" &&
+    node.children.some((child) => child.type === "element" && child.tagName === "source" && Boolean(child.properties?.srcSet))
+  );
+}
+
+function unknownTagsAsText(nodes: Node[], raw: string, inPicture = false): Node[] {
   return nodes.flatMap((node): Node[] => {
     if (node.type !== "element") return [node];
-    const blockedImage = !inPicture && imageWithoutSource(node);
-    if (knownTags.has(node.tagName) && !blockedImage) {
-      const children = unknownTagsAsText(node.children, raw, markdown, inPicture || node.tagName === "picture");
-      return [{ ...node, children } as Node];
+    if (knownTags.has(node.tagName) && (inPicture || !imageWithoutSource(node))) {
+      return [{ ...node, children: unknownTagsAsText(node.children, raw, pictureWithSource(node)) } as Node];
     }
+    const children = unknownTagsAsText(node.content?.children ?? node.children, raw);
     const { opening, closing } = (node.data as { position?: { opening?: Span; closing?: Span } } | undefined)
       ?.position ?? {};
-    const written = opening?.start.offset !== undefined ? raw.slice(opening.start.offset, opening.end.offset) : "";
-    if (blockedImage && !markdown.includes(written)) {
-      const alt = node.properties?.alt;
-      return typeof alt === "string" && alt ? [{ type: "text", value: alt }] : [];
-    }
-    const children = unknownTagsAsText(node.content?.children ?? node.children, raw, markdown, inPicture);
     return [...sourceText(raw, opening), ...children, ...sourceText(raw, closing)];
   });
 }
