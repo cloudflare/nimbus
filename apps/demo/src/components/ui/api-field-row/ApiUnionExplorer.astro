@@ -83,8 +83,8 @@ const entries = unionEntries(union);
               </div>
             )}
           </div>
-          {variant.descriptionHtml ? (
-            <div class="fl-desc" set:html={variant.descriptionHtml} />
+          {variant.descriptionHtml !== undefined ? (
+            variant.descriptionHtml && <div class="fl-desc" set:html={variant.descriptionHtml} />
           ) : (
             variant.description && <div class="fl-desc">{variant.description}</div>
           )}

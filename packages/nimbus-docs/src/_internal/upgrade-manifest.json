@@ -1463,8 +1463,9 @@
       "summary": "Optionally render a union option's description as Markdown, as field descriptions are: it showed its backticks and links as text.",
       "affected": "Sites with an API reference using the starter's src/components/ui/api-field-row/ApiUnionExplorer.astro.",
       "instructions": [
+        "Update @cloudflare/nimbus-docs to this release first: the component reads variant.descriptionHtml, which older versions don't prepare.",
         "ApiUnionExplorer is part of the api-field-row registry component, which nimbus-docs diff doesn't cover: if the component is unmodified, update it with nimbus-docs add api-field-row --overwrite.",
-        "If you've edited it, where a scalar option prints {variant.description}, render <div class=\"fl-desc\" set:html={variant.descriptionHtml} /> when variant.descriptionHtml is set, and keep {variant.description} otherwise."
+        "If you've edited it, where a scalar option prints {variant.description}, render <div class=\"fl-desc\" set:html={variant.descriptionHtml} /> when variant.descriptionHtml is set and not empty, keep {variant.description} when it's undefined, and render nothing when it's empty."
       ],
       "verify": [
         "Open an operation with a union of scalar types whose description has inline code, and confirm the code shows as code."

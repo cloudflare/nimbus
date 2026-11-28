@@ -142,6 +142,7 @@ test("a scalar union option's description is prepared as HTML, like a field's", 
                   anyOf: [
                     { type: "string", format: "date", description: "A `full-date` that conforms to RFC3339." },
                     { type: "string", format: "date-time", description: "A `date-time`." },
+                    { type: "integer", description: "[api]: https://example.com" },
                   ],
                 },
               },
@@ -157,4 +158,5 @@ test("a scalar union option's description is prepared as HTML, like a field's", 
   const variant = since.union!.variants[0]!;
   assert.equal(variant.description, "A `full-date` that conforms to RFC3339.");
   assert.match(variant.descriptionHtml ?? "", /^<p>A <code>full-date<\/code> that conforms to RFC3339\.<\/p>/);
+  assert.equal(since.union!.variants[2]!.descriptionHtml, "", "a description that renders to nothing stays empty, not undefined");
 });
