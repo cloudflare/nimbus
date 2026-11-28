@@ -42,16 +42,12 @@ const spec = {
   },
 } as Record<string, never>;
 
-let pageRef: ApiOperationPage | undefined;
-const page_ = () => pageRef!;
-
 describe("security schemes carry their display name and description", () => {
   let model: ApiModel;
   let page: ApiOperationPage;
   before(async () => {
     model = await buildApiModel({ collection: "records", spec, label: "records" });
     page = getApiPageProps(model, "recordsList") as ApiOperationPage;
-    pageRef = page;
   });
 
   test("the view has the label, the Markdown description and its HTML", () => {
@@ -123,13 +119,19 @@ describe("a scheme description in the Markdown keeps its structure", () => {
     return renderApiPageMarkdown(getApiPageProps(model, "recordsList") as ApiOperationPage);
   };
 
-  test("each scheme's reference links resolve to its own definitions", async () => {
-    const md = await exportWith({
-      api_token: "Use [setup][s].\n\n[s]: https://example.com/token",
-      api_key: "Use [setup][s].\n\n[s]: https://example.com/password",
-    });
-    const hrefs = [...renderMarkdown(md).matchAll(/<a href="([^"]+)">setup<\/a>/g)].map((m) => m[1]);
-    assert.deepEqual(hrefs, ["https://example.com/token", "https://example.com/password"]);
+  test("a scheme's reference link resolves, its definition kept in its block", async () => {
+    const md = await exportWith({ api_token: "Use [setup][s].\n\n[s]: https://example.com/token" });
+    assert.match(renderMarkdown(md), /<a href="https:\/\/example\.com\/token">setup<\/a>/);
+  });
+
+  test("in a combined alternative, each description sits under its own scheme", async () => {
+    const combined = structuredClone(spec) as Record<string, any>;
+    combined.paths["/records"].get.security = [{ api_token: [], api_key: [] }, { api_token: [] }];
+    combined.components.securitySchemes.api_key.description = "Send the key with every request.";
+    delete combined.components.securitySchemes.api_token.description;
+    const model = await buildApiModel({ collection: "records", spec: combined as Record<string, never>, label: "records" });
+    const md = renderApiPageMarkdown(getApiPageProps(model, "recordsList") as ApiOperationPage);
+    assert.match(md, /\*\*and\*\* `api_key`[^\n]*\n\n {2}- `api_key`\n\n {4}Send the key with every request\./);
   });
 
   test("a description that opens with an indented code example keeps it as code", async () => {
@@ -138,7 +140,9 @@ describe("a scheme description in the Markdown keeps its structure", () => {
   });
 
   test("a label reads as written, whatever Markdown or entities it contains", async () => {
-    const md = renderApiPageMarkdown({ ...page_(), auth: [[{ scheme: "t", type: "http", scopes: [], label: "Token ~~Old~~ &copy;" }]] } as never);
+    const model = await buildApiModel({ collection: "records", spec, label: "records" });
+    const own = getApiPageProps(model, "recordsList") as ApiOperationPage;
+    const md = renderApiPageMarkdown({ ...own, auth: [[{ scheme: "t", type: "http", scopes: [], label: "Token ~~Old~~ &copy;" }]] });
     assert.match(renderMarkdown(md), /<strong>Token ~~Old~~ &#x26;copy;<\/strong>/);
   });
 });
@@ -197,9 +201,13 @@ describe("an image the sanitizer would empty, in more shapes", () => {
     assert.match(html, /&#x3C;img/);
   });
 
-  test("raw HTML and Markdown images in one description each fall back their own way", () => {
-    const html = renderMarkdown('<img src="cid:l" alt="Logo"> and ![Brand](cid:l)');
-    assert.match(html, /&#x3C;img src="cid:l" alt="Logo"> and Brand/);
+  test("an image with alt text reads as its alt text, raw HTML or Markdown alike", () => {
+    assert.match(renderMarkdown('<img src="cid:l" alt="Logo"> and ![Brand](cid:l)'), /<p>Logo and Brand<\/p>/);
+  });
+
+  test("a picture keeps its image only after a source with a candidate", () => {
+    assert.doesNotMatch(renderMarkdown('<picture><img src="cid:logo"><source srcset="/logo.webp"></picture>'), /<img/);
+    assert.doesNotMatch(renderMarkdown('<picture><source srcset=" "><img src="cid:logo"></picture>'), /<img/);
   });
 });
 

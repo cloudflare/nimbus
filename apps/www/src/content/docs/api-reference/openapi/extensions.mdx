@@ -8,7 +8,7 @@ sidebar:
 
 OpenAPI lets a spec carry its own facts in `x-*` fields, such as which plans can use an operation or whether it can't be undone. Nimbus ignores your own fields unless you list the ones you want. Listed fields are copied, unchanged, onto the pages that declare them, for your own components to show. Nimbus doesn't render them itself.
 
-A few common extensions Nimbus reads without listing, such as `x-nimbus-order` below and `x-tagGroups`. A security scheme's `x-displayName` is one of them: it names the scheme in the Authorization section and the Markdown version (as `label` on each `auth` entry), with its key beside it in the Markdown. Without it, the scheme is named by its key. An existing site shows it after updating the component with `nimbus-docs add api-layout --overwrite`.
+A few common extensions Nimbus reads without listing, such as `x-nimbus-order` below and `x-tagGroups`. A security scheme's `x-displayName` is one of them: it names the scheme in the Authorization section and the Markdown version (as `label` on each `auth` entry), with its key beside it in the Markdown. Without it, the scheme is named by its key. An existing site upgrades `@cloudflare/nimbus-docs` first, then updates the component with `nimbus-docs add api-layout --overwrite`, or follows the `api-auth-scheme-names` upgrade entry for a customized copy.
 
 ```ts title="astro.config.ts"
 api: [{

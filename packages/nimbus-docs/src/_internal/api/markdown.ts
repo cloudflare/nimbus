@@ -590,51 +590,6 @@ function renderFieldSection(
   out.push("");
 }
 
-type RefNode = MdNode & {
-  identifier?: string;
-  url?: string;
-  title?: string | null;
-  alt?: string | null;
-  children?: RefNode[];
-};
-
-function inlineReferences(text: string): string {
-  if (!text.includes("]")) return text;
-  const definitions = new Map<string, { url: string; title?: string | null }>();
-  const edits: { start: number; end: number; insert: string }[] = [];
-  const references: RefNode[] = [];
-  const stack: RefNode[] = [fromMarkdown(text) as RefNode];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (node.type === "definition" && node.identifier && !definitions.has(node.identifier)) {
-      definitions.set(node.identifier, { url: node.url ?? "", title: node.title });
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (start !== undefined && end !== undefined) edits.push({ start, end, insert: "" });
-    }
-    if (node.type === "linkReference" || node.type === "imageReference") references.push(node);
-    stack.push(...(node.children ?? []));
-  }
-  for (const node of references) {
-    const target = node.identifier ? definitions.get(node.identifier) : undefined;
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (!target || start === undefined || end === undefined) continue;
-    const destination = `<${target.url.replace(/[<>\n]/g, encodeURIComponent)}>${target.title ? ` "${target.title.replace(/["\\]/g, "\\$&")}"` : ""}`;
-    if (node.type === "imageReference") {
-      edits.push({ start, end, insert: `![${(node.alt ?? "").replace(/[\\[\]]/g, "\\$&")}](${destination})` });
-      continue;
-    }
-    const first = node.children?.[0]?.position?.start.offset;
-    const last = node.children?.at(-1)?.position?.end.offset;
-    const label = first !== undefined && last !== undefined ? text.slice(first, last) : "";
-    edits.push({ start, end, insert: `[${label}](${destination})` });
-  }
-  let out = text;
-  for (const edit of edits.sort((a, b) => b.start - a.start)) out = out.slice(0, edit.start) + edit.insert + out.slice(edit.end);
-  return out.replace(/\n{3,}/g, "\n\n").trimEnd();
-}
-
 function renderAuth(alternatives: ApiAuthView[][], out: string[]): void {
   if (alternatives.length === 0) return;
   out.push("## Authentication", "");
@@ -649,12 +604,22 @@ function renderAuth(alternatives: ApiAuthView[][], out: string[]): void {
     }
     return bits.join(", ");
   };
+  const indent = (text: string, by: string): string =>
+    text
+      .split("\n")
+      .map((line) => (line ? `${by}${line}` : ""))
+      .join("\n");
+  const block = (description: string): string => safeBlock(description.replace(/^(?:[ \t]*\n)+/, "").trimEnd(), 2);
   const item = (schemes: ApiAuthView[]): void => {
     out.push(`- ${schemes.map(describe).join(" **and** ")}`);
-    for (const scheme of schemes) {
-      if (!scheme.description) continue;
-      const block = safeBlock(inlineReferences(scheme.description.replace(/^(?:[ \t]*\n)+/, "").trimEnd()), 2);
-      out.push("", block.split("\n").map((line) => (line ? `  ${line}` : "")).join("\n"));
+    const described = schemes.filter((scheme) => scheme.description);
+    if (schemes.length === 1) {
+      if (described[0]) out.push("", indent(block(described[0].description!), "  "));
+      return;
+    }
+    for (const scheme of described) {
+      const name = scheme.label ? `**${plainText(scheme.label)}**` : inlineCode(scheme.scheme);
+      out.push("", `  - ${name}`, "", indent(block(scheme.description!), "    "));
     }
   };
   if (alternatives.length === 1) {
