@@ -31,6 +31,7 @@ const entries = unionEntries(union);
       const hasFields = variant.fields && variant.fields.length > 0;
       const heading = variant.title ?? variant.label;
       const open = i === 0 && (openFirst || AUTO_OPEN_DEPTH >= depth + 1);
+      const contents = contentsLabel(variant.fields?.length ?? 0, variant.union);
       return variant.union || hasFields ? (
         <li class="fl-item fl-item--child">
           <div class="fl-body">
@@ -41,9 +42,10 @@ const entries = unionEntries(union);
                 <div class="fl-name">{heading}</div>
               )}
               {value && <div class="fl-type">{value}</div>}
-              <button type="button" class="fl-count" data-fl-toggle data-pagefind-ignore aria-expanded={open ? "true" : "false"}>
-                <span class="fl-count-brace" aria-hidden="true">{"{"}</span><span class="fl-count-text">{contentsLabel(variant.fields?.length ?? 0, variant.union)}</span><span class="fl-count-brace" aria-hidden="true">{"}"}</span>
-              </button>
+              {/* Holds the toggle's place; the toggle is the <summary> below. */}
+              <span class="fl-count-spacer" aria-hidden="true" data-pagefind-ignore>
+                <span class="fl-count-brace">{"{"}</span><span class="fl-count-text">{contents}</span><span class="fl-count-brace">{"}"}</span>
+              </span>
             </div>
             {/* The branch's name above is the same link; Markdown has only that one. */}
             {variant.href && (
@@ -52,7 +54,9 @@ const entries = unionEntries(union);
               </div>
             )}
             <details class="fl-expandable" open={open}>
-              <summary class="fl-expand-trigger"></summary>
+              <summary class="fl-count" aria-label={`${heading}, ${contents}`} data-pagefind-ignore>
+                <span class="fl-count-brace">{"{"}</span><span class="fl-count-text">{contents}</span><span class="fl-count-brace">{"}"}</span>
+              </summary>
               {/* Fields beside a union come first; the options add to them. */}
               {hasFields && (
                 <ul class="fl-list fl-children">
