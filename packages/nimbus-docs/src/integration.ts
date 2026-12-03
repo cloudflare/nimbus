@@ -314,9 +314,10 @@ import {
   restoreBuiltSpecTransforms,
 } from "./_internal/api/spec-transform.js";
 
-const crossSpawn = createRequire(import.meta.url)(
+// cross-spawn 8 has no default export; 7 and 8 both export `spawn` by name.
+const { spawn: crossSpawn } = createRequire(import.meta.url)(
   "cross-spawn",
-) as typeof import("node:child_process").spawn;
+) as { spawn: typeof import("node:child_process").spawn };
 
 /**
  * Common shorthand fences that Shiki doesn't recognise out of the box.
