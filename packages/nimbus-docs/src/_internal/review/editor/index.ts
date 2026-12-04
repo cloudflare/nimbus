@@ -2590,9 +2590,15 @@ function createMenu(onBlocked: (message: string) => void) {
       }),
     );
     const coords = view.coordsAtPos(open.from);
+    element.style.maxHeight = "";
     element.hidden = false;
-    const below = coords.bottom + 6;
-    const top = below + element.offsetHeight > window.innerHeight ? coords.top - element.offsetHeight - 6 : below;
+    const natural = element.offsetHeight;
+    const roomBelow = window.innerHeight - coords.bottom - 12;
+    const roomAbove = coords.top - stickyTop() - 12;
+    const downward = natural <= roomBelow || roomBelow >= roomAbove;
+    const height = Math.min(natural, Math.max(120, downward ? roomBelow : roomAbove));
+    if (height < natural) element.style.maxHeight = `${height}px`;
+    const top = downward ? coords.bottom + 6 : coords.top - height - 6;
     element.style.left = `${coords.left + window.scrollX}px`;
     element.style.top = `${top + window.scrollY}px`;
   };
