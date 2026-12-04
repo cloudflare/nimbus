@@ -1,5 +1,6 @@
 ---
 "@cloudflare/nimbus-docs": minor
+"@cloudflare/create-nimbus-docs": patch
 ---
 
 - Review mode: in `astro dev`, press Alt+E to edit a docs page where it renders, and Nimbus writes the change into its `.md` or `.mdx` source.
