@@ -2045,7 +2045,7 @@ export function nimbus(
         const reviewOn = command === "dev" && config.review?.enabled !== false;
         installReviewHooks(reviewOn);
         if (reviewOn)
-          params.injectScript(
+          params.injectScript?.(
             "page",
             `(${reviewClient.toString()})(${JSON.stringify(REVIEW_TOKEN)}, import.meta.hot, ${JSON.stringify(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"));`,
           );

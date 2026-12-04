@@ -58,7 +58,7 @@ function softContentReloads(server: DevServer): void {
       const id = reviewState().ids.get(real) ?? reviewState().ids.get(file);
       if (id !== undefined) changedFiles.add(id);
     });
-  const channels = [server.ws, server.environments.client?.hot as Channel | undefined].filter(Boolean) as Channel[];
+  const channels = [server.ws, server.environments?.client?.hot as Channel | undefined].filter(Boolean) as Channel[];
   for (const channel of new Set(channels)) {
     const send = channel.send.bind(channel);
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -159,7 +159,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
         reviewState().active = true;
         await rerender?.().catch(() => {});
         invalidateDevModules(server);
-        for (const [name, environment] of Object.entries(server.environments)) {
+        for (const [name, environment] of Object.entries(server.environments ?? {})) {
           if (name !== "client") environment.hot.send({ type: "full-reload" });
         }
       }
