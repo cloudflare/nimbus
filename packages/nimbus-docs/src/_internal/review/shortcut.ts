@@ -36,7 +36,7 @@ export function parseReviewShortcut(value: string): ReviewShortcut | string {
   else if (/^[0-9]$/.test(key)) [shortcut.code, shortcut.key] = [`Digit${key}`, key];
   else if (/^f([1-9]|1[0-2])$/i.test(key)) [shortcut.code, shortcut.key] = [key.toUpperCase(), key.toUpperCase()];
   else return `"${key}" isn't a key review mode can use. End with a letter, a digit or F1–F12.`;
-  if (!shortcut.mod && !shortcut.meta && !shortcut.ctrl && !shortcut.alt && !/^F/.test(shortcut.code))
-    return "Add Mod, Cmd, Ctrl or Alt, so typing a page never toggles review mode.";
+  if (!shortcut.mod && !shortcut.meta && !shortcut.ctrl && !/^F/.test(shortcut.code))
+    return "Add Mod, Cmd or Ctrl, so typing never toggles review mode. On macOS, Alt (Option) with a letter or digit types a character.";
   return shortcut;
 }
