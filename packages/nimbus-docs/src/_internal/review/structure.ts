@@ -1,0 +1,142 @@
+import { parseLike, type MdastNode } from "./lookup.js";
+import { COMPONENTS, ITEM_PARENTS } from "./registry.js";
+import type { ReviewFile } from "./state.js";
+
+type Node = MdastNode & { name?: string | null };
+
+interface Found {
+  node: Node;
+  parent: Node;
+  index: number;
+  path: number[];
+}
+
+const startOf = (node: Node) => node.position?.start.offset ?? -1;
+const endOf = (node: Node) => node.position?.end.offset ?? -1;
+
+function findExact(tree: Node, start: number, end: number): Found | undefined {
+  const search = (parent: Node, path: number[]): Found | undefined => {
+    const children = (parent.children as Node[] | undefined) ?? [];
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index]!;
+      if (startOf(child) === start && endOf(child) === end) return { node: child, parent, index, path };
+      if (startOf(child) <= start && endOf(child) >= end) {
+        const inner = search(child, [...path, index]);
+        if (inner) return inner;
+      }
+    }
+    return undefined;
+  };
+  return search(tree, []);
+}
+
+function findItem(tree: Node, start: number, end: number): Found | undefined {
+  let best: Found | undefined;
+  const search = (parent: Node, path: number[]) => {
+    ((parent.children as Node[] | undefined) ?? []).forEach((child, index) => {
+      if (startOf(child) > start || endOf(child) < end) return;
+      if (child.type === "mdxJsxFlowElement" && child.name && ITEM_PARENTS[child.name] && parent.type === "mdxJsxFlowElement" && parent.name === ITEM_PARENTS[child.name])
+        best = { node: child, parent, index, path };
+      search(child, [...path, index]);
+    });
+  };
+  search(tree, []);
+  return best;
+}
+
+const childAt = (tree: Node, path: number[]) => path.reduce<Node | undefined>((node, index) => (node?.children as Node[] | undefined)?.[index], tree);
+
+function linePrefix(text: string, offset: number): string {
+  const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
+  const prefix = text.slice(lineStart, offset);
+  return /^[ \t>]*$/.test(prefix) ? prefix : "";
+}
+
+function indent(template: string, prefix: string, eol: string): string {
+  const blank = prefix.replace(/[ \t]+$/, "");
+  return template
+    .split("\n")
+    .map((line, index) => (index === 0 ? line : line ? prefix + line : blank))
+    .join(eol);
+}
+
+export type StructureResult = { status: "saved"; text: string; anchor?: { start: number; end: number } } | { status: "refused" | "stale"; reason?: string };
+
+function verify(file: ReviewFile, text: string, path: number[], index: number, name: string, before: number): boolean {
+  try {
+    const tree = parseLike(file, text) as Node | undefined;
+    const parent = tree && (path.length ? childAt(tree, path) : tree);
+    const children = (parent?.children as Node[] | undefined) ?? [];
+    const inserted = children[index];
+    return children.length === before + 1 && inserted?.type === "mdxJsxFlowElement" && inserted.name === name;
+  } catch {
+    return false;
+  }
+}
+
+const SKIPPABLE = new Set(["mdxJsxFlowElement", "mdxFlowExpression", "html", "containerDirective"]);
+
+export function insertComponent(file: ReviewFile, name: string, anchor: { start: number; end: number; side?: "after" | "before"; skip?: number } | null): StructureResult {
+  const entry = COMPONENTS[name];
+  if (!entry?.template || !file.path.endsWith(".mdx")) return { status: "refused" };
+  const tree = parseLike(file, file.text) as Node | undefined;
+  if (!tree) return { status: "refused" };
+  const eol = file.text.includes("\r\n") ? "\r\n" : "\n";
+  let text: string;
+  let path: number[];
+  let index: number;
+  let before: number;
+  let moved = anchor ? { start: anchor.start, end: anchor.end } : undefined;
+  if (anchor) {
+    const found = findExact(tree, anchor.start, anchor.end);
+    if (!found) return { status: "stale" };
+    const prefix = linePrefix(file.text, anchor.start);
+    const blank = prefix.replace(/[ \t]+$/, "");
+    if (anchor.side === "before") {
+      const inserted = `${indent(entry.template, prefix, eol)}${eol}${blank}${eol}${prefix}`;
+      text = `${file.text.slice(0, anchor.start)}${inserted}${file.text.slice(anchor.start)}`;
+      moved = { start: anchor.start + inserted.length, end: anchor.end + inserted.length };
+      index = found.index;
+    } else {
+      const siblings = (found.parent.children as Node[] | undefined) ?? [];
+      let last = found.index;
+      while (last - found.index < (anchor.skip ?? 0) && SKIPPABLE.has(siblings[last + 1]?.type ?? "") && siblings[last + 1]!.position) last++;
+      const end = last === found.index ? anchor.end : endOf(siblings[last]!);
+      const tail = file.text.slice(end);
+      const tight = /^[ \t]*\r?\n(?![ \t>]*\r?\n)/.test(tail) && tail.trim().length > 0;
+      const insertion = `${eol}${blank}${eol}${prefix}${indent(entry.template, prefix, eol)}${tight ? `${eol}${blank}` : ""}`;
+      text = file.text.slice(0, end) + insertion + tail;
+      index = last + 1;
+    }
+    path = found.path;
+    before = ((found.parent.children as Node[] | undefined) ?? []).length;
+  } else {
+    const body = file.text.replace(/\s*$/, "");
+    text = `${body}${eol}${eol}${indent(entry.template, "", eol)}${eol}`;
+    path = [];
+    before = ((tree.children as Node[] | undefined) ?? []).length;
+    index = before;
+  }
+  return verify(file, text, path, index, name, before) ? { status: "saved", text, anchor: moved } : { status: "refused", reason: "verify" };
+}
+
+export function itemOf(file: ReviewFile, start: number, end: number): { item: string; label: string } | null {
+  const tree = parseLike(file, file.text) as Node | undefined;
+  const found = tree && findItem(tree, start, end);
+  if (!found?.node.name) return null;
+  return { item: found.node.name, label: COMPONENTS[found.node.name]?.label ?? found.node.name };
+}
+
+export function insertItem(file: ReviewFile, start: number, end: number): StructureResult {
+  const tree = parseLike(file, file.text) as Node | undefined;
+  const found = tree && findItem(tree, start, end);
+  const entry = found?.node.name ? COMPONENTS[found.node.name] : undefined;
+  if (!found || !entry?.template) return { status: "refused" };
+  const eol = file.text.includes("\r\n") ? "\r\n" : "\n";
+  const itemStart = startOf(found.node);
+  const itemEnd = endOf(found.node);
+  const prefix = linePrefix(file.text, itemStart);
+  const text = `${file.text.slice(0, itemEnd)}${eol}${prefix}${indent(entry.template, prefix, eol)}${file.text.slice(itemEnd)}`;
+  const before = ((found.parent.children as Node[] | undefined) ?? []).length;
+  return verify(file, text, [...found.path], found.index + 1, found.node.name!, before) ? { status: "saved", text } : { status: "refused", reason: "verify" };
+}

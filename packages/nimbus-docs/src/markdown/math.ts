@@ -16,6 +16,7 @@ import { fromHtml } from "hast-util-from-html";
 import { runtimeWarn } from "../_internal/runtime-warn.js";
 import type { HastElement, HastPluginDefinition, HastVisitorContext } from "./types";
 import { classNames, isElement } from "./types";
+import { trustPlugin } from "./trusted";
 
 export interface MathOptions {
   /** TeX macros for every formula, such as `{ "\\R": "\\mathbb{R}" }`. */
@@ -98,7 +99,7 @@ export function math(options: MathOptions = {}) {
 
     return plugin as unknown as HastPluginDefinition;
   };
-  return Object.assign(factory, { [MATH_PLUGIN]: true });
+  return trustPlugin(Object.assign(factory, { [MATH_PLUGIN]: true }));
 }
 
 function inHeading(node: Node, ctx: HastVisitorContext): boolean {

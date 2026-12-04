@@ -896,6 +896,19 @@ const agentsSchema = withStrictKeys(
   },
 ).optional();
 
+const reviewSchema = withStrictKeys(
+  z.object({
+    enabled: z
+      .boolean({ error: '"review.enabled" must be true or false' })
+      .optional(),
+  }),
+  {
+    removedKeys: {},
+    contextLabel: "review sub-key",
+    unknownHint: (key) => (key.toLowerCase() === "enabled" ? "Did you mean `enabled`?" : ""),
+  },
+).optional();
+
 const nimbusConfigSchema = withStrictKeys(
   z.object({
     site: z
@@ -937,6 +950,7 @@ const nimbusConfigSchema = withStrictKeys(
     apiReferences: apiReferencesSchema,
     rendering: renderingSchema,
     agents: agentsSchema,
+    review: reviewSchema,
   }),
   {
     removedKeys: REMOVED_CONFIG_KEYS,

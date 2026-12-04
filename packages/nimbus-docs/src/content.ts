@@ -186,7 +186,15 @@ const nimbusGlobFiles = new WeakMap<
 >();
 
 function nimbusGlob(base: string, pattern: string): Loader {
-  const loader = glob({ base, pattern });
+  const inner = glob({ base, pattern });
+  const loader: Loader = {
+    ...inner,
+    load: async (context) => {
+      if ((context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview)
+        for (const [id, entry] of context.store.entries()) if (entry.filePath?.endsWith(".md")) context.store.delete(id);
+      return inner.load(context);
+    },
+  };
   nimbusGlobFiles.set(loader, { base, pattern });
   return loader;
 }

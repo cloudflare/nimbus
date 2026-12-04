@@ -10,6 +10,7 @@ import {
 } from "satteri";
 import type { MarkdownProcessor } from "astro/markdown";
 import { transparentProxy } from "./transparent-proxy.js";
+import { reviewHooks } from "./review/hooks.js";
 import {
   parseAdmonitions,
   type AdmonitionTransformOptions,
@@ -91,10 +92,12 @@ export function satteriAdmonitions(
         });
         return;
       }
+      const review = reviewHooks();
+      review?.recordAdmonitions(filePath, ctx.source, { typeAliases: options.typeAliases });
       ctx.setProperty(
         root,
         "children",
-        parseAdmonitions(ctx.source, options, effective).children,
+        parseAdmonitions(ctx.source, options, effective, { restorePositions: Boolean(review) }).children,
       );
     }
     return defineMdastPlugin({

@@ -7,6 +7,7 @@ import type {
   MdxRendererOptions,
 } from "astro/markdown";
 import { transparentProxy } from "./transparent-proxy.js";
+import { reviewHooks } from "./review/hooks.js";
 
 const PREPARED_RENDER_KEY = Symbol.for(
   "@cloudflare/nimbus-docs/prepared-markdown-render/v1",
@@ -37,13 +38,22 @@ function decorateRenderer(
     "render",
     renderer,
   ) as MarkdownRenderer["render"];
-  const decoratedRender: MarkdownRenderer["render"] = async (source, options) =>
+  const renderPrepared = async (
+    source: string,
+    options: Parameters<MarkdownRenderer["render"]>[1],
+  ) =>
     Reflect.apply(render, renderer, [
       preparedMarkdownRender.getStore()
         ? source
         : await transform(source, options),
       options,
     ]);
+  const decoratedRender: MarkdownRenderer["render"] = (source, options) => {
+    const hooks = reviewHooks();
+    return hooks
+      ? hooks.scope(() => renderPrepared(source, options))
+      : renderPrepared(source, options);
+  };
 
   return transparentProxy(renderer, new Map([["render", decoratedRender]]));
 }
