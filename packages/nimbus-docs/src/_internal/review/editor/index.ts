@@ -1,0 +1,2667 @@
+import type { Node as PMNode, MarkType, NodeType } from "prosemirror-model";
+import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
+import { keymap } from "prosemirror-keymap";
+import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
+import { history, redo, undo } from "prosemirror-history";
+import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
+import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
+import { addColumnAfter, addRowAfter, CellSelection, TableMap, tableEditing } from "prosemirror-tables";
+import { dropCursor } from "prosemirror-dropcursor";
+import { Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
+import { IGNORED, schema } from "./schema.js";
+
+const OPAQUE = new Set(["island", "inline_island", "container"]);
+const clipboardParser = new PMDOMParser(schema, [
+  { tag: "[data-nbr-decoration], a[data-footnote-backref]", ignore: true, priority: 100 },
+  ...IGNORED.filter((rule) => !("node" in rule)),
+  { tag: "img", ignore: true },
+  { tag: 'b[style*="font-weight:normal"], b[style*="font-weight: normal"], b[id^="docs-internal-guid"]', skip: true, priority: 100 },
+  { style: "font-weight", mark: "strong", getAttrs: (value: string) => /^(bold|bolder|[6-9]\d\d)$/.test(value.trim()) && null },
+  { style: "font-style", mark: "em", getAttrs: (value: string) => value.trim() === "italic" && null },
+  { style: "text-decoration", mark: "strike", getAttrs: (value: string) => value.includes("line-through") && null },
+  ...PMDOMParser.fromSchema(schema).rules.filter((rule) => !("node" in rule && rule.node && OPAQUE.has(rule.node))),
+]);
+const MARKDOWN_HINT = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|~~~)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)/;
+
+const withoutOpaque = (fragment: Fragment): Fragment => {
+  const kept: PMNode[] = [];
+  fragment.forEach((node) => {
+    if (OPAQUE.has(node.type.name)) return;
+    kept.push(node.isLeaf ? node : node.copy(withoutOpaque(node.content)));
+  });
+  return Fragment.from(kept);
+};
+const trimCode = (fragment: Fragment): Fragment => {
+  const kept: PMNode[] = [];
+  fragment.forEach((node) => {
+    const trimmed = node.textContent.replace(/\n+$/, "");
+    if (node.type === schema.nodes.code_block && trimmed !== node.textContent) kept.push(node.type.create(node.attrs, trimmed ? schema.text(trimmed) : null));
+    else kept.push(node.isLeaf ? node : node.copy(trimCode(node.content)));
+  });
+  return Fragment.from(kept);
+};
+
+const isEmptyParagraph = (node: PMNode) => {
+  if (node.type !== schema.nodes.paragraph && node.type !== schema.nodes.heading) return false;
+  let blank = true;
+  node.forEach((child) => {
+    if (!child.isText || child.text!.trim()) blank = false;
+  });
+  return blank;
+};
+const MAPPED_TYPES = new Set(["island", "container"]);
+import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
+import { toMdast, type Md } from "./mdast.js";
+
+type Post = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> & { status: string }>;
+
+export interface EditorOptions {
+  root: HTMLElement;
+  post: Post;
+  toast: (message: string, sticky?: boolean) => void;
+  onSaved?: () => void;
+  units?: CodeUnit[];
+  bus?: Bus;
+  region?: boolean;
+}
+
+export interface ReviewEditor {
+  destroy(): void;
+  flush(): Promise<void>;
+  reload(html: string): Promise<void>;
+  busy(): boolean;
+  files(): number[];
+  headings(): string[];
+  syncHeadingIds(ids: (string | null)[]): void;
+  root(): HTMLElement;
+  attachProps(): Promise<void>;
+}
+
+const N = schema.nodes;
+const M = schema.marks;
+
+const STYLE = `
+.nbr-pm { outline: none; white-space: pre-wrap; word-wrap: break-word; font-variant-ligatures: inherit; }
+.nbr-pm [data-nbr-island], .nbr-pm [data-nbr-shell], .nbr-pm [data-nbr-inline-island] { white-space: normal; }
+.nbr-pm [data-nbr-content] { white-space: pre-wrap; }
+.nbr-pm li[data-nbr-tight] > p { margin-top: 0; margin-bottom: 0; }
+.nbr-pm .ProseMirror-selectednode { outline: 2px solid var(--nb-ring, #2563eb); outline-offset: 2px; border-radius: 4px; }
+.nbr-pm .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
+.nbr-pm .ProseMirror-gapcursor:after { content: ""; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; animation: nbr-blink 1.1s steps(2, start) infinite; }
+.nbr-pm.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
+@keyframes nbr-blink { to { visibility: hidden; } }
+.nbr-pm [data-nbr-placeholder]::before { content: attr(data-nbr-placeholder); color: var(--nb-muted-foreground, #999); pointer-events: none; position: absolute; }
+.nbr-pm figure.nb-code-figure pre code { white-space: pre; }
+.nbr-pm pre[data-nbr-layered] { display: grid; }
+.nbr-pm pre[data-nbr-layered] > code { grid-area: 1 / 1; }
+.nbr-pm pre[data-nbr-layered] > code:not([data-nbr-code-layer]), .nbr-pm pre[data-nbr-layered] > code:not([data-nbr-code-layer]) * { color: transparent !important; caret-color: var(--nb-foreground, currentColor); }
+.nbr-pm [data-nbr-code-layer] { pointer-events: none; user-select: none; }
+.nbr-pm [contenteditable="false"] { caret-color: transparent; }
+html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !important; }
+.nbr-pm [contenteditable="false"] [contenteditable="true"], .nbr-pm [contenteditable="false"] [contenteditable="plaintext-only"] { caret-color: auto; }
+.nbr-pm pre:not([data-nbr-layered]) > [data-nbr-code-layer] { display: none; }
+.nbr-pm.ProseMirror-hideselection *::selection { background: transparent; }
+.nbr-pm.ProseMirror-hideselection { caret-color: transparent; }
+.nbr-pm img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
+.nbr-pm br.ProseMirror-trailingBreak { display: inline; }
+.nbr-pm [draggable][contenteditable=false] { user-select: text; }
+.nbr-toolbar2, .nbr-menu2 {
+  position: absolute; z-index: 2147483001; display: flex; gap: 2px; padding: 4px;
+  background: var(--nb-popover, var(--nb-card, #fff)); color: var(--nb-popover-foreground, var(--nb-foreground, #111));
+  border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
+  font: 500 13px/1 var(--nb-font-sans, system-ui, sans-serif);
+}
+.nbr-toolbar2 button, .nbr-menu2 button {
+  all: unset; cursor: pointer; padding: 6px 8px; border-radius: 6px; display: flex; align-items: center; gap: 8px; white-space: nowrap;
+}
+.nbr-toolbar2 button:hover, .nbr-toolbar2 button[aria-pressed="true"] { background: var(--nb-muted, #f2f2f2); }
+.nbr-table-add { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); font: 500 14px/1 system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
+.nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
+.nbr-table-add[hidden] { display: none; }
+.nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
+.nbr-menu2 { flex-direction: column; min-width: 220px; max-height: 320px; overflow: auto; }
+.nbr-menu2 button[aria-selected="true"] { background: var(--nb-muted, #f2f2f2); }
+.nbr-prop-input { z-index: 2147483001; box-sizing: border-box; margin: 0; border: 0; outline: none; box-shadow: none; }
+[data-nbr-prop]:focus, [data-nbr-prop]:focus-visible, .nbr-prop-input:focus, .nbr-prop-input:focus-visible { outline: none !important; box-shadow: none !important; }
+.nbr-menu2 .nbr-syntax { margin-left: auto; padding-left: 16px; color: var(--nb-muted-foreground, #888); font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 11px; letter-spacing: 0.02em; }
+.nbr-menu2 .nbr-glyph { width: 24px; text-align: center; color: var(--nb-muted-foreground, #777); font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 12px; }
+`;
+
+let uidCounter = 0;
+const freshUid = () => `u${Date.now().toString(36)}${(++uidCounter).toString(36)}`;
+
+const uidKey = new PluginKey("nbr-uid");
+const uidPlugin = new Plugin({
+  key: uidKey,
+  appendTransaction(transactions, _old, state) {
+    if (!transactions.some((tr) => tr.docChanged)) return null;
+    const tr = state.tr;
+    const keeper = new Map<string, { size: number; pos: number }>();
+    const collect = (parent: PMNode, offset: number) =>
+      parent.forEach((child, childOffset) => {
+        const pos = offset + childOffset;
+        const uid = child.type.spec.attrs?.uid ? (child.attrs.uid as string | null) : null;
+        if (uid) {
+          const best = keeper.get(uid);
+          if (!best || child.content.size > best.size) keeper.set(uid, { size: child.content.size, pos });
+        }
+        if (child.type === N.container) collect(child, pos + 1);
+      });
+    collect(state.doc, 0);
+    let changed = false;
+    const visit = (parent: PMNode, offset: number) => {
+      let previous: { node: PMNode; pos: number } | null = null;
+      parent.forEach((child, childOffset) => {
+        const pos = offset + childOffset;
+        if (child.type.spec.attrs?.uid) {
+          const uid = child.attrs.uid as string | null;
+          if (!uid || keeper.get(uid)!.pos !== pos) {
+            tr.setNodeMarkup(tr.mapping.map(pos), null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src });
+            changed = true;
+          }
+        }
+        if (previous && previous.node.type === child.type && (child.type === N.bullet_list || child.type === N.ordered_list)) {
+          const joinAt = tr.mapping.map(pos);
+          if (tr.doc.resolve(joinAt).nodeBefore?.type === child.type) {
+            tr.join(joinAt);
+            changed = true;
+          }
+        }
+        if (child.type === N.container) visit(child, pos + 1);
+        previous = { node: child, pos };
+      });
+    };
+    visit(state.doc, 0);
+    return changed ? tr.setMeta("addToHistory", false) : null;
+  },
+});
+
+function highlightTokens(html: string | null, text: string): { from: number; to: number; className: string }[] {
+  if (!html) return [];
+  const holder = document.createElement("div");
+  holder.innerHTML = html;
+  const code = holder.querySelector("pre code") ?? holder.querySelector("pre");
+  if (!code) return [];
+  const tokens: { from: number; to: number; className: string }[] = [];
+  let offset = 0;
+  let rendered = "";
+  const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue ?? "";
+    const className = (node.parentElement?.closest("span:not(.line)") as HTMLElement | null)?.className;
+    if (className && value) tokens.push({ from: offset, to: offset + value.length, className });
+    offset += value.length;
+    rendered += value;
+  }
+  return rendered.replace(/\n$/, "") === text.replace(/\n$/, "") ? tokens : [];
+}
+
+const highlightKey = new PluginKey<DecorationSet>("nbr-highlight");
+const highlightPlugin = new Plugin<DecorationSet>({
+  key: highlightKey,
+  state: {
+    init(_config, state) {
+      const decorations: Decoration[] = [];
+      state.doc.descendants((node, pos) => {
+        if (node.type !== N.code_block) return true;
+        for (const token of highlightTokens(node.attrs.html, node.textContent))
+          decorations.push(Decoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }));
+        return false;
+      });
+      return DecorationSet.create(state.doc, decorations);
+    },
+    apply(tr, set) {
+      return set.map(tr.mapping, tr.doc);
+    },
+  },
+  props: {
+    decorations(state) {
+      return highlightKey.getState(state);
+    },
+  },
+});
+
+const atomKeys = (doc: PMNode) => {
+  const keys: string[] = [];
+  doc.descendants((node) => {
+    if (node.type === N.island || node.type === N.container) keys.push(node.attrs.html);
+    return node.type === N.container || node.type.name === "doc";
+  });
+  return keys;
+};
+
+const dropsAtoms = (state: EditorState, tr: Transaction) => {
+  const after = new Set(atomKeys(tr.doc));
+  return !atomKeys(state.doc).every((key) => after.has(key));
+};
+
+const collapseIfCovering = (view: EditorView): boolean => {
+  const { state } = view;
+  if (state.selection.empty || !dropsAtoms(state, state.tr.deleteSelection())) return false;
+  view.dispatch(state.tr.setSelection(Selection.near(state.selection.$from)));
+  return true;
+};
+
+const inList: Command = (state) => {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === N.list_item) return true;
+  return false;
+};
+
+const keepCovered: Command = (_state, _dispatch, view) => (view ? collapseIfCovering(view) : false);
+
+const exitContainer: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== N.paragraph || $from.parent.content.size || $from.depth < 2) return false;
+  const container = $from.node(-1);
+  if (container.type !== N.container || $from.index(-1) !== container.childCount - 1 || container.childCount < 2) return false;
+  if (dispatch) {
+    const tr = state.tr.delete($from.before(), $from.after());
+    const after = tr.mapping.map($from.after(-1));
+    tr.insert(after, N.paragraph!.create());
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+  }
+  return true;
+};
+
+const enterCovered: Command = (_state, _dispatch, view) => {
+  if (!view || !collapseIfCovering(view)) return false;
+  splitBlock(view.state, view.dispatch);
+  return true;
+};
+
+function keepComponents(onBlocked: (typed: string) => void) {
+  return new Plugin({
+    props: {
+      handleTextInput(view, from, to, text) {
+        if (from === to || !dropsAtoms(view.state, view.state.tr.insertText(text, from, to))) return false;
+        const tr = view.state.tr.setSelection(Selection.near(view.state.doc.resolve(from)));
+        view.dispatch(tr.insertText(text).scrollIntoView());
+        return true;
+      },
+    },
+    filterTransaction(tr, state) {
+      if (!tr.docChanged || tr.getMeta("nbr-sync") || tr.getMeta("history$")) return true;
+      const after = new Set(atomKeys(tr.doc));
+      if (atomKeys(state.doc).every((key) => after.has(key))) return true;
+      const step = tr.steps.length === 1 ? (tr.steps[0] as unknown as { slice?: Slice }) : undefined;
+      const inline = step?.slice && step.slice.content.childCount === 1 && step.slice.content.firstChild!.isText;
+      onBlocked(inline ? step!.slice!.content.firstChild!.text! : "");
+      return false;
+    },
+  });
+}
+
+const inCell = (state: EditorState) => {
+  const { $from } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === N.table_cell || $from.node(depth).type === N.table_header) return depth;
+  return 0;
+};
+
+const cellStep =
+  (direction: 1 | -1): Command =>
+  (state, dispatch) => {
+    const depth = inCell(state);
+    if (!depth) return false;
+    const $from = state.selection.$from;
+    const tableDepth = depth - 2;
+    const table = $from.node(tableDepth);
+    const tableStart = $from.start(tableDepth);
+    const cells: { from: number; to: number }[] = [];
+    table.forEach((row, rowOffset) =>
+      row.forEach((cell, cellOffset) => {
+        const from = tableStart + rowOffset + 1 + cellOffset + 1;
+        cells.push({ from, to: from + cell.content.size });
+      }),
+    );
+    const current = cells.findIndex((cell) => $from.pos >= cell.from && $from.pos <= cell.to);
+    const next = cells[current + direction];
+    if (!next) {
+      if (direction === 1 && dispatch) {
+        const lastRow = table.child(table.childCount - 1);
+        const row = N.table_row!.create(null, Array.from({ length: lastRow.childCount }, () => N.table_cell!.create()));
+        const insertAt = tableStart + table.content.size;
+        const tr = state.tr.insert(insertAt, row);
+        dispatch(tr.setSelection(TextSelection.create(tr.doc, insertAt + 2)).scrollIntoView());
+      }
+      return true;
+    }
+    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, next.to)).scrollIntoView());
+    return true;
+  };
+
+const noBreakHere: Command = (state) => Boolean(inCell(state)) || state.selection.$from.parent.type === N.heading;
+
+const headingToText: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0 || $from.parent.type !== N.heading) return false;
+  dispatch?.(state.tr.setBlockType($from.before(), $from.after(), N.paragraph!, { src: $from.parent.attrs.src, uid: $from.parent.attrs.uid }));
+  return true;
+};
+
+const mergeIntoList: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0 || $from.parent.type !== N.paragraph) return false;
+  const depth = $from.depth - 1;
+  const index = $from.index(depth);
+  if (index === 0) return false;
+  const previous = $from.node(depth).child(index - 1);
+  if (previous.type !== N.bullet_list && previous.type !== N.ordered_list) return false;
+  const previousStart = $from.before() - previous.nodeSize;
+  let target = -1;
+  previous.descendants((node, pos) => {
+    if (node.isTextblock) target = previousStart + 1 + pos + node.nodeSize - 1;
+    return true;
+  });
+  if (target < 0) return false;
+  if (dispatch) {
+    const tr = state.tr.delete($from.before(), $from.after());
+    tr.insert(target, $from.parent.content);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, target)).scrollIntoView());
+  }
+  return true;
+};
+
+const deleteIntoAtom: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.isTextblock || $from.parentOffset !== $from.parent.content.size || inCell(state)) return false;
+  if ($from.parent.type === N.code_block) return true;
+  for (let depth = $from.depth - 1; depth >= 0; depth--) {
+    const parent = $from.node(depth);
+    const index = $from.index(depth);
+    if (index + 1 >= parent.childCount) continue;
+    const next = parent.child(index + 1);
+    const direct = depth === $from.depth - 1;
+    if (direct && next.isTextblock && next.type !== N.code_block) return false;
+    if (direct && parent.type === N.list_item && (next.type === N.bullet_list || next.type === N.ordered_list)) {
+      if (!next.firstChild?.firstChild?.isTextblock) return true;
+      dispatch?.(state.tr.delete($from.pos, $from.after() + 3).scrollIntoView());
+      return true;
+    }
+    if (next.type === N.list_item) {
+      if (depth !== $from.depth - 2 || !next.firstChild?.isTextblock) return true;
+      dispatch?.(state.tr.delete($from.pos, $from.after(depth + 1) + 2).scrollIntoView());
+      return true;
+    }
+    return true;
+  }
+  return true;
+};
+
+const enterTable =
+  (direction: 1 | -1): Command =>
+  (state, dispatch, view) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !view || inCell(state) || !$from.parent.isTextblock) return false;
+    if (!view.endOfTextblock(direction === 1 ? "down" : "up")) return false;
+    const depth = $from.depth - 1;
+    const index = $from.index(depth);
+    const parent = $from.node(depth);
+    const neighbour = parent.maybeChild(index + direction);
+    if (!neighbour || neighbour.type !== N.table) return false;
+    const tablePos = direction === 1 ? $from.after() : $from.before() - neighbour.nodeSize;
+    const inside = direction === 1 ? tablePos + 3 : tablePos + neighbour.nodeSize - 3;
+    const hit = pointInto(view, tablePos, neighbour.nodeSize, direction);
+    const selection = hit !== undefined && state.doc.resolve(hit).parent.isTextblock ? TextSelection.create(state.doc, hit) : Selection.near(state.doc.resolve(inside), direction === 1 ? 1 : -1);
+    dispatch?.(state.tr.setSelection(selection).scrollIntoView());
+    return true;
+  };
+
+const tableOf = (doc: PMNode, pos: number) => {
+  const $pos = doc.resolve(pos);
+  for (let depth = $pos.depth; depth > 0; depth--) if ($pos.node(depth).type === N.table) return $pos.before(depth);
+  return -1;
+};
+
+const selectionGuard = new Plugin({
+  filterTransaction(tr) {
+    if (!tr.selectionSet || tr.docChanged) return true;
+    const { from, to, empty } = tr.selection;
+    if (empty || "$anchorCell" in tr.selection) return true;
+    return tableOf(tr.doc, from) === tableOf(tr.doc, to);
+  },
+  appendTransaction(_transactions, _old, state) {
+    const { $from, empty } = state.selection;
+    if (!empty) return null;
+    const before = $from.nodeBefore;
+    if (before?.type === N.inline_island && before.attrs.decoration && !$from.nodeAfter) {
+      let pos = $from.pos;
+      let node = $from.parent.childBefore($from.parentOffset);
+      while (node.node?.type === N.inline_island && node.node.attrs.decoration) {
+        pos -= node.node.nodeSize;
+        node = $from.parent.childBefore(pos - $from.start());
+      }
+      return state.tr.setSelection(TextSelection.create(state.doc, pos));
+    }
+    return null;
+  },
+});
+
+const backspaceIntoAtom: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0 || !$from.parent.isTextblock || inCell(state)) return false;
+  const depth = $from.depth - 1;
+  const index = $from.index(depth);
+  if (index === 0) return false;
+  const previous = $from.node(depth).child(index - 1);
+  const previousEnd = $from.before();
+  if (previous.type === N.horizontal_rule) {
+    if ($from.parent.content.size === 0) return false;
+    dispatch?.(state.tr.delete(previousEnd - previous.nodeSize, previousEnd).scrollIntoView());
+    return true;
+  }
+  if (previous.type === N.island) return true;
+  if (previous.type === N.code_block || previous.type === N.table || previous.type === N.container || previous.type === N.blockquote) {
+    if ($from.parent.content.size || !dispatch) return true;
+    const tr = state.tr.delete($from.before(), $from.after());
+    dispatch(tr.setSelection(Selection.near(tr.doc.resolve(previousEnd - 1), -1)).scrollIntoView());
+    return true;
+  }
+  return false;
+};
+
+const placeholderPlugin = new Plugin({
+  props: {
+    decorations(state) {
+      const { $from, empty } = state.selection;
+      if (!empty) return null;
+      const parent = $from.parent;
+      if (!parent.isTextblock || parent.content.size || parent.type === N.code_block) return null;
+      const label = parent.type === N.heading ? `Heading ${parent.attrs.level}` : $from.node(-1)?.type === N.list_item ? "List" : "Write, or type / to insert";
+      return DecorationSet.create(state.doc, [Decoration.node($from.before(), $from.after(), { "data-nbr-placeholder": label })]);
+    },
+  },
+});
+
+function markRule(pattern: RegExp, type: MarkType) {
+  return new InputRule(pattern, (state, match, matchStart, end) => {
+    if (M.code!.isInSet(state.doc.resolve(end).marks()) || M.code!.isInSet(state.storedMarks ?? [])) return null;
+    const text = match[1]!;
+    const start = matchStart + match[0].indexOf(match[0].match(/[*`~]/)![0]);
+    const tr = state.tr.insertText(text, start, end);
+    tr.addMark(start, start + text.length, type.create());
+    tr.removeStoredMark(type);
+    return tr;
+  });
+}
+
+const rules = inputRules({
+  rules: [
+    wrappingInputRule(/^\s*([-+*])\s$/, N.bullet_list!),
+    wrappingInputRule(/^(1)[.)]\s$/, N.ordered_list!, (match) => ({ start: Number(match[1]) }), (match, node) => node.childCount + node.attrs.start === Number(match[1])),
+    wrappingInputRule(/^\s*>\s$/, N.blockquote!),
+    textblockTypeInputRule(/^(#{1,6})\s$/, N.heading!, (match) => ({ level: match[1]!.length })),
+    textblockTypeInputRule(/^```([\w+#.-]*)\s$/, N.code_block!, (match) => ({ language: match[1] })),
+    new InputRule(/^---$/, (state, _match, start) => {
+      const $start = state.doc.resolve(start);
+      if ($start.parent.type !== N.paragraph) return null;
+      const host = $start.node(-1).type;
+      if ($start.parent.textContent.length !== 2 || inCell(state) || (host.name !== "doc" && host !== N.container)) return null;
+      const from = $start.before();
+      const to = $start.after();
+      const tr = state.tr.replaceWith(from, to, [N.horizontal_rule!.create(), N.paragraph!.create()]);
+      return tr.setSelection(TextSelection.create(tr.doc, from + 2));
+    }),
+    markRule(/(?:^|[^\w*])\*\*([^*\s][^*]*)\*\*$/, M.strong!),
+    markRule(/(?:^|[^\w*])\*([^*\s][^*]*)\*$/, M.em!),
+    markRule(/`([^`]+)`$/, M.code!),
+    markRule(/~~([^~]+)~~$/, M.strike!),
+  ],
+});
+
+const toggleAll =
+  (type: MarkType): Command =>
+  (state, dispatch) => {
+    const { from, to, empty } = state.selection;
+    if (empty) return toggleMark(type)(state, dispatch);
+    let all = true;
+    let any = false;
+    state.doc.nodesBetween(from, to, (node) => {
+      if (!node.isText) return true;
+      any = true;
+      if (!type.isInSet(node.marks)) all = false;
+      return true;
+    });
+    if (!any) return false;
+    if (dispatch) {
+      const tr = all ? state.tr.removeMark(from, to, type) : state.tr.addMark(from, to, type.create());
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+
+const selectWithin: Command = (state, dispatch) => {
+  const { $from, from, to } = state.selection;
+  for (let depth = $from.depth; depth > 0; depth--) {
+    const node = $from.node(depth);
+    const scoped = node.type === N.code_block || node.type === N.table_cell || node.type === N.table_header;
+    if (scoped || (node.isTextblock && depth === $from.depth)) {
+      const start = $from.start(depth);
+      const end = $from.end(depth);
+      if (!scoped && from === start && to === end) return false;
+      dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, start, end)));
+      return true;
+    }
+  }
+  return false;
+};
+
+const enterInCell: Command = (state, dispatch) => {
+  if (!inCell(state)) return false;
+  const { $from } = state.selection;
+  let depth = $from.depth;
+  while (depth > 0 && $from.node(depth).type !== N.table) depth--;
+  const tableStart = $from.start(depth);
+  const map = TableMap.get($from.node(depth));
+  const cell = map.findCell($from.before(depth + 2) - tableStart);
+  if (!dispatch) return true;
+  let tr = state.tr;
+  const lastRow = cell.bottom >= map.height;
+  if (lastRow && !addRowAfter(state, (next) => (tr = next))) return true;
+  const table = tr.doc.resolve(tableStart).parent;
+  const after = TableMap.get(table);
+  const target = tableStart + after.map[cell.bottom * after.width + (lastRow ? 0 : cell.left)]!;
+  const node = tr.doc.nodeAt(target)!;
+  dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(target + node.nodeSize - 1), -1)).scrollIntoView());
+  return true;
+};
+
+const extendInCell =
+  (forward: boolean): Command =>
+  (state, dispatch) => {
+    if (!inCell(state)) return false;
+    const { $head, anchor } = state.selection;
+    const edge = forward ? $head.end() : $head.start();
+    if ($head.pos === edge) return true;
+    dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, anchor, edge)));
+    return true;
+  };
+
+const leaveCode: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== N.code_block || $from.parentOffset !== $from.parent.content.size) return false;
+  if (!$from.parent.textContent.endsWith("\n\n")) return false;
+  if (dispatch) {
+    const end = $from.end();
+    const tr = state.tr.delete(end - 2, end);
+    const after = tr.mapping.map($from.after());
+    tr.insert(after, N.paragraph!.create());
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+  }
+  return true;
+};
+
+const insertSpaces: Command = (state, dispatch) => {
+  const { $from, $to, empty } = state.selection;
+  if ($from.parent.type !== N.code_block) return false;
+  if (empty || !$from.sameParent($to)) {
+    dispatch?.(state.tr.insertText("  "));
+    return true;
+  }
+  if (dispatch) {
+    const text = $from.parent.textContent;
+    const base = $from.start();
+    const tr = state.tr;
+    for (let start = lineStart(text, $from.parentOffset); start <= $to.parentOffset; ) {
+      if (text[start] !== "\n" && start < text.length) tr.insertText("  ", tr.mapping.map(base + start));
+      const next = text.indexOf("\n", start);
+      if (next === -1 || next >= $to.parentOffset) break;
+      start = next + 1;
+    }
+    dispatch(tr);
+  }
+  return true;
+};
+
+const lineStart = (text: string, offset: number) => text.lastIndexOf("\n", offset - 1) + 1;
+
+const indentNewline: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parent.type !== N.code_block) return false;
+  const text = $from.parent.textContent;
+  const start = lineStart(text, $from.parentOffset);
+  const before = text.slice(start, $from.parentOffset);
+  const indent = /^[ \t]*/.exec(before)![0];
+  if (dispatch) {
+    const base = $from.start();
+    if (before && !before.trim()) dispatch(state.tr.insertText("\n", base + start, $from.pos).scrollIntoView());
+    else dispatch(state.tr.insertText(`\n${indent}`).scrollIntoView());
+  }
+  return true;
+};
+
+const dedentLine: Command = (state, dispatch) => {
+  const { $from, $to } = state.selection;
+  if ($from.parent.type !== N.code_block) return false;
+  if (!dispatch) return true;
+  const text = $from.parent.textContent;
+  const base = $from.start();
+  const last = $from.sameParent($to) ? $to.parentOffset : $from.parentOffset;
+  const tr = state.tr;
+  for (let start = lineStart(text, $from.parentOffset); start <= last; ) {
+    const remove = /^( {1,2}|\t)/.exec(text.slice(start))?.[0].length ?? 0;
+    if (remove) tr.delete(tr.mapping.map(base + start), tr.mapping.map(base + start + remove));
+    const next = text.indexOf("\n", start);
+    if (next === -1 || next >= last) break;
+    start = next + 1;
+  }
+  if (tr.docChanged) dispatch(tr);
+  return true;
+};
+
+const liftAtStart: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.parentOffset !== 0 || $from.node(-1)?.type !== N.list_item) return false;
+  return liftListItem(N.list_item!)(state, dispatch);
+};
+
+const codeFenceOnEnter: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.parent.type !== N.paragraph) return false;
+  const match = /^```([\w+#.-]*)$/.exec($from.parent.textContent);
+  if (!match) return false;
+  if (dispatch) {
+    const from = $from.before();
+    const tr = state.tr.replaceWith(from, $from.after(), N.code_block!.create({ language: match[1] }));
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, from + 1)));
+  }
+  return true;
+};
+
+function pointInto(view: EditorView, nodePos: number, nodeSize: number, direction: 1 | -1): number | undefined {
+  const dom = view.nodeDOM(nodePos) as HTMLElement | null;
+  if (!dom?.getBoundingClientRect) return undefined;
+  const rect = dom.getBoundingClientRect();
+  const caret = view.coordsAtPos(view.state.selection.head);
+  const left = Math.min(Math.max(caret.left, rect.left + 2), rect.right - 2);
+  const top = direction === 1 ? rect.top + 6 : rect.bottom - 6;
+  const hit = view.posAtCoords({ left, top });
+  if (!hit || hit.pos <= nodePos || hit.pos >= nodePos + nodeSize) return undefined;
+  return hit.pos;
+}
+
+const tableVertical =
+  (direction: 1 | -1): Command =>
+  (state, dispatch, view) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !view) return false;
+    let depth = $from.depth;
+    while (depth > 0 && $from.node(depth).type !== N.table_cell && $from.node(depth).type !== N.table_header) depth--;
+    if (depth < 3 || !view.endOfTextblock(direction === 1 ? "down" : "up")) return false;
+    const tableDepth = depth - 2;
+    const table = $from.node(tableDepth);
+    const targetRow = $from.index(tableDepth) + direction;
+    const column = $from.index(depth - 1);
+    let target: Selection;
+    if (targetRow < 0 || targetRow >= table.childCount) {
+      const pos = direction === 1 ? $from.after(tableDepth) : $from.before(tableDepth);
+      target = Selection.near(state.doc.resolve(pos), direction);
+    } else {
+      let pos = $from.start(tableDepth);
+      for (let row = 0; row < targetRow; row++) pos += table.child(row).nodeSize;
+      const row = table.child(targetRow);
+      pos += 1;
+      const index = Math.min(column, row.childCount - 1);
+      for (let cell = 0; cell < index; cell++) pos += row.child(cell).nodeSize;
+      const cell = row.child(index);
+      target = TextSelection.create(state.doc, direction === 1 ? pos + 1 : pos + cell.nodeSize - 1);
+      const hit = pointInto(view, pos, cell.nodeSize, direction);
+      if (hit !== undefined) target = TextSelection.create(state.doc, hit);
+    }
+    dispatch?.(state.tr.setSelection(target).scrollIntoView());
+    return true;
+  };
+
+const exitEmptyItem: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.parent.content.size || $from.node(-1)?.type !== N.list_item) return false;
+  return liftListItem(N.list_item!)(state, dispatch);
+};
+
+type SaveResult = { start: number; end: number; delta: number; ranges: [number, number][] };
+
+interface BusMember {
+  shift(file: number, results: SaveResult[]): void;
+  flush(): Promise<void>;
+  busy(): boolean;
+  view(): EditorView;
+  ready(): Promise<void>;
+}
+
+interface Bus {
+  members: Set<BusMember>;
+  reloadAll: (changedFrom?: string) => Promise<void>;
+  inserts: string[];
+  step?: (from: Element, down: boolean) => boolean;
+}
+
+let remountTimer: ReturnType<typeof setTimeout> | undefined;
+const scheduleRemount = () => {
+  clearTimeout(remountTimer);
+  remountTimer = setTimeout(() => document.dispatchEvent(new Event("nimbus:remount")), 50);
+};
+
+function guardChrome(root: HTMLElement, editable: (target: Element) => boolean) {
+  root.addEventListener("mousedown", (event) => {
+    const target = event.target as Element;
+    if (!editable(target) && !target.closest("a, button, summary, input, textarea, select, [role='tab'], [data-nbr-prop]")) event.preventDefault();
+  });
+}
+
+function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<ReviewEditor>) {
+  return {
+    island: (node: PMNode): NodeView => {
+      const dom = (loaded.islands.get(node.attrs.html) as HTMLElement | undefined) ?? document.createElement("div");
+      dom.setAttribute("contenteditable", "false");
+      dom.setAttribute("data-nbr-island", "");
+      const editors = (loaded.regions.get(node.attrs.html) ?? []).map((holder) => spawn(holder as HTMLElement));
+      guardChrome(dom, (target) => Boolean(target.closest(".nbr-pm") && target.closest(".nbr-pm") !== dom.closest(".nbr-pm")));
+      return {
+        dom,
+        update: (next) => next.type === N.island && next.attrs.html === node.attrs.html,
+        ignoreMutation: () => true,
+        stopEvent: () => true,
+        destroy: () => editors.forEach((editor) => void editor.then((instance) => instance.destroy())),
+      };
+    },
+    container: (node: PMNode): NodeView => {
+      const entry = loaded.containers.get(node.attrs.html);
+      if (!entry) {
+        const dom = document.createElement("div");
+        return { dom, contentDOM: dom };
+      }
+      const shell = entry.shell as HTMLElement;
+      const content = entry.content as HTMLElement;
+      shell.setAttribute("data-nbr-shell", "");
+      content.setAttribute("data-nbr-content", "");
+      content.replaceChildren();
+      for (const element of shell.querySelectorAll("*")) if (!content.contains(element) && !element.contains(content)) element.setAttribute("contenteditable", "false");
+      guardChrome(shell, (target) => content.contains(target));
+      return {
+        dom: shell,
+        contentDOM: content,
+        stopEvent: (event) => Boolean((event.target as Element | null)?.closest?.("[data-nbr-prop]")),
+        update: (next) => next.type === N.container && next.attrs.html === node.attrs.html,
+        ignoreMutation: (mutation) => mutation.type === "attributes" || (mutation.type !== "selection" && !content.contains(mutation.target)),
+      };
+    },
+    inline_island: (node: PMNode): NodeView => {
+      const dom = document.createElement("span");
+      dom.setAttribute("data-nbr-inline-island", "");
+      dom.style.display = "contents";
+      dom.innerHTML = node.attrs.html;
+      dom.setAttribute("contenteditable", "false");
+      return { dom, update: (next) => next.type === N.inline_island && next.attrs.html === node.attrs.html, ignoreMutation: () => true, stopEvent: (event) => event.type !== "mousedown" };
+    },
+    code_block: (node: PMNode): NodeView => {
+      const holder = document.createElement("div");
+      holder.innerHTML = node.attrs.html ?? "";
+      const figure = (holder.querySelector("figure") as HTMLElement | null) ?? document.createElement("figure");
+      if (!figure.classList.contains("nb-code-figure")) figure.className = "nb-code-figure";
+      figure.setAttribute("data-nb-lang", node.attrs.language || "text");
+      let pre = figure.querySelector("pre");
+      if (!pre) {
+        pre = document.createElement("pre");
+        pre.className = "astro-code";
+        figure.append(pre);
+      }
+      for (const stale of figure.querySelectorAll(".nb-code-copy")) stale.remove();
+      const rendered = pre.querySelector("code");
+      const code = document.createElement("code");
+      const layer = rendered && rendered.textContent?.replace(/\n$/, "") === node.textContent ? rendered : null;
+      pre.replaceChildren(code);
+      if (layer) {
+        layer.setAttribute("data-nbr-code-layer", "");
+        layer.setAttribute("aria-hidden", "true");
+        layer.setAttribute("contenteditable", "false");
+        pre.setAttribute("data-nbr-layered", "");
+        pre.append(layer);
+      }
+      for (const element of figure.querySelectorAll("*")) if (element !== pre && element !== code && !element.contains(pre)) element.setAttribute("contenteditable", "false");
+      figure.addEventListener("mousedown", (event) => {
+        if (!pre.contains(event.target as Node)) event.preventDefault();
+      });
+      const chrome = new MutationObserver(() => {
+        for (const child of figure.children) if (child !== pre && !child.contains(pre)) child.setAttribute("contenteditable", "false");
+      });
+      chrome.observe(figure, { childList: true });
+      const original = node.textContent;
+      const sync = (current: PMNode) => {
+        if (layer) pre.toggleAttribute("data-nbr-layered", current.textContent === original);
+      };
+      if (!rendered) scheduleRemount();
+      return {
+        dom: figure,
+        contentDOM: code,
+        stopEvent: (event) => !pre.contains(event.target as Node),
+        update: (next) => {
+          if (next.type !== N.code_block || next.attrs.language !== node.attrs.language) return false;
+          sync(next);
+          return true;
+        },
+        ignoreMutation: (mutation) => mutation.type === "attributes" || (mutation.type !== "selection" && !code.contains(mutation.target)),
+        destroy: () => chrome.disconnect(),
+      };
+    },
+  };
+}
+
+interface Baseline {
+  uids: string[];
+  nodes: Map<string, PMNode>;
+}
+
+const parseSrc = (src: string | null) => {
+  if (!src) return null;
+  const [file, range] = src.split(":");
+  const [start, end] = range!.split("-").map(Number);
+  return { file: Number(file), start: start!, end: end! };
+};
+
+const sameUnit = (a: PMNode, b: PMNode) => {
+  if (a.type !== b.type) return false;
+  if (a.type === N.container || a.type === N.island) return a.attrs.html === b.attrs.html;
+  const ignored = new Set(["src", "uid", "id"]);
+  for (const key of Object.keys(a.attrs)) if (!ignored.has(key) && a.attrs[key] !== b.attrs[key]) return false;
+  const shared = { src: a.attrs.src, uid: a.attrs.uid, ...("id" in a.attrs ? { id: a.attrs.id } : {}) };
+  return a.content.eq(b.content) && a.sameMarkup(a.type.create({ ...b.attrs, ...shared }, null, b.marks));
+};
+
+function lcs(base: string[], current: (string | null)[]): [number, number][] {
+  const n = base.length;
+  const m = current.length;
+  const table: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--) table[i]![j] = base[i] === current[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+  const pairs: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (base[i] === current[j]) {
+      pairs.push([i, j]);
+      i++;
+      j++;
+    } else if (table[i + 1]![j]! >= table[i]![j + 1]!) i++;
+    else j++;
+  }
+  return pairs;
+}
+
+interface Op {
+  file: number;
+  replace: [number, number][];
+  anchor?: { start: number; end: number; side: "after" | "before"; node: Md; skip?: number };
+  before: Md[];
+  after: Md[];
+  sent: PMNode[];
+  anchorUid?: string;
+}
+
+const bases = new Map<number, string>();
+
+const stampsOf = (root: ParentNode) =>
+  [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
+
+const stampFiles = (root: ParentNode) => [...new Set(stampsOf(root).map(([file]) => Number(file)))];
+
+const noteBases = (root: ParentNode) => {
+  for (const [file, rev] of stampsOf(root)) if (rev) bases.set(Number(file), rev);
+};
+
+export async function startEditor(options: EditorOptions): Promise<ReviewEditor> {
+  const { root, post, toast } = options;
+  installHold();
+  noteBases(root);
+  if (!document.getElementById("nbr-pm-style")) {
+    const style = document.createElement("style");
+    style.id = "nbr-pm-style";
+    style.textContent = STYLE;
+    document.head.append(style);
+  }
+
+  const files = stampFiles(root);
+  const codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
+  let loaded = loadDocument(root, codeUnits);
+  root.replaceChildren();
+  const bus: Bus = options.bus ?? { members: new Set(), reloadAll: async () => {}, inserts: [] };
+  const spawn = (holder: HTMLElement) => startEditor({ root: holder, post, toast, onSaved: options.onSaved, units: codeUnits, bus, region: true });
+
+  const baselines = new Map<string, Baseline>();
+  const captureBaseline = (doc: PMNode) => {
+    baselines.clear();
+    const visit = (parent: PMNode, key: string) => {
+      const entry: Baseline = { uids: [], nodes: new Map() };
+      parent.forEach((child) => {
+        if (!child.attrs.src && !MAPPED_TYPES.has(child.type.name)) return;
+        entry.uids.push(child.attrs.uid);
+        entry.nodes.set(child.attrs.uid, child);
+        if (child.type === N.container) visit(child, child.attrs.html);
+      });
+      baselines.set(key, entry);
+    };
+    visit(doc, "doc");
+  };
+
+  const withUids = (doc: PMNode) => {
+    const tr = EditorState.create({ doc }).tr;
+    const visit = (parent: PMNode, offset: number) =>
+      parent.forEach((child, childOffset) => {
+        const pos = offset + childOffset;
+        if (child.type.spec.attrs?.uid) tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid() });
+        if (child.type === N.container) visit(child, pos + 1);
+      });
+    visit(doc, 0);
+    return tr.doc;
+  };
+
+  let saving: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let lastFailure = "";
+
+  const toolbar = createToolbar();
+  let tableBar: ReturnType<typeof createTableAdders> | null = null;
+  const menu = createMenu((message) => toast(message));
+
+  async function pasteMarkdown(target: EditorView, text: string) {
+    const { from, to } = target.state.selection;
+    const result = await post("markdown", { text });
+    const holder = document.createElement("div");
+    holder.innerHTML = typeof result.html === "string" ? result.html : "";
+    if (result.status !== "ok" || !holder.childNodes.length) {
+      target.dispatch(target.state.tr.insertText(text, from, to).scrollIntoView());
+      return;
+    }
+    const parsed = clipboardParser.parseSlice(holder);
+    const slice = new Slice(trimCode(withoutOpaque(parsed.content)), parsed.openStart, parsed.openEnd);
+    const lead = /^[ \t]*/.exec(text)![0];
+    const trail = /[ \t]*$/.exec(text)![0];
+    const tr = target.state.tr.replaceRange(from, to, slice);
+    if (slice.openStart > 0) {
+      if (trail) tr.insertText(trail, tr.mapping.map(to));
+      if (lead) tr.insertText(lead, from);
+    }
+    target.dispatch(tr.scrollIntoView());
+  }
+
+  const undoInsert: Command = (_state, dispatch) => {
+    const id = bus.inserts.at(-1);
+    if (!id) return false;
+    if (dispatch) {
+      bus.inserts.pop();
+      void (async () => {
+        await flush();
+        const previous = articleOf(await fetchPage());
+        const result = await post("revert", { undo: id });
+        if (result.status !== "saved") {
+          toast("That insert can't be undone: the file changed since.");
+          return;
+        }
+        await bus.reloadAll(previous);
+      })();
+    }
+    return true;
+  };
+
+  const leaveTopLevel = (index: number) => {
+    const { doc } = view.state;
+    let pos = 0;
+    for (let child = 0; child <= index; child++) pos += doc.child(child).nodeSize;
+    const next = doc.maybeChild(index + 1);
+    const tr = view.state.tr;
+    if (!next?.isTextblock) tr.insert(pos, N.paragraph!.create());
+    view.focus();
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView());
+    return true;
+  };
+
+  const shown = (element: Element) => element.getClientRects().length > 0;
+
+  const stopsIn = (host: Element): Element[] =>
+    [...host.querySelectorAll(".nbr-pm, [data-nbr-prop], [data-nbr-content]")].filter(
+      (element) => shown(element) && element.parentElement?.closest(".nbr-pm") === view.dom && !element.parentElement?.closest("[data-nbr-prop]"),
+    );
+
+  const focusStop = (stop: Element, down: boolean): boolean => {
+    if (stop.hasAttribute("data-nbr-prop")) {
+      const field = stop as HTMLElement;
+      field.focus();
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      range.collapse(down);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      return true;
+    }
+    if (stop.hasAttribute("data-nbr-content")) {
+      const $pos = view.state.doc.resolve(view.posAtDOM(stop, 0));
+      let depth = $pos.depth;
+      while (depth > 0 && $pos.node(depth).type !== N.container) depth--;
+      if (!depth) return false;
+      const { doc } = view.state;
+      const target = down ? Selection.findFrom(doc.resolve($pos.start(depth)), 1, true) : Selection.findFrom(doc.resolve($pos.end(depth)), -1, true);
+      if (!target || target instanceof NodeSelection) return false;
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+      return true;
+    }
+    const member = [...bus.members].find((other) => other.view().dom === stop);
+    if (!member) return false;
+    const inner = member.view();
+    inner.focus();
+    inner.dispatch(inner.state.tr.setSelection(down ? Selection.atStart(inner.state.doc) : Selection.atEnd(inner.state.doc)).scrollIntoView());
+    return true;
+  };
+
+  const walkFrom = (index: number, down: boolean): boolean => {
+    const { doc } = view.state;
+    const offsets: number[] = [];
+    doc.forEach((_child, offset) => offsets.push(offset));
+    for (let at = index; at >= 0 && at < doc.childCount; at += down ? 1 : -1) {
+      const child = doc.child(at);
+      const pos = offsets[at]!;
+      if (child.type === N.island || child.type === N.container) {
+        const host = view.nodeDOM(pos) as Element | null;
+        const stops = host ? stopsIn(host) : [];
+        const stop = down ? stops[0] : stops.at(-1);
+        if (stop && focusStop(stop, down)) return true;
+        continue;
+      }
+      const target = down ? Selection.findFrom(doc.resolve(pos + 1), 1, true) : Selection.findFrom(doc.resolve(pos + child.nodeSize - 1), -1, true);
+      if (target && !(target instanceof NodeSelection)) {
+        view.focus();
+        view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+        return true;
+      }
+    }
+    return down ? leaveTopLevel(doc.childCount - 1) : false;
+  };
+
+  if (!options.region)
+    bus.step = (from, down) => {
+      let index = -1;
+      let host: Element | null = null;
+      view.state.doc.forEach((_child, offset, at) => {
+        const dom = view.nodeDOM(offset) as Element | null;
+        if (index === -1 && dom?.contains(from)) {
+          index = at;
+          host = dom;
+        }
+      });
+      if (index === -1 || !host) return false;
+      const stops = stopsIn(host);
+      const at = stops.findIndex((stop) => stop === from || stop.contains(from));
+      const next = at === -1 ? undefined : stops[at + (down ? 1 : -1)];
+      if (next && focusStop(next, down)) return true;
+      return walkFrom(index + (down ? 1 : -1), down);
+    };
+
+  const vertical =
+    (down: boolean): Command =>
+    (state, dispatch, current) => {
+      if (!current || !state.selection.empty) return false;
+      const { $head } = state.selection;
+      const code = $head.parent.type === N.code_block;
+      const text = $head.parent.textContent;
+      const atEdge = code ? !(down ? text.slice($head.parentOffset) : text.slice(0, $head.parentOffset)).includes("\n") : current.endOfTextblock(down ? "down" : "up");
+      if (!atEdge && code) {
+        const offset = $head.parentOffset;
+        const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
+        const column = offset - lineStart;
+        let target: number;
+        if (down) {
+          const nextStart = text.indexOf("\n", offset) + 1;
+          const nextEnd = text.indexOf("\n", nextStart);
+          target = Math.min(nextStart + column, nextEnd === -1 ? text.length : nextEnd);
+        } else {
+          const previousStart = text.lastIndexOf("\n", lineStart - 2) + 1;
+          target = Math.min(previousStart + column, lineStart - 1);
+        }
+        dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, $head.start() + target)).scrollIntoView());
+        return true;
+      }
+      if (!atEdge) return false;
+      const beyond = down ? Selection.findFrom(state.doc.resolve($head.after()), 1, true) : Selection.findFrom(state.doc.resolve($head.before()), -1, true);
+      const inside = beyond && !(beyond instanceof NodeSelection);
+      const $edge = state.doc.resolve(down ? $head.after() : $head.before());
+      const adjacent = down ? $edge.nodeAfter : $edge.nodeBefore;
+      const overComponent = Boolean(adjacent && (adjacent.type === N.island || adjacent.type === N.container));
+      const jump = () => {
+        dispatch?.(state.tr.setSelection(beyond!).scrollIntoView());
+        return true;
+      };
+      if (options.region) {
+        if (!inside) return bus.step?.(current.dom, down) ?? false;
+        return overComponent || code ? jump() : false;
+      }
+      const top = $head.index(0);
+      if (inside && beyond.$head.index(0) === top) return overComponent || code ? jump() : false;
+      if ($head.depth >= 2 && $head.node(1).type === N.container) {
+        const holder = (current.nodeDOM($head.before(1)) as Element | null)?.querySelector("[data-nbr-content]");
+        if (holder) return bus.step?.(holder, down) ?? false;
+      }
+      return walkFrom(top + (down ? 1 : -1), down);
+    };
+
+  let blockedAt = 0;
+  let newItem: ((from: number, to: number) => void) | null = null;
+  const newItemOnEnter: Command = (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!newItem || !empty || $from.depth !== 1 || $from.parent.type !== N.paragraph || $from.parent.content.size) return false;
+    if ($from.index(0) !== state.doc.childCount - 1 || state.doc.childCount < 2) return false;
+    if (dispatch) newItem($from.before(1), $from.after(1));
+    return true;
+  };
+  const plugins = () => [
+    keepComponents((typed) => {
+      if (Date.now() - blockedAt > 3000) toast("That selection covers a part of the page review mode can't remove, so it was kept.");
+      blockedAt = Date.now();
+      setTimeout(() => {
+        const { selection } = view.state;
+        if (selection.empty) return;
+        const tr = view.state.tr.setSelection(Selection.near(selection.$from));
+        view.dispatch(typed ? tr.insertText(typed) : tr);
+      });
+    }),
+    selectionGuard,
+    uidPlugin,
+    rules,
+    keymap({
+      "Mod-z": chainCommands(undo, undoInsert),
+      "Shift-Mod-z": redo,
+      "Mod-y": redo,
+      "Mod-b": toggleAll(M.strong!),
+      "Mod-i": toggleAll(M.em!),
+      "Mod-e": toggleAll(M.code!),
+      "Mod-Shift-x": toggleAll(M.strike!),
+      "Mod-a": selectWithin,
+      "Mod-k": () => {
+        toolbar.link(view);
+        return true;
+      },
+      Enter: chainCommands(enterCovered, exitContainer, enterInCell, leaveCode, indentNewline, codeFenceOnEnter, exitEmptyItem, newItemOnEnter, splitListItem(N.list_item!)),
+      "Mod-Enter": exitCode,
+      "Shift-Enter": chainCommands(exitCode, noBreakHere, (state, dispatch) => {
+        dispatch?.(state.tr.replaceSelectionWith(N.hard_break!.create()).scrollIntoView());
+        return true;
+      }),
+      Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), inList),
+      "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), inList),
+      Backspace: chainCommands(keepCovered, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
+      Delete: chainCommands(keepCovered, deleteIntoAtom),
+      "Shift-ArrowUp": extendInCell(false),
+      "Shift-ArrowDown": extendInCell(true),
+      "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
+      "Shift-ArrowRight": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.end(),
+      ArrowDown: chainCommands(tableVertical(1), enterTable(1), vertical(true)),
+      ArrowUp: chainCommands(tableVertical(-1), enterTable(-1), vertical(false)),
+      Escape: () => {
+        void flush();
+        (view.dom as HTMLElement).blur();
+        return true;
+      },
+    }),
+    keymap(baseKeymap),
+    history(),
+    tableEditing(),
+    noCellSelection,
+    dropCursor(),
+    placeholderPlugin,
+    highlightPlugin,
+  ];
+
+  const view: EditorView = new EditorView(
+    { mount: root },
+    {
+      state: EditorState.create({ doc: withUids(loaded.doc), plugins: plugins() }),
+      nodeViews: nodeViews(loaded, spawn),
+      domParser: loaded.parser,
+      clipboardParser: clipboardParser,
+      transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
+      attributes: { class: "nbr-pm", spellcheck: "true" },
+      handleKeyDown: (_view, event) => menu.key(view, event),
+      handleKeyPress: (pressView, event) => {
+        const { $from, $to, empty } = pressView.state.selection;
+        if (empty || event.metaKey || event.ctrlKey || event.key.length !== 1) return false;
+        if ($from.parent.type !== N.code_block || !$from.sameParent($to)) return false;
+        pressView.dispatch(pressView.state.tr.insertText(event.key).scrollIntoView());
+        return true;
+      },
+      handlePaste: (pasteView, event) => {
+        collapseIfCovering(pasteView);
+        const text = event.clipboardData?.getData("text/plain") ?? "";
+        if (!inCell(pasteView.state) && pasteView.state.selection.$from.parent.type !== N.code_block) {
+          if (event.clipboardData?.getData("text/html") || !MARKDOWN_HINT.test(text)) return false;
+          void pasteMarkdown(pasteView, text);
+          return true;
+        }
+        const flat = pasteView.state.selection.$from.parent.type === N.code_block ? text : text.replace(/\s*\r?\n\s*/g, " ").replace(/\t+/g, " ");
+        pasteView.dispatch(pasteView.state.tr.insertText(flat).scrollIntoView());
+        return true;
+      },
+      handleClickOn: (_view, _pos, _node, _nodePos, event) => {
+        const link = (event.target as Element).closest("a");
+        if (link) event.preventDefault();
+        return false;
+      },
+      handleDOMEvents: {
+        click: (_view, event) => {
+          if ((event.target as Element).closest("a")) event.preventDefault();
+          return false;
+        },
+        blur: () => {
+          schedule(0);
+          setTimeout(() => tableBar?.update());
+          return false;
+        },
+      },
+      dispatchTransaction(tr) {
+        const state = view.state.apply(tr);
+        view.updateState(state);
+        if (tr.docChanged && !tr.getMeta("nbr-sync")) schedule();
+        toolbar.update(view);
+        tableBar?.update();
+        menu.update(view, tr);
+      },
+    },
+  );
+  tableBar = createTableAdders(view);
+  captureBaseline(view.state.doc);
+
+  let scheduled = false;
+  const pendingTimer = () => scheduled;
+  const fileIds = () => {
+    const ids = [...files];
+    view.state.doc.descendants((node) => {
+      const source = parseSrc(node.attrs.src ?? null);
+      if (source) ids.push(source.file);
+      return true;
+    });
+    return ids;
+  };
+
+  function schedule(delay = 600) {
+    clearTimeout(timer);
+    scheduled = true;
+    timer = setTimeout(() => (view.composing ? schedule(delay) : void flush()), delay);
+  }
+
+  function computeOps(doc: PMNode): Op[] | string {
+    const ops: Op[] = [];
+    const visit = (parent: PMNode, key: string): string | undefined => {
+      const base = baselines.get(key);
+      if (!base) return undefined;
+      const current: PMNode[] = [];
+      parent.forEach((child) => current.push(child));
+      const unchanged = current.map((child) => {
+        const original = base.nodes.get(child.attrs.uid);
+        return original && sameUnit(original, child) ? child.attrs.uid : null;
+      });
+      const pairs = lcs(base.uids, unchanged);
+      const boundaries: [number, number][] = [[-1, -1], ...pairs, [base.uids.length, current.length]];
+      for (let k = 0; k < boundaries.length - 1; k++) {
+        const [bi, ci] = boundaries[k]!;
+        const [bj, cj] = boundaries[k + 1]!;
+        const baseSegment = base.uids.slice(bi + 1, bj).map((uid) => base.nodes.get(uid)!);
+        const currentSegment = current.slice(ci + 1, cj).filter((node) => !isEmptyParagraph(node));
+        if (!baseSegment.length && !currentSegment.length) continue;
+        if ([...baseSegment, ...currentSegment].some((node) => node.type === N.island || node.type === N.container)) {
+          const containers = [...baseSegment, ...currentSegment].filter((node) => node.type === N.container || node.type === N.island);
+          const onlyKept = containers.every((node) => baseSegment.some((other) => other.attrs.html === node.attrs.html) && currentSegment.some((other) => other.attrs.html === node.attrs.html));
+          if (!onlyKept) return "Components can't be moved or removed from review mode yet.";
+        }
+        const sources = baseSegment.map((node) => parseSrc(node.attrs.src));
+        if (sources.some((source) => !source))
+          return "Part of this change can't be traced back to the source file.";
+        if (sources.length) {
+          const file = sources[0]!.file;
+          if (sources.some((source) => source!.file !== file)) return "This change spans two source files.";
+          ops.push({
+            file,
+            replace: sources.map((source) => [source!.start, source!.end]),
+            before: baseSegment.map(toMdast),
+            after: currentSegment.map(toMdast),
+            sent: currentSegment,
+          });
+        } else {
+          const left = bi >= 0 ? base.nodes.get(base.uids[bi]!) : undefined;
+          const right = bj < base.uids.length ? base.nodes.get(base.uids[bj]!) : undefined;
+          let leftSrc = left && parseSrc(left.attrs.src);
+          const rightSrc = right && parseSrc(right.attrs.src);
+          let leftNode = left;
+          let skip = 0;
+          if (!leftSrc && !rightSrc)
+            for (let back = bi; back >= 0; back--) {
+              const candidate = base.nodes.get(base.uids[back]!);
+              const source = candidate && parseSrc(candidate.attrs.src);
+              if (source) {
+                leftSrc = source;
+                leftNode = candidate;
+                break;
+              }
+              if (!candidate || (candidate.type !== N.island && candidate.type !== N.container)) break;
+              if (!INVISIBLE.has(loaded.islands.get(candidate.attrs.html)?.tagName ?? "")) skip++;
+            }
+          const anchorNode = leftSrc ? leftNode! : rightSrc ? right! : undefined;
+          const anchorSrc = leftSrc ?? rightSrc;
+          if ((!anchorNode || !anchorSrc) && key === "doc" && cj === current.length && !options.region) {
+            const file = fileIds()[0];
+            if (file === undefined) return "There's nothing mapped on this page to save next to.";
+            ops.push({ file, replace: [], anchor: { start: -1, end: -1, side: "after", node: { type: "eof" } }, before: [], after: currentSegment.map(toMdast), sent: currentSegment });
+            continue;
+          }
+          if (!anchorNode || !anchorSrc) return "A new block here has nothing next to it in the source to attach to.";
+          const side = leftSrc ? "after" : "before";
+          ops.push({
+            file: anchorSrc.file,
+            replace: [],
+            anchor: { start: anchorSrc.start, end: anchorSrc.end, side, node: toMdast(anchorNode), ...(skip ? { skip } : {}) },
+            before: [],
+            after: currentSegment.map(toMdast),
+            sent: currentSegment,
+            anchorUid: anchorNode.attrs.uid,
+          });
+        }
+      }
+      for (const child of current) if (child.type === N.container) {
+        const failure = visit(child, child.attrs.html);
+        if (failure) return failure;
+      }
+      return undefined;
+    };
+    const failure = visit(doc, "doc");
+    return failure ?? ops;
+  }
+
+  async function flush(): Promise<void> {
+    clearTimeout(timer);
+    scheduled = false;
+    if (saving) {
+      await saving;
+      return flush();
+    }
+    let doc = view.state.doc;
+    let ops = computeOps(doc);
+    if (typeof ops === "string") {
+      if (ops !== lastFailure) toast(`${ops} Undoing that change.`);
+      lastFailure = ops;
+      for (let step = 0; step < 50 && typeof ops === "string"; step++) {
+        if (!undo(view.state, view.dispatch)) break;
+        doc = view.state.doc;
+        ops = computeOps(doc);
+      }
+      clearTimeout(timer);
+      if (typeof ops === "string") {
+        await reloadFromServer();
+        return;
+      }
+    }
+    lastFailure = "";
+    if (!ops.length) return;
+    saving = (async () => {
+      const byFile = new Map<number, Op[]>();
+      for (const op of ops) byFile.set(op.file, [...(byFile.get(op.file) ?? []), op]);
+      for (const [file, fileOps] of byFile) {
+        const result = await post("apply", {
+          file,
+          rev: bases.get(file),
+          ops: fileOps.map(({ replace, anchor, before, after }) => ({ replace, anchor, before, after })),
+        });
+        if (result.status === "saved" && typeof result.rev === "string") bases.set(file, result.rev);
+        if (result.status !== "saved") {
+          if (result.status === "stale") {
+            toast("This page changed on disk, so your last edit wasn't saved. Showing the latest.");
+            await reloadFromServer();
+            return;
+          }
+          if (result.status === "error") {
+            toast("The dev server couldn't save your last edit. Showing the file as it is.");
+            await reloadFromServer();
+            return;
+          }
+          toast("That edit can't be written as Markdown, so it was undone.");
+          await reloadFromServer();
+          return;
+        }
+        if (result.partial) toast("Part of that edit can't be written as Markdown, so that part was undone.");
+        if (result.relocated) {
+          await reloadFromServer();
+          return;
+        }
+        syncSources(file, fileOps, result.ops as SaveResult[]);
+        shiftProps(file, result.ops as SaveResult[]);
+        for (const other of bus.members) if (other !== member) other.shift(file, result.ops as SaveResult[]);
+      }
+      captureBaselineFrom(doc);
+      options.onSaved?.();
+    })();
+    try {
+      await saving;
+    } finally {
+      saving = null;
+    }
+  }
+
+  const pendingSrc = new Map<string, string | null>();
+
+  function syncSources(file: number, ops: Op[], results: { start: number; end: number; delta: number; ranges: [number, number][] }[]) {
+    const shiftFor = (offset: number) => results.filter((result) => result.end <= offset).reduce((sum, result) => sum + result.delta, 0);
+    const sentUids = new Map<string, string>();
+    const deleted = results.filter((result) => !result.ranges.length && result.end > result.start);
+    ops.forEach((op, index) => {
+      const sorted = [...results].sort((a, b) => a.start - b.start);
+      const result = sorted.find((candidate) => candidate.start === (op.replace[0]?.[0] ?? op.anchor!.start)) ?? results[index]!;
+      const skipped: (PMNode | "skip")[] = Array.from({ length: op.anchor?.skip ? Math.max(0, result.ranges.length - 1 - op.sent.length) : 0 }, () => "skip");
+      const nodes = op.anchor ? (op.anchor.side === "after" ? [null, ...skipped, ...op.sent] : [...op.sent, null]) : op.sent;
+      nodes.forEach((node, k) => {
+        const range = result.ranges[k];
+        if (!range || node === "skip") return;
+        const uid = node ? node.attrs.uid : op.anchorUid!;
+        sentUids.set(uid, `${file}:${range[0]}-${range[1]}`);
+      });
+    });
+    const tr = view.state.tr;
+    view.state.doc.descendants((node, pos) => {
+      if (!node.type.spec.attrs?.uid || !node.attrs.uid) return true;
+      const updated = sentUids.get(node.attrs.uid);
+      const source = parseSrc(node.attrs.src);
+      let next: string | null | undefined;
+      if (updated !== undefined) next = updated;
+      else if (source && source.file === file && deleted.some((result) => source.start >= result.start && source.end <= result.end)) next = null;
+      else if (source && source.file === file) {
+        const shift = shiftFor(source.start);
+        if (shift) next = `${file}:${source.start + shift}-${source.end + shift}`;
+      }
+      if (next !== undefined && next !== node.attrs.src) {
+        tr.setNodeMarkup(pos, null, { ...node.attrs, src: next });
+        pendingSrc.set(node.attrs.uid, next);
+      }
+      return node.type === N.container || node.type.name === "doc";
+    });
+    if (tr.docChanged || tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
+  }
+
+  function captureBaselineFrom(sentDoc: PMNode) {
+    const visit = (parent: PMNode, key: string) => {
+      const entry: Baseline = { uids: [], nodes: new Map() };
+      parent.forEach((child) => {
+        const src = pendingSrc.get(child.attrs.uid);
+        const node = src !== undefined ? child.type.create({ ...child.attrs, src }, child.content, child.marks) : child;
+        if (!node.attrs.src && !MAPPED_TYPES.has(node.type.name)) return;
+        entry.uids.push(child.attrs.uid);
+        entry.nodes.set(child.attrs.uid, node);
+        if (child.type === N.container) visit(child, child.attrs.html);
+      });
+      baselines.set(key, entry);
+    };
+    baselines.clear();
+    visit(sentDoc, "doc");
+    pendingSrc.clear();
+  }
+
+  async function reloadFromServer(changedFrom?: string) {
+    if (options.region) return bus.reloadAll(changedFrom);
+    let html = await fetchPage();
+    for (let attempt = 0; changedFrom !== undefined && articleOf(html) === changedFrom && attempt < 40; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      html = await fetchPage();
+    }
+    await reload(html);
+  }
+  if (!options.bus) bus.reloadAll = reloadFromServer;
+
+  function applyShift(file: number, results: SaveResult[]) {
+    syncSources(file, [], results);
+    for (const entry of baselines.values())
+      for (const [uid, node] of entry.nodes) {
+        const src = pendingSrc.get(uid);
+        if (src !== undefined) entry.nodes.set(uid, node.type.create({ ...node.attrs, src }, node.content, node.marks));
+      }
+    pendingSrc.clear();
+  }
+
+  interface PropEntry {
+    file: number;
+    kind: "attribute" | "frontmatter";
+    component: string | null;
+    name: string;
+    value: string;
+    raw: string;
+    start: number;
+    end: number;
+  }
+  interface PropField {
+    entry: PropEntry;
+    expected: string;
+    element: HTMLElement;
+    timer?: ReturnType<typeof setTimeout>;
+    saving?: Promise<void>;
+    cleanup: () => void;
+  }
+  let propFields: PropField[] = [];
+  const flatText = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
+
+  function shiftProps(file: number, results: SaveResult[]) {
+    for (const field of propFields) {
+      if (field.entry.file !== file) continue;
+      const shift = results.filter((result) => result.end <= field.entry.start).reduce((sum, result) => sum + result.delta, 0);
+      field.entry.start += shift;
+      field.entry.end += shift;
+    }
+  }
+
+  function detachProps() {
+    for (const field of propFields) field.cleanup();
+    propFields = [];
+  }
+
+  const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLElement) => boolean) =>
+    [...scope.querySelectorAll<HTMLElement>("*")].filter(
+      (element) =>
+        flatText(element.textContent) === value &&
+        ![...element.children].some((child) => flatText(child.textContent) === value) &&
+        !element.closest("pre, code, script, style, .nbr-toast, .nbr-pill, .nbr-toolbar2, .nbr-menu2") &&
+        accept(element),
+    );
+
+  async function attachProps() {
+    if (options.region) return;
+    const ids = [...new Set(fileIds())];
+    if (!ids.length) return;
+    const result = await post("props", { files: ids });
+    const entries = (result.entries as PropEntry[] | undefined) ?? [];
+    detachProps();
+    const editorRoot = view.dom as HTMLElement;
+    const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
+    const groups = new Map<string, PropEntry[]>();
+    for (const entry of entries) {
+      const key = entry.kind === "frontmatter" ? `fm:${entry.name}:${entry.value}` : `attr:${entry.value}`;
+      groups.set(key, [...(groups.get(key) ?? []), entry]);
+    }
+    for (const [key, group] of groups) {
+      const value = group[0]!.value;
+      if (!value) continue;
+      let elements: HTMLElement[];
+      if (key.startsWith("fm:title")) elements = leafMatches(document.body, value, (element) => element.tagName === "H1" && !editorRoot.contains(element));
+      else if (key.startsWith("fm:description")) {
+        const heading = document.querySelector("h1");
+        const header = heading?.closest("[data-slot='page-header']") ?? heading?.parentElement?.parentElement;
+        elements = header ? leafMatches(header, value, (element) => element.tagName === "P") : [];
+      } else elements = leafMatches(editorRoot, value, inChrome);
+      if (elements.length !== group.length) continue;
+      group.forEach((entry, index) => propFields.push(makeField(entry, elements[index]!)));
+    }
+  }
+
+  function makeOverlayField(entry: PropEntry, element: HTMLElement): PropField {
+    const field: PropField = { entry: { ...entry }, expected: entry.raw, element, cleanup: () => {} };
+    element.setAttribute("data-nbr-prop", "");
+    let wasSelected = false;
+    const onDown = () => {
+      wasSelected = element.getAttribute("aria-selected") === "true";
+    };
+    const onClick = (event: MouseEvent) => {
+      if (wasSelected) open(event);
+    };
+    const open = (event: Event) => {
+      if (document.querySelector(".nbr-prop-input")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const style = getComputedStyle(element);
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      const input = document.createElement("input");
+      input.className = "nbr-prop-input";
+      input.value = flatText(element.textContent);
+      const typography = {
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        fontStyle: style.fontStyle,
+        lineHeight: style.lineHeight,
+        letterSpacing: style.letterSpacing,
+        fontFeatureSettings: style.fontFeatureSettings,
+      };
+      const ruler = document.createElement("span");
+      Object.assign(ruler.style, typography, { position: "absolute", visibility: "hidden", whiteSpace: "pre", left: "-9999px", top: "0" });
+      document.body.append(ruler);
+      const fit = () => {
+        ruler.textContent = input.value || " ";
+        input.style.width = `${Math.ceil(ruler.getBoundingClientRect().width) + 4}px`;
+        input.scrollLeft = 0;
+      };
+      Object.assign(input.style, typography, {
+        position: "absolute",
+        left: `${text.left + window.scrollX}px`,
+        top: `${text.top + window.scrollY}px`,
+        height: `${text.height}px`,
+        padding: "0",
+        color: style.color,
+        background: "transparent",
+        textAlign: "left",
+      });
+      fit();
+      const previousColor = element.style.color;
+      element.style.color = "transparent";
+      document.body.append(input);
+      input.addEventListener("input", fit);
+      input.focus();
+      input.select();
+      let done = false;
+      const onResize = () => finish(true);
+      window.addEventListener("resize", onResize);
+      const finish = (commit: boolean) => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("resize", onResize);
+        const value = input.value.replace(/\s+/g, " ").trim();
+        input.remove();
+        ruler.remove();
+        element.style.color = previousColor;
+        if (commit && !value) toast("A label can't be empty, so it was put back.");
+        if (!commit || !value || value === field.entry.value) {
+          element.focus();
+          return;
+        }
+        element.textContent = value;
+        element.focus();
+        field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
+      };
+      input.addEventListener("keydown", (keyEvent) => {
+        keyEvent.stopPropagation();
+        if (keyEvent.key === "Enter" || keyEvent.key === "Escape") finish(true);
+      });
+      input.addEventListener("blur", () => finish(true));
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "F2") open(event);
+      else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    element.addEventListener("mousedown", onDown);
+    element.addEventListener("click", onClick);
+    element.addEventListener("dblclick", open);
+    element.addEventListener("keydown", onKey);
+    field.cleanup = () => {
+      element.removeEventListener("mousedown", onDown);
+      element.removeEventListener("click", onClick);
+      element.removeEventListener("dblclick", open);
+      element.removeEventListener("keydown", onKey);
+      element.removeAttribute("data-nbr-prop");
+    };
+    return field;
+  }
+
+  function makeField(entry: PropEntry, outer: HTMLElement): PropField {
+    if (outer.closest("button")) return makeOverlayField(entry, outer.closest("button") as HTMLElement);
+    let element = outer;
+    if (outer.getAttribute("contenteditable") === "false") {
+      element = document.createElement("span");
+      element.append(...outer.childNodes);
+      outer.append(element);
+    }
+    const field: PropField = { entry: { ...entry }, expected: entry.raw, element, cleanup: () => {} };
+    element.setAttribute("contenteditable", "plaintext-only");
+    element.setAttribute("data-nbr-prop", "");
+    element.spellcheck = true;
+    const save = () => {
+      clearTimeout(field.timer);
+      field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
+      return field.saving;
+    };
+    const onInput = () => {
+      clearTimeout(field.timer);
+      field.timer = setTimeout(() => void save(), 600);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        window.getSelection()?.removeAllRanges();
+        window.getSelection()?.addRange(range);
+        return;
+      }
+      if (event.key === "Enter" || event.key === "Escape") {
+        event.preventDefault();
+        element.blur();
+        return;
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) event.preventDefault();
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === " ") event.preventDefault();
+    };
+    const onClick = (event: MouseEvent) => {
+      if (element.closest("a")) event.preventDefault();
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      event.preventDefault();
+      document.execCommand("insertText", false, (event.clipboardData?.getData("text/plain") ?? "").replace(/\s*[\r\n]+\s*/g, " "));
+    };
+    const onBlur = () => void save();
+    element.addEventListener("input", onInput);
+    element.addEventListener("keydown", onKey);
+    element.addEventListener("keyup", onKeyUp);
+    element.addEventListener("click", onClick);
+    element.addEventListener("paste", onPaste);
+    element.addEventListener("blur", onBlur);
+    field.cleanup = () => {
+      clearTimeout(field.timer);
+      element.removeEventListener("input", onInput);
+      element.removeEventListener("keydown", onKey);
+      element.removeEventListener("keyup", onKeyUp);
+      element.removeEventListener("click", onClick);
+      element.removeEventListener("paste", onPaste);
+      element.removeEventListener("blur", onBlur);
+      element.removeAttribute("contenteditable");
+      element.removeAttribute("data-nbr-prop");
+      if (element !== outer) element.replaceWith(...element.childNodes);
+    };
+    return field;
+  }
+
+  async function saveProp(field: PropField) {
+    const value = flatText(field.element.textContent);
+    if (value === field.entry.value) return;
+    const { entry } = field;
+    if (!value) {
+      toast("A title can't be empty, so it was put back.");
+      field.element.textContent = entry.value;
+      return;
+    }
+    const result = await post("prop", { file: entry.file, kind: entry.kind, name: entry.name, start: entry.start, end: entry.end, expected: field.expected, value });
+    if (result.status !== "saved") {
+      if (result.status === "stale") {
+        toast("This page changed on disk, so that edit wasn't saved. Showing the latest.");
+        await bus.reloadAll();
+      } else {
+        toast("That text can't be written as-is, so it was undone.");
+        field.element.textContent = entry.value;
+      }
+      return;
+    }
+    if (typeof result.rev === "string") bases.set(entry.file, result.rev);
+    const shift: SaveResult = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
+    for (const other of bus.members) other.shift(entry.file, [shift]);
+    field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };
+    field.expected = String(result.raw);
+    if (entry.kind === "frontmatter" && entry.name === "title") document.title = document.title.replace(entry.value, value);
+    options.onSaved?.();
+  }
+
+  let readyNow: Promise<void> = Promise.resolve();
+  const propsBusy = () => propFields.some((field) => field.timer !== undefined && field.element.isConnected && document.activeElement === field.element);
+
+  const member: BusMember = {
+    shift: (file, results) => {
+      applyShift(file, results);
+      shiftProps(file, results);
+    },
+    flush: async () => {
+      await flush();
+      await Promise.all(
+        propFields.map((field) => {
+          clearTimeout(field.timer);
+          field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
+          return field.saving;
+        }),
+      );
+    },
+    busy: () => Boolean(saving) || pendingTimer() || propsBusy(),
+    view: () => view,
+    ready: () => readyNow,
+  };
+  bus.members.add(member);
+
+  async function reload(html: string) {
+    if (view.isDestroyed) return;
+    const fresh = new DOMParser().parseFromString(html, "text/html");
+    const stamps = [...fresh.querySelectorAll("[data-nbr]")];
+    if (!stamps.length) return;
+    noteBases(fresh);
+    let holder: Element | null = stamps[0]!.parentElement;
+    while (holder && !stamps.every((stamp) => holder!.contains(stamp))) holder = holder.parentElement;
+    if (!holder) return;
+    const scratch = document.createElement("article");
+    scratch.innerHTML = holder.innerHTML;
+    const fileIds = stampFiles(fresh);
+    const freshUnits = await post("units", { files: fileIds });
+    const { $head } = view.state.selection;
+    const oldIndex = $head.index(0);
+    const offset = $head.pos - $head.posAtIndex(oldIndex, 0);
+    const oldText = view.state.doc.maybeChild(oldIndex)?.textContent ?? "";
+    const scroll = window.scrollY;
+    loaded = loadDocument(scratch, (freshUnits.code as CodeUnit[] | undefined) ?? []);
+    scratch.replaceChildren();
+    const doc = withUids(loaded.doc);
+    let index = -1;
+    let best = Number.POSITIVE_INFINITY;
+    doc.forEach((child, _offset, childIndex) => {
+      if (child.textContent === oldText && Math.abs(childIndex - oldIndex) < best) {
+        best = Math.abs(childIndex - oldIndex);
+        index = childIndex;
+      }
+    });
+    const found = index !== -1;
+    if (!found) index = Math.max(0, Math.min(oldIndex, doc.childCount) - 1);
+    let pos = 0;
+    for (let child = 0; child < Math.min(index, doc.childCount); child++) pos += doc.child(child).nodeSize;
+    const target = found ? Math.min(pos + Math.max(0, offset), doc.content.size) : Math.min(pos + doc.child(index).nodeSize - 1, doc.content.size);
+    const selection = Selection.near(doc.resolve(target), found ? 1 : -1);
+    view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
+    window.scrollTo({ top: scroll });
+    captureBaseline(view.state.doc);
+    document.dispatchEvent(new Event("nimbus:remount"));
+    void attachProps();
+    options.onSaved?.();
+  }
+
+  type UnitSource = { file: number; start: number; end: number; side: "after" | "before"; skip?: number; between?: number };
+  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | null => {
+    let after: ReturnType<typeof parseSrc> = null;
+    let between = 0;
+    let skip = 0;
+    for (let index = last; index >= 0 && !after; index--) {
+      const child = parent.child(index);
+      after = parseSrc(child.attrs.src ?? null);
+      if (after || (child.type !== N.island && child.type !== N.container)) continue;
+      between++;
+      if (!INVISIBLE.has(loaded.islands.get(child.attrs.html)?.tagName ?? "")) skip++;
+    }
+    let before: ReturnType<typeof parseSrc> = null;
+    for (let index = next; index < parent.childCount && !before; index++) before = parseSrc(parent.child(index).attrs.src ?? null);
+    if (after) return { ...after, side: "after", skip, between };
+    if (before) return { ...before, side: "before" };
+    return null;
+  };
+
+  const unitSource = (state: EditorState, at?: number): UnitSource | null => {
+    const $from = at === undefined ? state.selection.$from : state.doc.resolve(at);
+    if ($from.parent.type.name === "doc" || $from.parent.type === N.container) return sourceAround($from.parent, $from.index() - 1, $from.index());
+    for (let depth = $from.depth; depth >= 1; depth--) {
+      const parent = $from.node(depth - 1);
+      if (parent.type.name !== "doc" && parent.type !== N.container) continue;
+      return sourceAround(parent, $from.index(depth - 1), $from.index(depth - 1) + 1);
+    }
+    return null;
+  };
+
+  const ownerOf = (node: Node) => {
+    const owners = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(node));
+    return owners.find((candidate) => !owners.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+  };
+
+  const placeCaret = (node: Node, start: number, end: number): boolean => {
+    const owner = ownerOf(node);
+    if (!owner) return false;
+    const element = node.nodeType === Node.TEXT_NODE ? node.parentElement! : (node as Element);
+    if (element.closest("[contenteditable='true']") !== owner.dom) return false;
+    const from = owner.posAtDOM(node, start);
+    const to = owner.posAtDOM(node, end);
+    if (!owner.state.doc.resolve(from).parent.isTextblock) return false;
+    const panel = element.closest("[role='tabpanel']");
+    if (panel?.id) (document.querySelector(`[role='tab'][aria-controls='${CSS.escape(panel.id)}']`) as HTMLElement | null)?.click();
+    owner.focus();
+    owner.dispatch(owner.state.tr.setSelection(TextSelection.create(owner.state.doc, from, to)).scrollIntoView());
+    return true;
+  };
+
+  const findPlaceholder = (text: string, nearY: number, existing: Set<Text>): Text | undefined => {
+    const hits: Text[] = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      if (node.nodeValue?.includes(text) && !existing.has(node as Text) && node.parentElement?.closest("[contenteditable='true']")) hits.push(node as Text);
+    const distance = (node: Text) => Math.abs(node.parentElement!.getBoundingClientRect().top - nearY);
+    return hits.sort((a, b) => distance(a) - distance(b))[0];
+  };
+
+  const findSource = (source: { file: number; start: number; end: number }) => {
+    const wanted = `${source.file}:${source.start}-${source.end}`;
+    for (const other of bus.members) {
+      const target = other.view();
+      let found: { node: PMNode; pos: number } | null = null;
+      target.state.doc.descendants((node, pos) => {
+        if (!found && node.attrs.src === wanted) found = { node, pos };
+        return !found;
+      });
+      if (found) return { target, ...(found as { node: PMNode; pos: number }) };
+    }
+    return null;
+  };
+
+  const componentsAfter = (source: { file: number; start: number; end: number }) => {
+    const found = findSource(source);
+    if (!found) return 0;
+    const $pos = found.target.state.doc.resolve(found.pos);
+    let count = 0;
+    for (let index = $pos.index() + 1; index < $pos.parent.childCount; index++) {
+      const sibling = $pos.parent.child(index);
+      if (sibling.attrs.src || (sibling.type !== N.island && sibling.type !== N.container)) break;
+      count++;
+    }
+    return count;
+  };
+
+  const caretAfterSource = (source: UnitSource, before: number) => {
+    const found = findSource(source);
+    if (found) {
+      const { target, node, pos } = found;
+      let at = pos;
+      if (source.side === "after") at = pos + node.nodeSize;
+      const $pos = target.state.doc.resolve(pos);
+      const added = source.side === "after" ? componentsAfter(source) - before : 0;
+      if (source.side === "after" && added < 1) return false;
+      const skip = (source.between ?? 0) + added;
+      for (let index = $pos.index() + 1; index <= $pos.index() + skip && index < $pos.parent.childCount; index++) at += $pos.parent.child(index).nodeSize;
+      const tr = target.state.tr.insert(at, N.paragraph!.create()).setMeta("addToHistory", false);
+      target.focus();
+      target.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView());
+      return true;
+    }
+    return false;
+  };
+
+  async function focusAfterInsert(placeholder: string | null, nearY: number, existing: Set<Text>, anchor: UnitSource, before: number) {
+    for (let attempt = 0; attempt < 40 && bus.members.size; attempt++) {
+      if (placeholder) {
+        const hit = findPlaceholder(placeholder, nearY, existing);
+        const at = hit?.nodeValue!.indexOf(placeholder) ?? -1;
+        if (hit && placeCaret(hit, at, at + placeholder.length)) {
+          const ownerView = ownerOf(hit);
+          const owner = [...bus.members].find((other) => other.view() === ownerView);
+          await Promise.race([owner?.ready(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+          return;
+        }
+      } else if (caretAfterSource(anchor, before)) {
+        const focusedView = document.activeElement && ownerOf(document.activeElement);
+        const owner = [...bus.members].find((other) => other.view() === focusedView);
+        await Promise.race([owner?.ready(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  const replay = (items: Held[]) => {
+    const focused = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(document.activeElement));
+    const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+    if (!target) return;
+    for (const [index, item] of items.entries()) {
+      if (held !== null) {
+        held.push(...items.slice(index));
+        return;
+      }
+      if ("paste" in item) {
+        target.pasteText(item.paste);
+        continue;
+      }
+      const { key } = item;
+      const plain = key.key.length === 1 && !key.metaKey && !key.ctrlKey && !key.altKey;
+      if (plain) {
+        const { from, to } = target.state.selection;
+        if (!target.someProp("handleTextInput", (handler) => handler(target, from, to, key.key, () => target.state.tr.insertText(key.key, from, to))))
+          target.dispatch(target.state.tr.insertText(key.key, from, to).scrollIntoView());
+        continue;
+      }
+      const event = new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true });
+      if (target.someProp("handleKeyDown", (handler) => handler(target, event))) continue;
+      const { $head } = target.state.selection;
+      if (key.key === "End") target.dispatch(target.state.tr.setSelection(Selection.near(target.state.doc.resolve($head.end()), -1)));
+      else if (key.key === "Home") target.dispatch(target.state.tr.setSelection(Selection.near(target.state.doc.resolve($head.start()))));
+    }
+  };
+
+  const textsOf = (text: string | null) => {
+    const found = new Set<Text>();
+    if (!text) return found;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) if (node.nodeValue?.includes(text)) found.add(node as Text);
+    return found;
+  };
+
+  async function insertStructure(from: number, to: number, body: (anchor: UnitSource) => Record<string, unknown>, placeholder: string | null) {
+    if (held !== null) return;
+    setHeld([]);
+    try {
+      const tr = view.state.tr.delete(from, to);
+      const { $from } = tr.selection;
+      if ($from.parent.type === N.paragraph && !$from.parent.content.size && $from.depth >= 2 && $from.node(-1).type === N.list_item && $from.node(-1).childCount === 1) {
+        const list = $from.node(-2);
+        if (list.childCount === 1) tr.delete($from.before(-2), $from.after(-2));
+        else tr.delete($from.before(-1), $from.after(-1));
+      }
+      const at = tr.mapping.map(from);
+      view.dispatch(tr);
+      const y = view.coordsAtPos(view.state.selection.head).top;
+      const existing = textsOf(placeholder);
+      await flush();
+      const previous = articleOf(await fetchPage());
+      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
+      if (!anchor) {
+        toast("Write a line of text first, then add this after it.");
+        return;
+      }
+      const following = anchor.side === "after" ? componentsAfter(anchor) : 0;
+      const result = await post("component", { file: anchor.file, ...body(anchor) });
+      if (result.status !== "saved") {
+        if (result.status === "stale") toast("This page changed on disk. Showing the latest.");
+        else toast("That couldn't be added here.");
+        await bus.reloadAll();
+        return;
+      }
+      if (typeof result.undo === "string") bus.inserts.push(result.undo);
+      await bus.reloadAll(previous);
+      const moved = result.anchor as { start: number; end: number } | undefined;
+      if (!bus.members.size) return;
+      await focusAfterInsert(placeholder, y, existing, moved ? { ...anchor, ...moved } : anchor, following);
+    } finally {
+      const items = held!;
+      if (!items.length) setHeld(null);
+      else
+        setTimeout(() => {
+          setHeld(null);
+          replay(items);
+        }, 30);
+    }
+  }
+
+  const ready = (async () => {
+    const first = fileIds()[0];
+    if (first === undefined) return;
+    type Available = { name: string; label: string; glyph: string; keywords: string; placeholder: string | null };
+    const available = (((await post("components", { file: first })).components as Available[] | undefined) ?? []);
+    const extra: BlockChoice[] = available.map((component) => ({
+      kind: `component:${component.name}`,
+      glyph: component.glyph,
+      label: component.label,
+      keywords: component.keywords,
+      run: (_view, from, to) =>
+        void insertStructure(from, to, (anchor) => ({ op: "insert", name: component.name, anchor: { start: anchor.start, end: anchor.end, side: anchor.side, skip: anchor.skip ?? 0 } }), component.placeholder),
+    }));
+    if (options.region) {
+      let source: ReturnType<typeof parseSrc> = null;
+      view.state.doc.forEach((child) => {
+        source ??= parseSrc(child.attrs.src ?? null);
+      });
+      if (source) {
+        const { file, start, end } = source as { file: number; start: number; end: number };
+        const found = await post("itemOf", { file, start, end });
+        const item = found.item as { item: string; label: string } | null;
+        if (item) {
+          newItem = (from, to) => void insertStructure(from, to, (anchor) => ({ op: "item", start: anchor.start, end: anchor.end }), (found.placeholder as string | null) ?? null);
+          extra.unshift({
+            kind: "item",
+            glyph: "+",
+            label: `New ${item.label.toLowerCase()}`,
+            keywords: `new add ${item.label.toLowerCase()} item another`,
+            run: (_view, from, to) => newItem?.(from, to),
+          });
+        }
+      }
+    }
+    menu.extend(extra);
+  })();
+  readyNow = ready;
+
+  void attachProps();
+
+  return {
+    destroy() {
+      clearTimeout(timer);
+      bus.members.delete(member);
+      detachProps();
+      toolbar.destroy();
+      tableBar?.destroy();
+      menu.destroy();
+      view.destroy();
+    },
+    flush: async () => {
+      await Promise.all([...bus.members].map((other) => other.flush()));
+    },
+    reload,
+    busy: () => [...bus.members].some((other) => other.busy()),
+    files: () => [...new Set(fileIds())],
+    headings: () => {
+      const texts: string[] = [];
+      view.state.doc.descendants((node) => {
+        if (node.type === N.heading) texts.push(node.textContent.replace(/\s+/g, " ").trim());
+        return true;
+      });
+      return texts;
+    },
+    syncHeadingIds(ids: (string | null)[]) {
+      const tr = view.state.tr;
+      let index = 0;
+      view.state.doc.descendants((node, pos) => {
+        if (node.type !== N.heading) return true;
+        const id = ids[index++];
+        if (id !== undefined && id !== node.attrs.id) tr.setNodeMarkup(pos, null, { ...node.attrs, id });
+        return false;
+      });
+      if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
+    },
+    root: () => view.dom as HTMLElement,
+    attachProps,
+  };
+}
+
+function stickyTop(): number {
+  let bottom = 0;
+  for (const element of document.elementsFromPoint(window.innerWidth / 2, 1)) {
+    const position = getComputedStyle(element).position;
+    if (position === "sticky" || position === "fixed") bottom = Math.max(bottom, element.getBoundingClientRect().bottom);
+  }
+  return bottom;
+}
+
+function createToolbar() {
+  const element = document.createElement("div");
+  element.className = "nbr-toolbar2";
+  element.hidden = true;
+  const buttons: [string, string, () => MarkType][] = [
+    ["B", "Bold (⌘B)", () => M.strong!],
+    ["I", "Italic (⌘I)", () => M.em!],
+    ["S", "Strikethrough (⌘⇧X)", () => M.strike!],
+    ["</>", "Code (⌘E)", () => M.code!],
+  ];
+  let current: EditorView | null = null;
+  const markButtons = buttons.map(([label, title, type]) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.title = title;
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      if (current) toggleAll(type())(current.state, current.dispatch);
+    });
+    element.append(button);
+    return { button, type };
+  });
+  const linkButton = document.createElement("button");
+  linkButton.type = "button";
+  linkButton.textContent = "Link";
+  linkButton.title = "Link (⌘K)";
+  linkButton.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    if (current) link(current);
+  });
+  element.append(linkButton);
+  const input = document.createElement("input");
+  input.placeholder = "Paste a link, then Enter";
+  input.hidden = true;
+  element.append(input);
+  document.body.append(element);
+
+  let linkRange: { from: number; to: number } | null = null;
+  const SAFE = /^(https?:\/\/|mailto:|\/|#|\.{1,2}\/)/i;
+
+  function link(view: EditorView) {
+    current = view;
+    const { from, to, empty } = view.state.selection;
+    if (empty) return;
+    linkRange = { from, to };
+    let existing = "";
+    view.state.doc.nodesBetween(from, to, (node) => {
+      const mark = node.marks.find((candidate) => candidate.type === M.link);
+      if (mark) existing = mark.attrs.href;
+    });
+    markButtons.forEach(({ button }) => (button.hidden = true));
+    linkButton.hidden = true;
+    input.hidden = false;
+    input.value = existing;
+    element.hidden = false;
+    input.focus();
+    input.select();
+  }
+
+  function closeLink() {
+    input.hidden = true;
+    markButtons.forEach(({ button }) => (button.hidden = false));
+    linkButton.hidden = false;
+    linkRange = null;
+  }
+
+  input.addEventListener("keydown", (event) => {
+    if (!current || !linkRange) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeLink();
+      current.focus();
+      return;
+    }
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const typed = input.value.trim();
+    const href = /^[^\s@/:]+@[^\s@]+\.[^\s@]+$/.test(typed)
+      ? `mailto:${typed}`
+      : /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(typed) && !/^(https?:|mailto:|\/|#|\.)/i.test(typed)
+        ? `https://${typed}`
+        : typed;
+    const { from, to } = linkRange;
+    const tr = current.state.tr.removeMark(from, to, M.link);
+    if (href && SAFE.test(href)) tr.addMark(from, to, M.link!.create({ href }));
+    else if (href) {
+      input.setCustomValidity("Use a web, relative or mailto link");
+      input.reportValidity();
+      return;
+    }
+    current.dispatch(tr);
+    closeLink();
+    current.focus();
+  });
+  input.addEventListener("blur", () => setTimeout(closeLink, 100));
+
+  return {
+    link,
+    update(view: EditorView) {
+      current = view;
+      if (!input.hidden) return;
+      const { from, to, empty } = view.state.selection;
+      if (empty || !view.hasFocus() || view.state.selection instanceof NodeSelection || view.state.selection.$from.parent.type === N.code_block) {
+        element.hidden = true;
+        return;
+      }
+      const start = view.coordsAtPos(from);
+      const end = view.coordsAtPos(to);
+      element.hidden = false;
+      const width = element.offsetWidth;
+      const left = Math.max(8, Math.min((start.left + end.right) / 2 - width / 2, window.innerWidth - width - 8));
+      element.style.left = `${left + window.scrollX}px`;
+      const above = Math.min(start.top, end.top) - element.offsetHeight - 8;
+      const placed = above < stickyTop() ? Math.max(start.bottom, end.bottom) + 8 : above;
+      element.style.top = `${placed + window.scrollY}px`;
+      for (const { button, type } of markButtons) {
+        let active = false;
+        view.state.doc.nodesBetween(from, to, (node) => {
+          if (node.isText && type().isInSet(node.marks)) active = true;
+        });
+        button.setAttribute("aria-pressed", String(active));
+      }
+    },
+    destroy() {
+      element.remove();
+    },
+  };
+}
+
+const noCellSelection = new Plugin({
+  appendTransaction(transactions, _old, state) {
+    if (!transactions.some((tr) => tr.selectionSet) || !(state.selection instanceof CellSelection)) return null;
+    const $head = state.selection.$headCell;
+    return state.tr.setSelection(TextSelection.near(state.doc.resolve($head.pos + 1)));
+  },
+});
+
+function createTableAdders(view: EditorView) {
+  const make = (axis: "row" | "column") => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "nbr-table-add";
+    button.dataset.axis = axis;
+    button.setAttribute("aria-label", axis === "row" ? "Add row" : "Add column");
+    button.textContent = "+";
+    button.hidden = true;
+    document.body.append(button);
+    return button;
+  };
+  const row = make("row");
+  const column = make("column");
+  let hovered: HTMLElement | null = null;
+  let current: HTMLElement | null = null;
+  let hideTimer = 0;
+
+  const tableAt = (wrapper: HTMLElement) => {
+    const pos = view.posAtDOM(wrapper, 0);
+    const $pos = view.state.doc.resolve(pos);
+    for (let depth = $pos.depth; depth >= 0; depth--) if ($pos.node(depth).type === N.table) return { node: $pos.node(depth), start: $pos.start(depth) };
+    const after = view.state.doc.nodeAt(pos);
+    return after?.type === N.table ? { node: after, start: pos + 1 } : null;
+  };
+  const caretTable = () => {
+    const { $from } = view.state.selection;
+    for (let depth = $from.depth; depth > 0; depth--)
+      if ($from.node(depth).type === N.table) return view.nodeDOM($from.before(depth)) as HTMLElement | null;
+    return null;
+  };
+  const place = () => {
+    const wrapper = hovered ?? (view.hasFocus() ? caretTable() : null);
+    if (!wrapper?.isConnected) {
+      row.hidden = column.hidden = true;
+      return;
+    }
+    const rect = wrapper.getBoundingClientRect();
+    const gap = 6;
+    const size = 20;
+    row.hidden = column.hidden = false;
+    Object.assign(row.style, { left: `${rect.left + window.scrollX}px`, top: `${rect.bottom + window.scrollY + gap}px`, width: `${rect.width}px`, height: `${size}px` });
+    const room = document.documentElement.clientWidth - rect.right > size + gap;
+    Object.assign(
+      column.style,
+      room
+        ? { left: `${rect.right + gap + window.scrollX}px`, top: `${rect.top + window.scrollY}px`, width: `${size}px`, height: `${rect.height}px` }
+        : { left: `${rect.right - size + window.scrollX}px`, top: `${rect.top - size - gap + window.scrollY}px`, width: `${size}px`, height: `${size}px` },
+    );
+    current = wrapper;
+  };
+
+  const focusCell = (table: { start: number }, rowIndex: number, columnIndex: number) => {
+    const node = view.state.doc.resolve(table.start).parent;
+    const map = TableMap.get(node);
+    const target = table.start + map.map[rowIndex * map.width + columnIndex]! + 1;
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView());
+  };
+  const add = (axis: "row" | "column") => {
+    if (!current) return;
+    const table = tableAt(current);
+    if (!table) return;
+    const map = TableMap.get(table.node);
+    const anchorCell = axis === "row" ? map.map[(map.height - 1) * map.width]! : map.map[map.width - 1]!;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(table.start + anchorCell + 1))));
+    const command = axis === "row" ? addRowAfter : addColumnAfter;
+    if (!command(view.state, view.dispatch)) return;
+    const fresh = tableAt(current) ?? table;
+    const after = TableMap.get(fresh.node);
+    if (axis === "row") focusCell(fresh, after.height - 1, 0);
+    else focusCell(fresh, 0, after.width - 1);
+  };
+  for (const [button, axis] of [[row, "row"], [column, "column"]] as const) {
+    button.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      add(axis);
+    });
+    button.addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    button.addEventListener("mouseleave", () => leave());
+  }
+  const leave = () => {
+    clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      hovered = null;
+      place();
+    }, 250);
+  };
+  const onMove = (event: MouseEvent) => {
+    const wrapper = (event.target as Element | null)?.closest?.(".nb-table-scroll") as HTMLElement | null;
+    if (wrapper && view.dom.contains(wrapper)) {
+      clearTimeout(hideTimer);
+      if (hovered !== wrapper) {
+        hovered = wrapper;
+        place();
+      }
+    } else if (hovered) leave();
+  };
+  view.dom.addEventListener("mousemove", onMove);
+  view.dom.addEventListener("mouseleave", () => hovered && leave());
+  const onScroll = () => place();
+  window.addEventListener("resize", onScroll);
+  return {
+    update() {
+      place();
+    },
+    destroy() {
+      clearTimeout(hideTimer);
+      view.dom.removeEventListener("mousemove", onMove);
+      window.removeEventListener("resize", onScroll);
+      row.remove();
+      column.remove();
+    },
+  };
+}
+
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string };
+let held: Held[] | null = null;
+let holding = false;
+
+function installHold() {
+  if (holding) return;
+  holding = true;
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (held === null || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(event.key)) return;
+      held.push({ key: { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey } });
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  document.addEventListener(
+    "paste",
+    (event) => {
+      if (held === null) return;
+      held.push({ paste: event.clipboardData?.getData("text/plain") ?? "" });
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  for (const type of ["mousedown", "click"])
+    document.addEventListener(
+      type,
+      (event) => {
+        if (held === null || !event.isTrusted) return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      true,
+    );
+}
+
+function setHeld(next: Held[] | null) {
+  held = next;
+  document.documentElement.toggleAttribute("data-nbr-inserting", next !== null);
+}
+
+const fetchPage = () =>
+  fetch(location.href, { cache: "no-store" })
+    .then((response) => response.text())
+    .catch(() => "");
+
+const articleOf = (html: string) => new DOMParser().parseFromString(html, "text/html").querySelector("article.docs-content")?.innerHTML ?? html;
+
+const INVISIBLE = new Set(["SCRIPT", "STYLE", "LINK", "TEMPLATE"]);
+
+
+type BlockChoice = { kind: string; glyph: string; label: string; keywords: string; run: (view: EditorView, from: number, to: number) => void };
+
+const SYNTAX: Record<string, string> = { h1: "#", h2: "##", h3: "###", bullet: "-", numbered: "1.", quote: ">", code: "```", divider: "---", table: "| |" };
+
+function createMenu(onBlocked: (message: string) => void) {
+  const element = document.createElement("div");
+  element.className = "nbr-menu2";
+  element.setAttribute("role", "listbox");
+  element.hidden = true;
+  document.body.append(element);
+
+  const hasIslands = (view: EditorView) => {
+    let found = false;
+    view.state.selection.$from.parent.forEach((child) => {
+      if (child.type === N.inline_island && !child.attrs.decoration) found = true;
+    });
+    return found;
+  };
+  const liftOut = (view: EditorView) => {
+    for (let step = 0; step < 10; step++) {
+      const { $from } = view.state.selection;
+      if ($from.depth >= 2 && $from.node(-1).type === N.list_item) {
+        if (!liftListItem(N.list_item!)(view.state, view.dispatch)) break;
+      } else if ($from.depth >= 1 && $from.node(-1).type === N.blockquote) {
+        if (!lift(view.state, view.dispatch)) break;
+      } else break;
+    }
+  };
+  const setBlock = (type: NodeType, attrs?: Record<string, unknown>) => (view: EditorView, from: number, to: number) => {
+    view.dispatch(view.state.tr.delete(from, to));
+    if (type === N.code_block && hasIslands(view)) {
+      onBlocked("This text has a footnote or component in it, so it can't become code.");
+      return;
+    }
+    liftOut(view);
+    setBlockType(type, attrs)(view.state, view.dispatch);
+  };
+  const wrap = (command: (type: NodeType) => Command, type: NodeType) => (view: EditorView, from: number, to: number) => {
+    view.dispatch(view.state.tr.delete(from, to));
+    const { $from } = view.state.selection;
+    const list = $from.depth >= 2 && $from.node(-1).type === N.list_item ? $from.node(-2) : null;
+    if (list && (type === N.bullet_list || type === N.ordered_list)) {
+      if (list.type === type) return;
+      const item = $from.node(-1);
+      const topLevel = $from.depth === 3 || $from.node(-3).type === N.container;
+      const last = $from.index(-2) === list.childCount - 1;
+      if (topLevel && last && item.childCount === 1 && list.childCount > 1) {
+        liftListItem(N.list_item!)(view.state, view.dispatch);
+        command(type)(view.state, view.dispatch);
+        return;
+      }
+      const pos = $from.before(-2);
+      view.dispatch(view.state.tr.setNodeMarkup(pos, type, type === N.ordered_list ? { start: 1, src: list.attrs.src, uid: list.attrs.uid } : { src: list.attrs.src, uid: list.attrs.uid }));
+      return;
+    }
+    liftOut(view);
+    command(type)(view.state, view.dispatch);
+  };
+  const insertBlock = (make: () => PMNode) => (view: EditorView, from: number, to: number) => {
+    view.dispatch(view.state.tr.delete(from, to));
+    const { $from } = view.state.selection;
+    const empty = $from.parent.content.size === 0;
+    const start = $from.before();
+    const end = $from.after();
+    const tr = empty ? view.state.tr.replaceWith(start, end, [make(), N.paragraph!.create()]) : view.state.tr.insert(end, [make(), N.paragraph!.create()]);
+    const after = (empty ? start : end) + make().nodeSize;
+    view.dispatch(tr.setSelection(Selection.near(tr.doc.resolve(Math.min(after + 1, tr.doc.content.size)))).scrollIntoView());
+  };
+
+  const CHOICES: BlockChoice[] = [
+    { kind: "paragraph", glyph: "¶", label: "Text", keywords: "text paragraph plain", run: setBlock(N.paragraph!) },
+    { kind: "h1", glyph: "H1", label: "Heading 1", keywords: "heading h1 title", run: setBlock(N.heading!, { level: 1 }) },
+    { kind: "h2", glyph: "H2", label: "Heading 2", keywords: "heading h2", run: setBlock(N.heading!, { level: 2 }) },
+    { kind: "h3", glyph: "H3", label: "Heading 3", keywords: "heading h3", run: setBlock(N.heading!, { level: 3 }) },
+    { kind: "bullet", glyph: "•", label: "Bulleted list", keywords: "bulleted list bullet unordered ul", run: wrap(wrapInList, N.bullet_list!) },
+    { kind: "numbered", glyph: "1.", label: "Numbered list", keywords: "numbered list ordered ol", run: wrap(wrapInList, N.ordered_list!) },
+    { kind: "quote", glyph: "❝", label: "Quote", keywords: "quote blockquote", run: wrap(wrapIn, N.blockquote!) },
+    { kind: "code", glyph: "</>", label: "Code block", keywords: "code block fence snippet", run: setBlock(N.code_block!) },
+    { kind: "divider", glyph: "—", label: "Divider", keywords: "divider rule hr line separator", run: insertBlock(() => N.horizontal_rule!.create()) },
+    {
+      kind: "table",
+      glyph: "▦",
+      label: "Table",
+      keywords: "table grid",
+      run: (view, from, to) => {
+        const row = (type: NodeType) => N.table_row!.create(null, [type.create(), type.create()]);
+        insertBlock(() => N.table!.create(null, [row(N.table_header!), row(N.table_cell!)]))(view, from, to);
+        const { $from } = view.state.selection;
+        const tableEnd = $from.before();
+        const table = view.state.doc.resolve(tableEnd).nodeBefore;
+        if (table?.type === N.table) view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, tableEnd - table.nodeSize + 3)));
+      },
+    },
+  ];
+
+  let open: { from: number; index: number; visible: BlockChoice[] } | null = null;
+
+  const render = (view: EditorView) => {
+    if (!open) return;
+    element.replaceChildren(
+      ...open.visible.map((choice, index) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.setAttribute("role", "option");
+        button.setAttribute("aria-selected", String(index === open!.index));
+        const glyph = document.createElement("span");
+        glyph.className = "nbr-glyph";
+        glyph.textContent = choice.glyph;
+        button.append(glyph, choice.label);
+        if (SYNTAX[choice.kind]) {
+          const syntax = document.createElement("span");
+          syntax.className = "nbr-syntax";
+          syntax.textContent = SYNTAX[choice.kind]!;
+          button.append(syntax);
+        }
+        button.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          choose(view, choice);
+        });
+        return button;
+      }),
+    );
+    const coords = view.coordsAtPos(open.from);
+    element.style.maxHeight = "";
+    element.hidden = false;
+    const natural = element.offsetHeight;
+    const roomBelow = window.innerHeight - coords.bottom - 12;
+    const roomAbove = coords.top - stickyTop() - 12;
+    const downward = natural <= roomBelow || roomBelow >= roomAbove;
+    const height = Math.min(natural, Math.max(120, downward ? roomBelow : roomAbove));
+    if (height < natural) element.style.maxHeight = `${height}px`;
+    const top = downward ? coords.bottom + 6 : coords.top - height - 6;
+    element.style.left = `${coords.left + window.scrollX}px`;
+    element.style.top = `${top + window.scrollY}px`;
+  };
+
+  const close = () => {
+    open = null;
+    element.hidden = true;
+  };
+
+  const choose = (view: EditorView, choice: BlockChoice) => {
+    if (!open) return;
+    const from = open.from;
+    const to = view.state.selection.from;
+    close();
+    choice.run(view, from, to);
+    view.focus();
+  };
+
+  return {
+    update(view: EditorView, tr: Transaction) {
+      const { $from, empty } = view.state.selection;
+      if (!empty || $from.parent.type === N.code_block || inCell(view.state)) return close();
+      if (open) {
+        const from = tr.mapping.map(open.from);
+        const text = view.state.doc.textBetween(from, Math.max(from, $from.pos), "\n");
+        if (!text.startsWith("/") || $from.pos <= from || /\s{2}|\n/.test(text)) return close();
+        const words = text.slice(1).toLowerCase().replace(/ /g, " ").split(/\s+/).filter(Boolean);
+        const visible = CHOICES.filter((choice) => words.every((word) => `${choice.keywords} ${choice.label.toLowerCase()}`.includes(word)));
+        if (!visible.length) return close();
+        open = { from, index: Math.min(open.index, visible.length - 1), visible };
+        render(view);
+        return;
+      }
+      if (!tr.docChanged) return;
+      const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 2), $from.parentOffset, "\n");
+      if (before.endsWith("/") && (before.length === 1 || /\s/.test(before[0]!))) {
+        open = { from: $from.pos - 1, index: 0, visible: CHOICES };
+        render(view);
+      }
+    },
+    key(view: EditorView, event: KeyboardEvent): boolean {
+      if (!open) return false;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        open.index = (open.index + (event.key === "ArrowDown" ? 1 : -1) + open.visible.length) % open.visible.length;
+        render(view);
+        return true;
+      }
+      if (event.key === "Enter" || event.key === "Tab") {
+        choose(view, open.visible[open.index]!);
+        return true;
+      }
+      if (event.key === "Escape") {
+        close();
+        return true;
+      }
+      return false;
+    },
+    extend(extra: BlockChoice[]) {
+      for (const choice of extra) if (!CHOICES.some((existing) => existing.kind === choice.kind)) CHOICES.push(choice);
+    },
+    destroy() {
+      element.remove();
+    },
+  };
+}
+

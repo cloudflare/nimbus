@@ -1,0 +1,314 @@
+import { randomBytes } from "node:crypto";
+import { realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { invalidateDevModules, type DevServerGraphs } from "../dev-invalidation.js";
+import type { ApplyOp } from "./apply.js";
+import { parseLike, type MdastNode } from "./lookup.js";
+import { setReviewHooks } from "./hooks.js";
+import { stampPlugin } from "./stamp.js";
+import { configureReview, recordAdmonitions, rememberText, reviewFileById, reviewState, withPreparationScope } from "./state.js";
+
+export const REVIEW_TOKEN = randomBytes(16).toString("hex");
+
+export function installReviewHooks(enabled: boolean): void {
+  if (!enabled) {
+    reviewState().active = false;
+    setReviewHooks(undefined);
+    return;
+  }
+  setReviewHooks({
+    active: () => reviewState().active,
+    stamp: stampPlugin,
+    recordAdmonitions,
+    scope: withPreparationScope,
+  });
+}
+
+type Payload = { type: string };
+type Channel = { send(payload: Payload | string, ...rest: unknown[]): void };
+
+interface DevServer extends DevServerGraphs {
+  middlewares: { use(handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void): void };
+  environments: Record<string, { moduleGraph: DevServerGraphs["moduleGraph"]; hot: { send(payload: { type: "full-reload" }): void } }>;
+  httpServer?: { address(): unknown } | null;
+  ws?: Channel;
+  watcher?: { on(event: string, listener: (file: string) => void): void };
+}
+
+export const CONTENT_CHANGED = "nimbus-review:content-changed";
+
+export function scriptValue(value: unknown): string {
+  return JSON.stringify(value).replace(/[<>\/\u{2028}\u{2029}]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
+
+const inserts = new Map<string, { file: number; before: string; after: string }>();
+
+let contentChangedAt = 0;
+let absorbUntil = 0;
+const changedFiles = new Set<number>();
+const absorbing = () => Date.now() - contentChangedAt < 10_000 && (!absorbUntil || Date.now() < absorbUntil);
+
+function softContentReloads(server: DevServer): void {
+  for (const event of ["change", "add", "unlink"])
+    server.watcher?.on(event, (file) => {
+      if (!/\.mdx?$/.test(file) || !reviewState().loaded(file)) return;
+      contentChangedAt = Date.now();
+      absorbUntil = 0;
+      let real = file;
+      try {
+        real = realpathSync(file);
+      } catch {}
+      const id = reviewState().ids.get(real) ?? reviewState().ids.get(file);
+      if (id !== undefined) changedFiles.add(id);
+    });
+  const channels = [server.ws, server.environments?.client?.hot as Channel | undefined].filter(Boolean) as Channel[];
+  for (const channel of new Set(channels)) {
+    const send = channel.send.bind(channel);
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    channel.send = (payload: Payload | string, ...rest: unknown[]) => {
+      const type = typeof payload === "string" ? payload : payload?.type;
+      const updates = typeof payload === "object" ? (payload as { updates?: { type: string; path?: string }[] }).updates : undefined;
+      const cssOnly = type === "update" && Boolean(updates?.length) && updates!.every((update) => update.type === "css-update");
+      const styles = type === "update" && Boolean(updates?.length) && updates!.every((update) => STYLESHEET.test(update.path ?? ""));
+      if (reviewState().active && (type === "full-reload" || (styles && !cssOnly)) && absorbing()) {
+        absorbUntil ||= Date.now() + 1500;
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+          const files = [...changedFiles];
+          changedFiles.clear();
+          send({ type: "custom", event: CONTENT_CHANGED, data: { files } } as Payload);
+        }, 150);
+        return;
+      }
+      send(payload, ...rest);
+    };
+  }
+}
+
+function loopback(server: DevServer): boolean {
+  const address = server.httpServer?.address() as { address?: string } | null | undefined;
+  const host = address?.address;
+  return !host || host === "127.0.0.1" || host === "::1" || host === "::ffff:127.0.0.1" || host === "localhost";
+}
+
+function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => {
+      data += chunk;
+      if (data.length > 2_000_000) reject(new Error("too large"));
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(data || "{}"));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+    req.on("close", () => reject(new Error("closed")));
+  });
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify(body));
+}
+
+function writeSource(path: string, text: string): void {
+  contentChangedAt = Date.now();
+  absorbUntil = 0;
+  const temporary = `${path}.nimbus-review-${process.pid}-${randomBytes(4).toString("hex")}`;
+  try {
+    writeFileSync(temporary, text, { flag: "wx", mode: statSync(path).mode & 0o777 });
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+export function registerReviewServer(server: DevServer, root: string, loaded: (file: string) => boolean, rerender?: () => Promise<void>): void {
+  configureReview(root, loaded);
+  (server.httpServer as { on?(event: string, listener: () => void): void } | null | undefined)?.on?.("close", () => {
+    reviewState().active = false;
+  });
+  softContentReloads(server);
+  let writes: Promise<unknown> = Promise.resolve();
+  const WRITES = new Set(["component", "revert", "prop", "apply"]);
+  server.middlewares.use((req, res, next) => {
+    if (!req.url?.startsWith("/_nimbus/review/")) return next();
+    const action = req.url.slice("/_nimbus/review/".length).split("?")[0]!;
+    const body = readBody(req);
+    body.catch(() => {});
+    const run = () =>
+      handle(req, res, body).catch(() => {
+        if (!res.headersSent) send(res, 500, { status: "error" });
+      });
+    if (!WRITES.has(action)) return void run();
+    writes = writes.then(run, run);
+  });
+
+  async function handle(req: IncomingMessage, res: ServerResponse, pending: Promise<Record<string, unknown>>) {
+    if (!req.url) return send(res, 404, { status: "unknown" });
+    if (req.method !== "POST") return send(res, 405, { status: "method" });
+    if (!loopback(server)) return send(res, 403, { status: "network" });
+    const host = req.headers.host;
+    const origin = req.headers.origin;
+    if (!origin || !host || URL.parse(origin)?.host !== host) return send(res, 403, { status: "origin" });
+    let body: Record<string, unknown>;
+    try {
+      body = await pending;
+    } catch {
+      return send(res, 400, { status: "body" });
+    }
+    if (body.token !== REVIEW_TOKEN) return send(res, 403, { status: "token" });
+    const action = req.url.slice("/_nimbus/review/".length).split("?")[0];
+
+    if (action === "activate") {
+      const activated = !reviewState().active;
+      if (activated) {
+        reviewState().active = true;
+        await rerender?.().catch(() => {});
+        const content = new Set<string>();
+        for (const graph of [server.moduleGraph, ...Object.values(server.environments ?? {}).map((environment) => environment.moduleGraph)])
+          for (const id of graph.idToModuleMap?.keys() ?? []) if (/\.mdx?($|\?)/.test(id)) content.add(id);
+        invalidateDevModules(server, content);
+        for (const [name, environment] of Object.entries(server.environments ?? {})) {
+          if (name !== "client") environment.hot.send({ type: "full-reload" });
+        }
+      }
+      return send(res, 200, { status: "ok", activated });
+    }
+
+    if (action === "markdown") {
+      const { markdownToHtml } = await import("satteri");
+      const rendered = markdownToHtml(String(body.text ?? ""), { features: { gfm: true } }) as unknown as { html: string };
+      return send(res, 200, { status: "ok", html: rendered.html });
+    }
+
+    if (action === "units") {
+      const files = ((body.files as number[] | undefined) ?? []).map(Number);
+      const code: { file: number; start: number; end: number; lang: string | null; meta: string | null; value: string }[] = [];
+      for (const id of files) {
+        const file = reviewFileById(id);
+        const tree = file && parseLike(file, file.text);
+        if (!tree) continue;
+        const walk = (node: MdastNode) => {
+          if (node.type === "code" && node.position)
+            code.push({
+              file: id,
+              start: node.position.start.offset!,
+              end: node.position.end.offset!,
+              lang: node.lang ?? null,
+              meta: ((node as { meta?: string | null }).meta ?? null) as string | null,
+              value: node.value ?? "",
+            });
+          node.children?.forEach(walk);
+        };
+        walk(tree);
+      }
+      return send(res, 200, { status: "ok", code });
+    }
+
+    if (action === "components") {
+      const file = reviewFileById(Number(body.file));
+      if (!file || !file.path.endsWith(".mdx")) return send(res, 200, { status: "ok", components: [] });
+      const { COMPONENTS, INSERTABLE } = await import("./registry.js");
+      const { parseComponentsRegistry } = await import("../parse-components-registry.js");
+      const installed = new Set((await parseComponentsRegistry(path.join(root, "src", "components.ts"))) ?? []);
+      const components = INSERTABLE.filter((name) => installed.has(name) && (!COMPONENTS[name]!.item || installed.has(COMPONENTS[name]!.item!))).map((name) => ({
+        name,
+        label: COMPONENTS[name]!.label,
+        glyph: COMPONENTS[name]!.glyph,
+        keywords: COMPONENTS[name]!.keywords,
+        placeholder: COMPONENTS[name]!.placeholder ?? null,
+      }));
+      return send(res, 200, { status: "ok", components });
+    }
+
+    if (action === "itemOf") {
+      const file = reviewFileById(Number(body.file));
+      if (!file) return send(res, 200, { status: "ok", item: null });
+      const { itemOf } = await import("./structure.js");
+      const { COMPONENTS } = await import("./registry.js");
+      const found = itemOf(file, Number(body.start), Number(body.end));
+      return send(res, 200, { status: "ok", item: found, placeholder: found ? (COMPONENTS[found.item]?.placeholder ?? null) : null });
+    }
+
+    if (action === "component") {
+      const file = reviewFileById(Number(body.file));
+      if (!file) return send(res, 404, { status: "unknown" });
+      const { insertComponent, insertItem } = await import("./structure.js");
+      const anchor = body.anchor as { start: number; end: number; side?: string; skip?: number } | null | undefined;
+      const result =
+        body.op === "item"
+          ? insertItem(file, Number(body.start), Number(body.end))
+          : insertComponent(
+              file,
+              String(body.name ?? ""),
+              anchor
+                ? { start: Number(anchor.start), end: Number(anchor.end), side: anchor.side === "before" ? "before" : "after", skip: Math.max(0, Math.floor(Number(anchor.skip ?? 0))) }
+                : null,
+            );
+      if (result.status !== "saved") return send(res, 409, result);
+      writeSource(file.path, result.text);
+      const undo = randomBytes(8).toString("hex");
+      inserts.set(undo, { file: file.id, before: file.text, after: result.text });
+      if (inserts.size > 20) inserts.delete(inserts.keys().next().value!);
+      return send(res, 200, { status: "saved", undo, anchor: "anchor" in result ? result.anchor : undefined, rev: rememberText(result.text) });
+    }
+
+    if (action === "revert") {
+      const entry = inserts.get(String(body.undo ?? ""));
+      const file = entry && reviewFileById(entry.file);
+      if (!entry || !file) return send(res, 404, { status: "unknown" });
+      if (file.text !== entry.after) return send(res, 409, { status: "stale" });
+      writeSource(file.path, entry.before);
+      inserts.delete(String(body.undo));
+      return send(res, 200, { status: "saved" });
+    }
+
+    if (action === "props") {
+      const { propsFor } = await import("./props.js");
+      const entries = ((body.files as number[] | undefined) ?? []).flatMap((id) => {
+        const file = reviewFileById(Number(id));
+        return file ? propsFor(file) : [];
+      });
+      return send(res, 200, { status: "ok", entries });
+    }
+
+    if (action === "prop") {
+      const { writeProp } = await import("./props.js");
+      const file = reviewFileById(Number(body.file));
+      if (!file) return send(res, 404, { status: "unknown" });
+      const result = writeProp(file, {
+        kind: body.kind === "frontmatter" ? "frontmatter" : "attribute",
+        name: String(body.name ?? ""),
+        start: Number(body.start),
+        end: Number(body.end),
+        expected: String(body.expected ?? ""),
+        value: String(body.value ?? ""),
+      });
+      if (result.status !== "saved") return send(res, 409, result);
+      if (result.text !== file.text) writeSource(file.path, result.text);
+      const { text: _text, ...rest } = result;
+      void _text;
+      return send(res, 200, { ...rest, rev: rememberText(result.text) });
+    }
+
+    if (action === "apply") {
+      const { applyOps } = await import("./apply.js");
+      const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? [], typeof body.rev === "string" ? body.rev : undefined);
+      if (result.status !== "saved") return send(res, 409, result);
+      if (result.text !== reviewFileById(Number(body.file))?.text) writeSource(result.path, result.text);
+      return send(res, 200, { status: "saved", ops: result.ops, relocated: result.relocated, partial: result.partial, rev: rememberText(result.text) });
+    }
+
+    return send(res, 404, { status: "unknown" });
+  }
+}

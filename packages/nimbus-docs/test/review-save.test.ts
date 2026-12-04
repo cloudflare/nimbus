@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { applyOps, type ApplyOp } from "../src/_internal/review/apply.ts";
+import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
+import { propsFor, writeProp } from "../src/_internal/review/props.ts";
+import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
+import { insertComponent, insertItem } from "../src/_internal/review/structure.ts";
+import { scriptValue } from "../src/_internal/review/server.ts";
+import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
+import { validateNimbusConfig } from "../src/_internal/validate.ts";
+
+let root: string;
+
+before(() => {
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "nimbus-review-save-")));
+  mkdirSync(path.join(root, "docs"));
+  configureReview(root, () => true);
+  reviewState().active = true;
+});
+
+after(() => {
+  reviewState().active = false;
+  rmSync(root, { recursive: true, force: true });
+});
+
+function open(name: string, text: string): { file: ReviewFile; tree: MdastNode } {
+  const target = path.join(root, "docs", name);
+  writeFileSync(target, text);
+  const file = reviewableFile(target)!;
+  recordCompile(file, text, { gfm: true });
+  return { file, tree: parseLike(file, text)! };
+}
+
+const range = (node: MdastNode): [number, number] => [node.position!.start.offset!, node.position!.end.offset!];
+const paragraph = (value: string) => ({ type: "paragraph", children: [{ type: "text", value }] });
+const replace = (file: ReviewFile, node: MdastNode, before: unknown, after: unknown[]): ApplyOp => ({
+  file: file.id,
+  replace: [range(node)],
+  before: [before] as ApplyOp["before"],
+  after: after as ApplyOp["after"],
+});
+
+describe("review saves", () => {
+  it("writes only the changed characters and keeps the file's style", () => {
+    const text = "Intro *keeps* its _style_.\r\n\r\nHello world.\r\n\r\n* one\r\n* two\r\n";
+    const { file, tree } = open("style.md", text);
+    const target = tree.children![1]!;
+    const result = applyOps(file.id, [replace(file, target, paragraph("Hello world."), [paragraph("Hello there.")])]);
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, text.replace("Hello world.", "Hello there."));
+  });
+
+  it("removes the last block without leaving a blank line at the end of the file", () => {
+    const { file, tree } = open("last.md", "First.\n\nSecond.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [])]);
+    assert.equal((result as { text: string }).text, "First.\n");
+  });
+
+  it("doesn't escape a period after a lone w", () => {
+    const { file, tree } = open("dot.md", "Hello there.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello there."), [paragraph("Hello there now.")])]);
+    assert.equal((result as { text: string }).text, "Hello there now.\n");
+  });
+
+  it("refuses node types the editor never produces", () => {
+    const { file, tree } = open("esm.mdx", "Hello world.\n");
+    const target = tree.children![0]!;
+    for (const node of [
+      { type: "mdxjsEsm", value: "import fs from 'node:fs'" },
+      { type: "html", value: '<img src=x onerror="alert(1)">' },
+      { type: "mdxFlowExpression", value: "process.exit(1)" },
+      { type: "paragraph", children: [{ type: "mdxTextExpression", value: "1" }] },
+    ]) {
+      const result = applyOps(file.id, [replace(file, target, paragraph("Hello world."), [node])]);
+      assert.equal(result.status, "refused", node.type);
+    }
+  });
+
+  it("refuses unsafe link targets, control characters included", () => {
+    const { file, tree } = open("links.md", "Hello world.\n");
+    const target = tree.children![0]!;
+    for (const url of ["javascript:alert(1)", "\u0001javascript:alert(1)", " data:text/html,x"]) {
+      const link = { type: "paragraph", children: [{ type: "link", url, title: null, children: [{ type: "text", value: "x" }] }] };
+      const result = applyOps(file.id, [replace(file, target, paragraph("Hello world."), [link])]);
+      assert.notEqual((result as { text?: string }).text?.includes("javascript"), true, url);
+    }
+  });
+
+  it("reports each block's new range when several edits share a parent", () => {
+    const text = "P0.\n\nP1.\n\nP2.\n\nP3.\n\nP4.\n\nP5.\n\nP6.\n";
+    const { file, tree } = open("move.md", text);
+    const children = tree.children!;
+    const result = applyOps(file.id, [
+      { file: file.id, replace: [range(children[2]!)], before: [paragraph("P2.")] as ApplyOp["before"], after: [] },
+      {
+        file: file.id,
+        replace: [],
+        anchor: { start: range(children[5]!)[0], end: range(children[5]!)[1], side: "after", node: paragraph("P5.") as never },
+        before: [],
+        after: [paragraph("P2.")] as ApplyOp["after"],
+      },
+    ]);
+    assert.equal(result.status, "saved");
+    const saved = result as { text: string; ops: { ranges: [number, number][] }[] };
+    assert.equal(saved.text, "P0.\n\nP1.\n\nP3.\n\nP4.\n\nP5.\n\nP2.\n\nP6.\n");
+    const insert = saved.ops.find((op) => op.ranges.length === 2)!;
+    assert.deepEqual(
+      insert.ranges.map(([start, end]) => saved.text.slice(start, end)),
+      ["P5.", "P2."],
+    );
+  });
+
+  it("anchors a new block after the components that follow its anchor", () => {
+    const text = '<Steps>\n  <Step title="One">\n    Body.\n\n    <PackageManagers pkg="x" />\n  </Step>\n</Steps>\n';
+    const { file, tree } = open("skip.mdx", text);
+    const step = (tree.children![0]!.children as MdastNode[])[0]!;
+    const body = step.children![0]!;
+    const [start, end] = range(body);
+    const result = applyOps(file.id, [
+      { file: file.id, replace: [], anchor: { start, end, side: "after", node: paragraph("Body.") as never, skip: 1 }, before: [], after: [paragraph("Tail.")] as ApplyOp["after"] },
+    ]);
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, '<Steps>\n  <Step title="One">\n    Body.\n\n    <PackageManagers pkg="x" />\n\n    Tail.\n  </Step>\n</Steps>\n');
+  });
+
+  it("keeps a table's delimiter style when a column is added", () => {
+    const text = "| A | B |\n| --- | --- |\n| 1 | 2 |\n";
+    const { file, tree } = open("table.md", text);
+    const cell = (value: string) => ({ type: "tableCell", children: value ? [{ type: "text", value }] : [] });
+    const row = (...values: string[]) => ({ type: "tableRow", children: values.map(cell) });
+    const table = (...rows: ReturnType<typeof row>[]) => ({ type: "table", align: rows[0]!.children.map(() => null), children: rows });
+    const result = applyOps(file.id, [
+      replace(file, tree.children![0]!, table(row("A", "B"), row("1", "2")), [table(row("A", "B", "C"), row("1", "2", ""))]),
+    ]);
+    assert.equal(result.status, "saved");
+    assert.match((result as { text: string }).text, /^\| A \| B \| C \|\n\| --- \| --- \| --- \|\n/);
+    const compact = open("compact.md", "| A | B |\n|---|---|\n| 1 | 2 |\n");
+    const grown = applyOps(compact.file.id, [
+      replace(compact.file, compact.tree.children![0]!, table(row("A", "B"), row("1", "2")), [table(row("A", "B", "C"), row("1", "2", ""))]),
+    ]);
+    assert.match((grown as { text: string }).text, /\n\|---\|---\|---\|\n/);
+  });
+
+  it("refuses an edit to a block that changed on disk, even when an identical block remains", () => {
+    const text = "Hello.\n\nHello.\n";
+    const { file, tree } = open("twins.md", text);
+    writeFileSync(path.join(root, "docs", "twins.md"), "Other.\n\nHello.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Edited.")])], file.rev);
+    assert.equal(result.status, "stale");
+  });
+
+  it("refuses an edit when an identical block was deleted on disk", () => {
+    const { file, tree } = open("twins-deleted.md", "Hello.\n\nHello.\n");
+    writeFileSync(path.join(root, "docs", "twins-deleted.md"), "Hello.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Edited.")])], file.rev);
+    assert.equal(result.status, "stale");
+  });
+
+  it("follows a block that moved because the file changed elsewhere", () => {
+    const { file, tree } = open("moved.md", "First.\n\nSecond.\n");
+    writeFileSync(path.join(root, "docs", "moved.md"), "New intro.\n\nFirst.\n\nSecond.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [paragraph("Second, edited.")])], file.rev);
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, "New intro.\n\nFirst.\n\nSecond, edited.\n");
+    assert.equal((result as { relocated: boolean }).relocated, true);
+  });
+
+  it("refuses an edit based on a revision it has never seen", () => {
+    const { file, tree } = open("unknown.md", "Hello.\n");
+    writeFileSync(path.join(root, "docs", "unknown.md"), "Hello.\n\nMore.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Hi.")])], "000000000000");
+    assert.equal(result.status, "stale");
+  });
+});
+
+describe("review props", () => {
+  it("quotes titles that YAML would read as another type", () => {
+    for (const value of ["2024", "true", "null", "1.5", "Yes: no", "2024-01-01", "<<", "yes"]) {
+      const text = "---\ntitle: Old\n---\n\nBody.\n";
+      const { file } = open("title.md", text);
+      const start = text.indexOf("Old");
+      const result = writeProp(file, { kind: "frontmatter", name: "title", start, end: start + 3, expected: "Old", value });
+      assert.equal(result.status, "saved", value);
+      assert.ok((result as { text: string }).text.includes(`title: ${JSON.stringify(value)}`), value);
+    }
+  });
+
+  it("writes an attribute only on the element it was read from", () => {
+    const text = '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n';
+    const { file } = open("steps.mdx", text);
+    const start = text.indexOf("One");
+    const saved = writeProp(file, { kind: "attribute", name: "title", start, end: start + 3, expected: "One", value: 'Say "hi"' });
+    assert.equal(saved.status, "saved");
+    assert.ok((saved as { text: string }).text.includes(`<Step title='Say "hi"'>`));
+    const wrong = writeProp(file, { kind: "attribute", name: "title", start: start + 1, end: start + 3, expected: "ne", value: "x" });
+    assert.notEqual(wrong.status, "saved");
+  });
+
+  it("keeps a label with both quote kinds editable, as an expression and back", () => {
+    const text = '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n';
+    const first = open("quotes.mdx", text);
+    const start = text.indexOf("One");
+    const both = writeProp(first.file, { kind: "attribute", name: "title", start, end: start + 3, expected: "One", value: `Mo's "deploy"` });
+    assert.equal(both.status, "saved");
+    const written = (both as { text: string }).text;
+    assert.ok(written.includes(`<Step title={"Mo's \\"deploy\\""}>`));
+    const second = open("quotes.mdx", written);
+    const [entry] = propsFor(second.file).filter((item) => item.kind === "attribute");
+    assert.equal(entry?.value, `Mo's "deploy"`);
+    const back = writeProp(second.file, { kind: "attribute", name: "title", start: entry!.start, end: entry!.end, expected: entry!.raw, value: "Plain" });
+    assert.ok((back as { text: string }).text.includes('<Step title="Plain">'));
+  });
+});
+
+describe("review structure", () => {
+  it("inserts a component after a block, separated by blank lines", () => {
+    const text = "Intro.\n\nAfter.\n";
+    const { file, tree } = open("insert.mdx", text);
+    const [start, end] = range(tree.children![0]!);
+    const result = insertComponent(file, "Aside", { start, end });
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, 'Intro.\n\n<Aside type="note">\n  Write the note here.\n</Aside>\n\nAfter.\n');
+  });
+
+  it("inserts a component before the first block", () => {
+    const text = "---\ntitle: T\n---\n\nFirst.\n";
+    const { file, tree } = open("top.mdx", text);
+    const [start, end] = range(tree.children!.find((node) => node.type === "paragraph")!);
+    const result = insertComponent(file, "Aside", { start, end, side: "before" });
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, '---\ntitle: T\n---\n\n<Aside type="note">\n  Write the note here.\n</Aside>\n\nFirst.\n');
+  });
+
+  it("adds an item after the one the caret is in, indented like its siblings", () => {
+    const text = '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n';
+    const { file } = open("item.mdx", text);
+    const start = text.indexOf("Body.");
+    const result = insertItem(file, start, start + 5);
+    assert.equal(result.status, "saved");
+    assert.equal(
+      (result as { text: string }).text,
+      '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n  <Step title="New step">\n    Describe this step.\n  </Step>\n</Steps>\n',
+    );
+  });
+
+  it("never inserts components into a .md page", () => {
+    const { file, tree } = open("plain.md", "Intro.\n");
+    const [start, end] = range(tree.children![0]!);
+    assert.equal(insertComponent(file, "Aside", { start, end }).status, "refused");
+  });
+});
+
+describe("review config", () => {
+  const base = { site: "https://example.com", title: "Docs" };
+
+  it("accepts review.enabled and rejects anything else", () => {
+    assert.equal(validateNimbusConfig({ ...base, review: { enabled: false } }).review?.enabled, false);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { enabled: "no" } }), /review\.enabled/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { enable: true } }), /enable/);
+  });
+
+  it("accepts a review shortcut or false, and explains a bad one", () => {
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "Mod+Shift+E" } }).review?.shortcut, "Mod+Shift+E");
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: false } }).review?.shortcut, false);
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "F2" } }).review?.shortcut, "F2");
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Shift+E" } }), /typing never toggles/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Alt+E" } }), /Option/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Hyper+E" } }), /"Hyper" isn't a modifier/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Ctrl+Enter" } }), /"Enter" isn't a key/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: true } }), /review\.shortcut/);
+  });
+
+  it("writes script values that can't close the script or break a line", () => {
+    const key = `</script><b>${String.fromCodePoint(0x2028, 0x2029)}`;
+    const written = scriptValue({ key });
+    assert.ok(![..."<>/", String.fromCodePoint(0x2028), String.fromCodePoint(0x2029)].some((char) => written.includes(char)));
+    assert.deepEqual(JSON.parse(written), { key });
+  });
+
+  it("parses a shortcut into the keys a keydown carries", () => {
+    assert.deepEqual(parseReviewShortcut("Mod+Shift+E"), { mod: true, meta: false, ctrl: false, alt: false, shift: true, code: "KeyE", key: "E" });
+    assert.deepEqual(parseReviewShortcut("option + cmd + 1"), { mod: false, meta: true, ctrl: false, alt: true, shift: false, code: "Digit1", key: "1" });
+    assert.equal(typeof parseReviewShortcut("Ctrl+Ctrl+E"), "string");
+  });
+});

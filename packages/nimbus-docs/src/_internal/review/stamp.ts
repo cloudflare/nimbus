@@ -1,0 +1,89 @@
+import { fileURLToPath } from "node:url";
+import { defineMdastPlugin } from "satteri";
+import type { MdastPluginInput, PluginFactoryContext } from "satteri";
+import { CODE_STAMP } from "./hooks.js";
+import { recordCompile, reviewState, takePreparation } from "./state.js";
+
+type Stampable = {
+  type: string;
+  depth?: number;
+  ordered?: boolean | null;
+  meta?: string | null;
+  position?: { start: { offset?: number }; end: { offset?: number } };
+  children?: Stampable[];
+  data?: Record<string, unknown>;
+};
+
+const UNPROVABLE = new Set(["mdxTextExpression", "mdxFlowExpression", "mdxJsxFlowElement", "html"]);
+
+const TAGS: Record<string, string> = {
+  paragraph: "p",
+  thematicBreak: "hr",
+  blockquote: "blockquote",
+  listItem: "li",
+  table: "table",
+  tableRow: "tr",
+  emphasis: "em",
+  strong: "strong",
+  delete: "del",
+  inlineCode: "code",
+  link: "a",
+  linkReference: "a",
+  image: "img",
+  imageReference: "img",
+};
+
+function tagOf(node: Stampable, ancestors: Stampable[]): string | undefined {
+  if (node.type === "heading") return `h${node.depth}`;
+  if (node.type === "list") return node.ordered ? "ol" : "ul";
+  if (node.type === "tableCell") return ancestors.at(-2)?.children?.[0] === ancestors.at(-1) ? "th" : "td";
+  return TAGS[node.type];
+}
+
+export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactoryContext): MdastPluginInput {
+  if (!reviewState().active || ctx.fileURL?.protocol !== "file:") return null;
+  const preparation = takePreparation(fileURLToPath(ctx.fileURL), ctx.source);
+  if (!preparation) return null;
+  const { source, features } = ctx;
+  if (options.sitePlugins)
+    return defineMdastPlugin({
+      name: "nimbus-review-compile",
+      after() {
+        recordCompile(preparation.file, source, features);
+      },
+    });
+  return defineMdastPlugin({
+    name: "nimbus-review-stamp",
+    options: { position: true },
+    after(root: unknown, context: { setProperty(node: never, key: "data" | "meta", value: unknown): void }) {
+      recordCompile(preparation.file, source, features);
+      const provable = (node: Stampable): boolean => !UNPROVABLE.has(node.type) && (node.children ?? []).every(provable);
+      const walk = (node: Stampable, ancestors: Stampable[]) => {
+        const tag = tagOf(node, ancestors);
+        const start = node.position?.start.offset;
+        const end = node.position?.end.offset;
+        if (node.type === "code" && start !== undefined && end !== undefined) {
+          const from = preparation.map.toOriginal(start + preparation.shift, "start");
+          const to = preparation.map.toOriginal(end + preparation.shift, "end");
+          if (from !== undefined && to !== undefined)
+            context.setProperty(node as never, "meta", `${node.meta ?? ""} ${CODE_STAMP}=${preparation.file.id}.${preparation.file.rev}.${from + preparation.base}-${to + preparation.base}`.trim());
+        }
+        if (tag && start !== undefined && end !== undefined && provable(node)) {
+          const from = preparation.map.toOriginal(start + preparation.shift, "start");
+          const to = preparation.map.toOriginal(end + preparation.shift, "end");
+          if (from !== undefined && to !== undefined) {
+            const data = node.data ?? {};
+            const hProperties = (data.hProperties as Record<string, unknown> | undefined) ?? {};
+            const range = `${from + preparation.base}-${to + preparation.base}`;
+            context.setProperty(node as never, "data", {
+              ...data,
+              hProperties: { ...hProperties, "data-nbr": `${preparation.file.id}.${preparation.file.rev}.${range}` },
+            });
+          }
+        }
+        node.children?.forEach((child) => walk(child, [...ancestors, node]));
+      };
+      walk(root as unknown as Stampable, []);
+    },
+  } as never);
+}

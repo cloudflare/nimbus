@@ -194,6 +194,21 @@ export interface NimbusConfig {
    *     the site that owns it, on a domain shared with other sites.
    */
   agents?: AgentsConfig;
+  /**
+   * Review mode in `astro dev`: edit the rendered page and the change is
+   * written into its Markdown source. Never part of `astro build`.
+   */
+  review?: ReviewConfig;
+}
+
+export interface ReviewConfig {
+  /** Default `true`. `false` removes the review script and its dev endpoints. */
+  enabled?: boolean;
+  /**
+   * Keys that toggle review mode, like `"Mod+Shift+E"` (the default; `Mod` is
+   * ⌘ on macOS and Ctrl elsewhere). `false` leaves only the Review button.
+   */
+  shortcut?: string | false;
 }
 
 export interface AgentsConfig {
