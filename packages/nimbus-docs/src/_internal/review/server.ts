@@ -158,7 +158,10 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (activated) {
         reviewState().active = true;
         await rerender?.().catch(() => {});
-        invalidateDevModules(server);
+        const content = new Set<string>();
+        for (const graph of [server.moduleGraph, ...Object.values(server.environments ?? {}).map((environment) => environment.moduleGraph)])
+          for (const id of graph.idToModuleMap?.keys() ?? []) if (/\.mdx?($|\?)/.test(id)) content.add(id);
+        invalidateDevModules(server, content);
         for (const [name, environment] of Object.entries(server.environments ?? {})) {
           if (name !== "client") environment.hot.send({ type: "full-reload" });
         }
