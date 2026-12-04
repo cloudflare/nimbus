@@ -220,6 +220,12 @@ export function initTabs(config: TabsConfig): TabsInstance {
     indicator.style.transition = "";
   }
 
+  const resized =
+    indicator && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => updateIndicator(currentIndex))
+      : null;
+  for (const tab of tabs) resized?.observe(tab);
+
   return {
     activate,
     get currentIndex() {
@@ -229,6 +235,7 @@ export function initTabs(config: TabsConfig): TabsInstance {
       tablist.removeEventListener("click", handleClick);
       tablist.removeEventListener("keydown", handleKeydown as EventListener);
       if (sync) window.removeEventListener("ui-tab-sync", handleSync);
+      resized?.disconnect();
     },
   };
 }
