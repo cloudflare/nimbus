@@ -257,7 +257,7 @@ import { MATH_PLUGIN } from "./markdown/math.js";
 import { notePreparation } from "./_internal/review/state.js";
 import { reviewClient } from "./_internal/review/client.js";
 import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
-import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer } from "./_internal/review/server.js";
+import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
 import { SHALLOW_CLONE_MESSAGE, loadLastUpdatedIndex } from "./_internal/git-last-updated.js";
 import { virtualLastUpdatedPlugin } from "./_internal/last-updated-virtual.js";
 import {
@@ -2050,7 +2050,7 @@ export function nimbus(
           const shortcut = configured === false ? null : parseReviewShortcut(configured);
           params.injectScript?.(
             "page",
-            `(${reviewClient.toString()})(${JSON.stringify(REVIEW_TOKEN)}, import.meta.hot, ${JSON.stringify(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"), ${JSON.stringify(typeof shortcut === "object" ? shortcut : null)});`,
+            `(${reviewClient.toString()})(${scriptValue(REVIEW_TOKEN)}, import.meta.hot, ${scriptValue(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"), ${scriptValue(typeof shortcut === "object" ? shortcut : null)});`,
           );
         }
 

@@ -38,6 +38,10 @@ interface DevServer extends DevServerGraphs {
 
 export const CONTENT_CHANGED = "nimbus-review:content-changed";
 
+export function scriptValue(value: unknown): string {
+  return JSON.stringify(value).replace(/[<>\/\u{2028}\u{2029}]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
 
 const inserts = new Map<string, { file: number; before: string; after: string }>();

@@ -8,6 +8,7 @@ import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
 import { insertComponent, insertItem } from "../src/_internal/review/structure.ts";
+import { scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
 
@@ -270,6 +271,13 @@ describe("review config", () => {
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Hyper+E" } }), /"Hyper" isn't a modifier/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Ctrl+Enter" } }), /"Enter" isn't a key/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: true } }), /review\.shortcut/);
+  });
+
+  it("writes script values that can't close the script or break a line", () => {
+    const key = `</script><b>${String.fromCodePoint(0x2028, 0x2029)}`;
+    const written = scriptValue({ key });
+    assert.ok(![..."<>/", String.fromCodePoint(0x2028), String.fromCodePoint(0x2029)].some((char) => written.includes(char)));
+    assert.deepEqual(JSON.parse(written), { key });
   });
 
   it("parses a shortcut into the keys a keydown carries", () => {
