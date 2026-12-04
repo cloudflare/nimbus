@@ -1447,6 +1447,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   function syncSources(file: number, ops: Op[], results: { start: number; end: number; delta: number; ranges: [number, number][] }[]) {
     const shiftFor = (offset: number) => results.filter((result) => result.end <= offset).reduce((sum, result) => sum + result.delta, 0);
     const sentUids = new Map<string, string>();
+    const deleted = results.filter((result) => !result.ranges.length && result.end > result.start);
     ops.forEach((op, index) => {
       const sorted = [...results].sort((a, b) => a.start - b.start);
       const result = sorted.find((candidate) => candidate.start === (op.replace[0]?.[0] ?? op.anchor!.start)) ?? results[index]!;
@@ -1466,6 +1467,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const source = parseSrc(node.attrs.src);
       let next: string | null | undefined;
       if (updated !== undefined) next = updated;
+      else if (source && source.file === file && deleted.some((result) => source.start >= result.start && source.end <= result.end)) next = null;
       else if (source && source.file === file) {
         const shift = shiftFor(source.start);
         if (shift) next = `${file}:${source.start + shift}-${source.end + shift}`;
