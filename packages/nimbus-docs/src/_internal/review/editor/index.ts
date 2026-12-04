@@ -733,7 +733,7 @@ interface Bus {
   members: Set<BusMember>;
   reloadAll: (changedFrom?: string) => Promise<void>;
   inserts: string[];
-  leave?: (from: Element) => boolean;
+  step?: (from: Element, down: boolean) => boolean;
 }
 
 let remountTimer: ReturnType<typeof setTimeout> | undefined;
@@ -814,6 +814,7 @@ function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<Revie
       if (layer) {
         layer.setAttribute("data-nbr-code-layer", "");
         layer.setAttribute("aria-hidden", "true");
+        layer.setAttribute("contenteditable", "false");
         pre.setAttribute("data-nbr-layered", "");
         pre.append(layer);
       }
@@ -1002,62 +1003,103 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return true;
   };
 
-  const arrowOut: Command = (state) => {
-    if (state.selection instanceof NodeSelection && state.selection.$from.depth === 0) {
-      const index = state.selection.$from.index(0);
-      if (index === state.doc.childCount - 1 && !state.selection.node.isTextblock) return leaveTopLevel(index);
-      return false;
+  const shown = (element: Element) => element.getClientRects().length > 0;
+
+  const stopsIn = (host: Element): Element[] =>
+    [...host.querySelectorAll(".nbr-pm, [data-nbr-prop], [data-nbr-content]")].filter(
+      (element) => shown(element) && element.parentElement?.closest(".nbr-pm") === view.dom && !element.parentElement?.closest("[data-nbr-prop]"),
+    );
+
+  const focusStop = (stop: Element, down: boolean): boolean => {
+    if (stop.hasAttribute("data-nbr-prop")) {
+      const field = stop as HTMLElement;
+      field.focus();
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      range.collapse(down);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      return true;
     }
-    const { $head, empty } = state.selection;
-    if (!empty || $head.pos !== Selection.atEnd(state.doc).from) return false;
-    if (options.region) return bus.leave?.(view.dom) ?? false;
-    if ($head.depth < 2 || $head.node(1).type !== N.container) return false;
-    return leaveTopLevel($head.index(0));
+    if (stop.hasAttribute("data-nbr-content")) {
+      const $pos = view.state.doc.resolve(view.posAtDOM(stop, 0));
+      let depth = $pos.depth;
+      while (depth > 0 && $pos.node(depth).type !== N.container) depth--;
+      if (!depth) return false;
+      const { doc } = view.state;
+      const target = down ? Selection.findFrom(doc.resolve($pos.start(depth)), 1, true) : Selection.findFrom(doc.resolve($pos.end(depth)), -1, true);
+      if (!target || target instanceof NodeSelection) return false;
+      view.focus();
+      view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+      return true;
+    }
+    const member = [...bus.members].find((other) => other.view().dom === stop);
+    if (!member) return false;
+    const inner = member.view();
+    inner.focus();
+    inner.dispatch(inner.state.tr.setSelection(down ? Selection.atStart(inner.state.doc) : Selection.atEnd(inner.state.doc)).scrollIntoView());
+    return true;
+  };
+
+  const walkFrom = (index: number, down: boolean): boolean => {
+    const { doc } = view.state;
+    const offsets: number[] = [];
+    doc.forEach((_child, offset) => offsets.push(offset));
+    for (let at = index; at >= 0 && at < doc.childCount; at += down ? 1 : -1) {
+      const child = doc.child(at);
+      const pos = offsets[at]!;
+      if (child.type === N.island || child.type === N.container) {
+        const host = view.nodeDOM(pos) as Element | null;
+        const stops = host ? stopsIn(host) : [];
+        const stop = down ? stops[0] : stops.at(-1);
+        if (stop && focusStop(stop, down)) return true;
+        continue;
+      }
+      const target = down ? Selection.findFrom(doc.resolve(pos + 1), 1, true) : Selection.findFrom(doc.resolve(pos + child.nodeSize - 1), -1, true);
+      if (target && !(target instanceof NodeSelection)) {
+        view.focus();
+        view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+        return true;
+      }
+    }
+    return down ? leaveTopLevel(doc.childCount - 1) : false;
   };
 
   if (!options.region)
-    bus.leave = (from) => {
-      let found = -1;
+    bus.step = (from, down) => {
+      let index = -1;
       let host: Element | null = null;
-      view.state.doc.forEach((_child, offset, index) => {
+      view.state.doc.forEach((_child, offset, at) => {
         const dom = view.nodeDOM(offset) as Element | null;
-        if (found === -1 && dom?.contains(from)) {
-          found = index;
+        if (index === -1 && dom?.contains(from)) {
+          index = at;
           host = dom;
         }
       });
-      const regions = host ? visibleRegions(host as Element) : [];
-      return found !== -1 && regions.at(-1) === from && leaveTopLevel(found);
+      if (index === -1 || !host) return false;
+      const stops = stopsIn(host);
+      const at = stops.findIndex((stop) => stop === from || stop.contains(from));
+      const next = at === -1 ? undefined : stops[at + (down ? 1 : -1)];
+      if (next && focusStop(next, down)) return true;
+      return walkFrom(index + (down ? 1 : -1), down);
     };
 
-  const visibleRegions = (host: Element) => [...host.querySelectorAll(".nbr-pm")].filter((region) => region.getClientRects().length > 0);
-
-  const throughComponents = new Plugin({
-    view: () => ({
-      update(current, previous) {
-        const { selection } = current.state;
-        if (!(selection instanceof NodeSelection) || (selection.node.type !== N.island && selection.node.type !== N.container)) return;
-        if (previous.selection.eq(selection) || !current.hasFocus() || !previous.doc.eq(current.state.doc)) return;
-        const up = selection.from < previous.selection.from;
-        setTimeout(() => {
-          if (current.isDestroyed || !current.state.selection.eq(selection)) return;
-          const host = current.nodeDOM(selection.from) as Element | null;
-          const regions = host ? visibleRegions(host) : [];
-          const region = up ? regions.at(-1) : regions[0];
-          const member = region && [...bus.members].find((other) => other.view().dom === region);
-          if (member) {
-            const inner = member.view();
-            inner.focus();
-            inner.dispatch(inner.state.tr.setSelection(up ? Selection.atEnd(inner.state.doc) : Selection.atStart(inner.state.doc)).scrollIntoView());
-            return;
-          }
-          const { doc } = current.state;
-          const next = up ? Selection.findFrom(doc.resolve(selection.from), -1, true) : Selection.findFrom(doc.resolve(selection.to), 1, true);
-          if (next && !(next instanceof NodeSelection)) current.dispatch(current.state.tr.setSelection(next).scrollIntoView());
-        });
-      },
-    }),
-  });
+  const vertical =
+    (down: boolean): Command =>
+    (state, _dispatch, current) => {
+      if (!current || !state.selection.empty || !current.endOfTextblock(down ? "down" : "up")) return false;
+      const { $head } = state.selection;
+      const beyond = down ? Selection.findFrom(state.doc.resolve($head.after()), 1, true) : Selection.findFrom(state.doc.resolve($head.before()), -1, true);
+      const inside = beyond && !(beyond instanceof NodeSelection);
+      if (options.region) return inside ? false : (bus.step?.(current.dom, down) ?? false);
+      const top = $head.index(0);
+      if (inside && beyond.$head.index(0) === top) return false;
+      if ($head.depth >= 2 && $head.node(1).type === N.container) {
+        const holder = (current.nodeDOM($head.before(1)) as Element | null)?.querySelector("[data-nbr-content]");
+        if (holder) return bus.step?.(holder, down) ?? false;
+      }
+      return walkFrom(top + (down ? 1 : -1), down);
+    };
 
   let blockedAt = 0;
   let newItem: ((from: number, to: number) => void) | null = null;
@@ -1109,8 +1151,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       "Shift-ArrowDown": extendInCell(true),
       "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
       "Shift-ArrowRight": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.end(),
-      ArrowDown: chainCommands(tableVertical(1), enterTable(1), arrowOut),
-      ArrowUp: chainCommands(tableVertical(-1), enterTable(-1)),
+      ArrowDown: chainCommands(tableVertical(1), enterTable(1), vertical(true)),
+      ArrowUp: chainCommands(tableVertical(-1), enterTable(-1), vertical(false)),
       Escape: () => {
         void flush();
         (view.dom as HTMLElement).blur();
@@ -1121,7 +1163,6 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     history(),
     tableEditing(),
     noCellSelection,
-    throughComponents,
     dropCursor(),
     placeholderPlugin,
     highlightPlugin,
@@ -1638,7 +1679,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (event.key === "Enter" || event.key === "Escape") {
         event.preventDefault();
         element.blur();
+        return;
       }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) event.preventDefault();
     };
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.key === " ") event.preventDefault();
