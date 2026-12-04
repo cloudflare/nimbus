@@ -293,7 +293,7 @@ function wrapNimbusMarkdown<T extends Loader>(
       [
         "load",
         async (context: Parameters<Loader["load"]>[0]) => {
-          if ((context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview)
+          if (loader.name === "glob-loader" && (context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview)
             for (const [id, entry] of context.store.entries()) if (entry.filePath?.endsWith(".md")) context.store.delete(id);
           return Reflect.apply(Reflect.get(loader, "load", loader) as Loader["load"], loader, [context]);
         },
