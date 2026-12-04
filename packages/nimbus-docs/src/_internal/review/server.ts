@@ -105,6 +105,7 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
       }
     });
     req.on("error", reject);
+    req.on("close", () => reject(new Error("closed")));
   });
 }
 
@@ -138,15 +139,17 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
   server.middlewares.use((req, res, next) => {
     if (!req.url?.startsWith("/_nimbus/review/")) return next();
     const action = req.url.slice("/_nimbus/review/".length).split("?")[0]!;
+    const body = readBody(req);
+    body.catch(() => {});
     const run = () =>
-      handle(req, res).catch(() => {
+      handle(req, res, body).catch(() => {
         if (!res.headersSent) send(res, 500, { status: "error" });
       });
     if (!WRITES.has(action)) return void run();
     writes = writes.then(run, run);
   });
 
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(req: IncomingMessage, res: ServerResponse, pending: Promise<Record<string, unknown>>) {
     if (!req.url) return send(res, 404, { status: "unknown" });
     if (req.method !== "POST") return send(res, 405, { status: "method" });
     if (!loopback(server)) return send(res, 403, { status: "network" });
@@ -155,7 +158,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     if (!origin || !host || URL.parse(origin)?.host !== host) return send(res, 403, { status: "origin" });
     let body: Record<string, unknown>;
     try {
-      body = await readBody(req);
+      body = await pending;
     } catch {
       return send(res, 400, { status: "body" });
     }
