@@ -900,11 +900,13 @@ interface Op {
 
 const bases = new Map<number, string>();
 
+const stampsOf = (root: ParentNode) =>
+  [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
+
+const stampFiles = (root: ParentNode) => [...new Set(stampsOf(root).map(([file]) => Number(file)))];
+
 const noteBases = (root: ParentNode) => {
-  for (const element of root.querySelectorAll("[data-nbr]")) {
-    const [file, rev] = element.getAttribute("data-nbr")!.split(".");
-    if (rev) bases.set(Number(file), rev);
-  }
+  for (const [file, rev] of stampsOf(root)) if (rev) bases.set(Number(file), rev);
 };
 
 export async function startEditor(options: EditorOptions): Promise<ReviewEditor> {
@@ -918,7 +920,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     document.head.append(style);
   }
 
-  const files = [...new Set([...root.querySelectorAll("[data-nbr]")].map((element) => Number(element.getAttribute("data-nbr")!.split(".")[0])))];
+  const files = stampFiles(root);
   const codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
   let loaded = loadDocument(root, codeUnits);
   root.replaceChildren();
@@ -1825,7 +1827,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!holder) return;
     const scratch = document.createElement("article");
     scratch.innerHTML = holder.innerHTML;
-    const fileIds = [...new Set(stamps.map((element) => Number(element.getAttribute("data-nbr")!.split(".")[0])))];
+    const fileIds = stampFiles(fresh);
     const freshUnits = await post("units", { files: fileIds });
     const { $head } = view.state.selection;
     const oldIndex = $head.index(0);

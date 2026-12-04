@@ -95,34 +95,11 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     return nodes;
   };
 
-  const stamps = [...root.querySelectorAll("[data-nbr]")];
-  const fileOf = (stamp: Element | undefined) => (stamp ? Number(stamp.getAttribute("data-nbr")!.split(".")[0]) : undefined);
-  const filesAround = (figure: Element): (number | undefined)[] => {
-    let before: Element | undefined;
-    let after: Element | undefined;
-    for (const stamp of stamps) {
-      if (figure.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_PRECEDING) before = stamp;
-      else if (!figure.contains(stamp)) {
-        after = stamp;
-        break;
-      }
-    }
-    return [fileOf(before), fileOf(after)];
-  };
-  const strip = (value: string) => value.replace(/\n$/, "");
-  const codeText = (figure: Element) => strip((figure.querySelector("pre code") ?? figure.querySelector("pre"))?.textContent ?? "");
-  const figuresByText = new Map<string, number>();
-  for (const figure of root.querySelectorAll("figure.nb-code-figure")) figuresByText.set(codeText(figure), (figuresByText.get(codeText(figure)) ?? 0) + 1);
-
   function codeFor(figure: Element): CodeUnit | undefined {
-    const text = codeText(figure);
-    const all = codeUnits.filter((unit) => strip(unit.value) === text);
-    if (all.length !== figuresByText.get(text)) return undefined;
-    const free = all.filter((unit) => !usedCode.has(unit));
-    const [before, after] = filesAround(figure);
-    const files = [...new Set([before, after].filter((file): file is number => file !== undefined))];
-    const owners = files.filter((file) => free.some((unit) => unit.file === file));
-    return owners.length === 1 ? free.find((unit) => unit.file === owners[0]) : undefined;
+    const [file, , range] = (figure.getAttribute("data-nbr-code") ?? "").split(".");
+    const [start, end] = (range ?? "").split("-").map(Number);
+    if (!file || start === undefined || end === undefined) return undefined;
+    return codeUnits.find((unit) => !usedCode.has(unit) && unit.file === Number(file) && unit.start === start && unit.end === end);
   }
 
   const stampedDescendants = (element: Element) =>

@@ -1,12 +1,14 @@
 import { fileURLToPath } from "node:url";
 import { defineMdastPlugin } from "satteri";
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
+import { CODE_STAMP } from "./hooks.js";
 import { recordCompile, reviewState, takePreparation } from "./state.js";
 
 type Stampable = {
   type: string;
   depth?: number;
   ordered?: boolean | null;
+  meta?: string | null;
   position?: { start: { offset?: number }; end: { offset?: number } };
   children?: Stampable[];
   data?: Record<string, unknown>;
@@ -53,13 +55,19 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
   return defineMdastPlugin({
     name: "nimbus-review-stamp",
     options: { position: true },
-    after(root: unknown, context: { setProperty(node: never, key: "data", value: Record<string, unknown>): void }) {
+    after(root: unknown, context: { setProperty(node: never, key: "data" | "meta", value: unknown): void }) {
       recordCompile(preparation.file, source, features);
       const provable = (node: Stampable): boolean => !UNPROVABLE.has(node.type) && (node.children ?? []).every(provable);
       const walk = (node: Stampable, ancestors: Stampable[]) => {
         const tag = tagOf(node, ancestors);
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
+        if (node.type === "code" && start !== undefined && end !== undefined) {
+          const from = preparation.map.toOriginal(start + preparation.shift, "start");
+          const to = preparation.map.toOriginal(end + preparation.shift, "end");
+          if (from !== undefined && to !== undefined)
+            context.setProperty(node as never, "meta", `${node.meta ?? ""} ${CODE_STAMP}=${preparation.file.id}.${preparation.file.rev}.${from + preparation.base}-${to + preparation.base}`.trim());
+        }
         if (tag && start !== undefined && end !== undefined && provable(node)) {
           const from = preparation.map.toOriginal(start + preparation.shift, "start");
           const to = preparation.map.toOriginal(end + preparation.shift, "end");
