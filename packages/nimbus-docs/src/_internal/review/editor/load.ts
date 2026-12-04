@@ -96,21 +96,33 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
   };
 
   const stamps = [...root.querySelectorAll("[data-nbr]")];
-  const fileNear = (figure: Element): number | undefined => {
-    let near: Element | undefined;
+  const fileOf = (stamp: Element | undefined) => (stamp ? Number(stamp.getAttribute("data-nbr")!.split(".")[0]) : undefined);
+  const filesAround = (figure: Element): (number | undefined)[] => {
+    let before: Element | undefined;
+    let after: Element | undefined;
     for (const stamp of stamps) {
-      if (figure.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_PRECEDING) near = stamp;
-      else break;
+      if (figure.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_PRECEDING) before = stamp;
+      else if (!figure.contains(stamp)) {
+        after = stamp;
+        break;
+      }
     }
-    return near ? Number(near.getAttribute("data-nbr")!.split(".")[0]) : undefined;
+    return [fileOf(before), fileOf(after)];
   };
+  const strip = (value: string) => value.replace(/\n$/, "");
+  const codeText = (figure: Element) => strip((figure.querySelector("pre code") ?? figure.querySelector("pre"))?.textContent ?? "");
+  const figuresByText = new Map<string, number>();
+  for (const figure of root.querySelectorAll("figure.nb-code-figure")) figuresByText.set(codeText(figure), (figuresByText.get(codeText(figure)) ?? 0) + 1);
 
   function codeFor(figure: Element): CodeUnit | undefined {
-    const text = (figure.querySelector("pre code") ?? figure.querySelector("pre"))?.textContent ?? "";
-    const strip = (value: string) => value.replace(/\n$/, "");
-    const free = codeUnits.filter((unit) => !usedCode.has(unit) && strip(unit.value) === strip(text));
-    const file = fileNear(figure);
-    return free.find((unit) => unit.file === file) ?? free[0];
+    const text = codeText(figure);
+    const all = codeUnits.filter((unit) => strip(unit.value) === text);
+    if (all.length !== figuresByText.get(text)) return undefined;
+    const free = all.filter((unit) => !usedCode.has(unit));
+    const [before, after] = filesAround(figure);
+    const files = [...new Set([before, after].filter((file): file is number => file !== undefined))];
+    const owners = files.filter((file) => free.some((unit) => unit.file === file));
+    return owners.length === 1 ? free.find((unit) => unit.file === owners[0]) : undefined;
   }
 
   const stampedDescendants = (element: Element) =>
