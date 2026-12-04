@@ -1,3 +1,5 @@
+import type { ReviewShortcut } from "./shortcut.js";
+
 type Post = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> & { status: string }>;
 
 type Editor = {
@@ -26,7 +28,16 @@ export function reviewClient(
   hot: { on(event: string, listener: (data?: { files?: number[] }) => void): void } | undefined,
   contentChanged: string,
   loadEditor: () => Promise<EditorModule>,
+  keys: ReviewShortcut | null,
 ): void {
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const needs = keys && { meta: keys.meta || (keys.mod && mac), ctrl: keys.ctrl || (keys.mod && !mac), alt: keys.alt, shift: keys.shift };
+  const keysLabel =
+    keys && needs
+      ? mac
+        ? `${needs.ctrl ? "⌃" : ""}${needs.alt ? "⌥" : ""}${needs.shift ? "⇧" : ""}${needs.meta ? "⌘" : ""}${keys.key}`
+        : [needs.ctrl && "Ctrl", needs.alt && "Alt", needs.shift && "Shift", needs.meta && "Meta", keys.key].filter(Boolean).join("+")
+      : "";
   const STORAGE = "nimbus-review";
   const stored = (() => {
     try {
@@ -137,9 +148,12 @@ export function reviewClient(
   dot.className = "nbr-dot";
   const label = document.createElement("span");
   label.textContent = "Review";
-  const shortcut = document.createElement("kbd");
-  shortcut.textContent = "⌥E";
-  pill.append(dot, label, shortcut);
+  pill.append(dot, label);
+  if (keysLabel) {
+    const shortcut = document.createElement("kbd");
+    shortcut.textContent = keysLabel;
+    pill.append(shortcut);
+  }
 
   const OWN_UI = ".nbr-pill, .nbr-toast, .nbr-toolbar2, .nbr-menu2, .nbr-table-add, astro-dev-toolbar";
   const flat = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -302,11 +316,17 @@ export function reviewClient(
   });
   document.body.append(pill);
 
-  document.addEventListener("keydown", (event) => {
-    if (!event.altKey || (event.key !== "e" && event.key !== "E" && event.code !== "KeyE")) return;
-    event.preventDefault();
-    void setReviewing(!reviewing);
-  });
+  if (keys && needs)
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.code !== keys.code || event.metaKey !== needs.meta || event.ctrlKey !== needs.ctrl || event.altKey !== needs.alt || event.shiftKey !== needs.shift) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void setReviewing(!reviewing);
+      },
+      true,
+    );
 
   document.addEventListener(
     "click",

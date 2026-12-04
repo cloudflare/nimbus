@@ -11,6 +11,7 @@ import { withStrictKeys, reportUnknownKeys } from "./strict-keys.js";
 import { prefixEntryFault, routeSlugFault } from "./api/route-policy.js";
 import { GENERATED_SAMPLE_LANGS } from "./api/samples.js";
 import { originPatternProblem } from "./try-it/config.js";
+import { parseReviewShortcut } from "./review/shortcut.js";
 import {
   displayUrl,
   integrityHex,
@@ -901,11 +902,19 @@ const reviewSchema = withStrictKeys(
     enabled: z
       .boolean({ error: '"review.enabled" must be true or false' })
       .optional(),
+    shortcut: z
+      .union([z.string(), z.literal(false)], { error: '"review.shortcut" must be a key combination like "Mod+Shift+E", or false' })
+      .superRefine((value, ctx) => {
+        if (value === false) return;
+        const parsed = parseReviewShortcut(value);
+        if (typeof parsed === "string") ctx.addIssue({ code: "custom", message: `"review.shortcut" is "${value}": ${parsed}` });
+      })
+      .optional(),
   }),
   {
     removedKeys: {},
     contextLabel: "review sub-key",
-    unknownHint: (key) => (key.toLowerCase() === "enabled" ? "Did you mean `enabled`?" : ""),
+    unknownHint: (key) => (key.toLowerCase() === "enabled" ? "Did you mean `enabled`?" : key.toLowerCase() === "shortcut" ? "Did you mean `shortcut`?" : ""),
   },
 ).optional();
 

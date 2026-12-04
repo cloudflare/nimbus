@@ -11,7 +11,7 @@ It's for reading docs the way readers do, often after an agent wrote them, and f
 
 ## Turn it on
 
-Run `astro dev`, open a docs page and press <kbd>Alt</kbd> <kbd>E</kbd>, or click **Review** in the bottom-left corner. Press it again to stop.
+Run `astro dev`, open a docs page and press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>E</kbd> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>E</kbd> on Windows and Linux), or click **Review** in the bottom-left corner. Press it again to stop.
 
 Nothing reaches `astro build` or `astro preview`, and Nimbus never commits or stages anything.
 
@@ -30,6 +30,19 @@ Components keep their place in review mode: edit the text inside them, not the c
 Only the characters you changed. A save keeps the file's own style: its list markers, emphasis, heading style, table padding and line endings.
 
 Each save is checked before it's written. Nimbus re-reads the result and writes it only if the page comes out as you edited it. If the file changed on disk since the page loaded, or the edit can't be written as Markdown, nothing is written and the page shows the file as it is.
+
+## Change the shortcut
+
+Set `review.shortcut` to other keys. `Mod` is <kbd>⌘</kbd> on macOS and <kbd>Ctrl</kbd> elsewhere, and the **Review** button shows the keys you choose.
+
+```ts title="astro.config.ts"
+const config = defineNimbusConfig({
+  // ...
+  review: { shortcut: "Mod+Alt+R" },
+});
+```
+
+A shortcut is modifiers joined by `+` (`Mod`, `Cmd`, `Ctrl`, `Alt` or `Shift`), then a letter, a digit or <kbd>F1</kbd>–<kbd>F12</kbd>. It needs `Mod`, `Cmd`, `Ctrl` or `Alt` unless it's a function key, so typing never toggles review mode. `false` leaves only the button.
 
 ## Turn it off
 

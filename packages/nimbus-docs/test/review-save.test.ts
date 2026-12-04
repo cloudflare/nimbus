@@ -8,6 +8,7 @@ import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
 import { insertComponent, insertItem } from "../src/_internal/review/structure.ts";
+import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
 
 let root: string;
@@ -227,5 +228,21 @@ describe("review config", () => {
     assert.equal(validateNimbusConfig({ ...base, review: { enabled: false } }).review?.enabled, false);
     assert.throws(() => validateNimbusConfig({ ...base, review: { enabled: "no" } }), /review\.enabled/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { enable: true } }), /enable/);
+  });
+
+  it("accepts a review shortcut or false, and explains a bad one", () => {
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "Mod+Shift+E" } }).review?.shortcut, "Mod+Shift+E");
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: false } }).review?.shortcut, false);
+    assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "F2" } }).review?.shortcut, "F2");
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Shift+E" } }), /typing a page never toggles/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Hyper+E" } }), /"Hyper" isn't a modifier/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Ctrl+Enter" } }), /"Enter" isn't a key/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: true } }), /review\.shortcut/);
+  });
+
+  it("parses a shortcut into the keys a keydown carries", () => {
+    assert.deepEqual(parseReviewShortcut("Mod+Shift+E"), { mod: true, meta: false, ctrl: false, alt: false, shift: true, code: "KeyE", key: "E" });
+    assert.deepEqual(parseReviewShortcut("option + cmd + 1"), { mod: false, meta: true, ctrl: false, alt: true, shift: false, code: "Digit1", key: "1" });
+    assert.equal(typeof parseReviewShortcut("Ctrl+Ctrl+E"), "string");
   });
 });

@@ -204,6 +204,11 @@ export interface NimbusConfig {
 export interface ReviewConfig {
   /** Default `true`. `false` removes the review script and its dev endpoints. */
   enabled?: boolean;
+  /**
+   * Keys that toggle review mode, like `"Mod+Shift+E"` (the default; `Mod` is
+   * ⌘ on macOS and Ctrl elsewhere). `false` leaves only the Review button.
+   */
+  shortcut?: string | false;
 }
 
 export interface AgentsConfig {
