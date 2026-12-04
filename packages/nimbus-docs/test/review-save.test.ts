@@ -142,6 +142,30 @@ describe("review saves", () => {
     ]);
     assert.match((grown as { text: string }).text, /\n\|---\|---\|---\|\n/);
   });
+
+  it("refuses an edit to a block that changed on disk, even when an identical block remains", () => {
+    const text = "Hello.\n\nHello.\n";
+    const { file, tree } = open("twins.md", text);
+    writeFileSync(path.join(root, "docs", "twins.md"), "Other.\n\nHello.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Edited.")])], file.rev);
+    assert.equal(result.status, "stale");
+  });
+
+  it("follows a block that moved because the file changed elsewhere", () => {
+    const { file, tree } = open("moved.md", "First.\n\nSecond.\n");
+    writeFileSync(path.join(root, "docs", "moved.md"), "New intro.\n\nFirst.\n\nSecond.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [paragraph("Second, edited.")])], file.rev);
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, "New intro.\n\nFirst.\n\nSecond, edited.\n");
+    assert.equal((result as { relocated: boolean }).relocated, true);
+  });
+
+  it("refuses an edit based on a revision it has never seen", () => {
+    const { file, tree } = open("unknown.md", "Hello.\n");
+    writeFileSync(path.join(root, "docs", "unknown.md"), "Hello.\n\nMore.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Hi.")])], "000000000000");
+    assert.equal(result.status, "stale");
+  });
 });
 
 describe("review props", () => {
@@ -234,7 +258,8 @@ describe("review config", () => {
     assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "Mod+Shift+E" } }).review?.shortcut, "Mod+Shift+E");
     assert.equal(validateNimbusConfig({ ...base, review: { shortcut: false } }).review?.shortcut, false);
     assert.equal(validateNimbusConfig({ ...base, review: { shortcut: "F2" } }).review?.shortcut, "F2");
-    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Shift+E" } }), /typing a page never toggles/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Shift+E" } }), /typing never toggles/);
+    assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Alt+E" } }), /Option/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Hyper+E" } }), /"Hyper" isn't a modifier/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: "Ctrl+Enter" } }), /"Enter" isn't a key/);
     assert.throws(() => validateNimbusConfig({ ...base, review: { shortcut: true } }), /review\.shortcut/);

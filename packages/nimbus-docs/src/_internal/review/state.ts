@@ -63,6 +63,20 @@ export function revisionOf(text: string): string {
   return createHash("sha1").update(text).digest("hex").slice(0, 12);
 }
 
+const texts = new Map<string, string>();
+
+export function rememberText(text: string): string {
+  const rev = revisionOf(text);
+  texts.delete(rev);
+  texts.set(rev, text);
+  if (texts.size > 64) texts.delete(texts.keys().next().value!);
+  return rev;
+}
+
+export function textAt(rev: string): string | undefined {
+  return texts.get(rev);
+}
+
 const REVIEWABLE = /\.mdx?$/;
 
 function allowed(real: string): boolean {
@@ -104,14 +118,14 @@ export function reviewableFile(file: string): ReviewFile | undefined {
     id = state.paths.push(real) - 1;
     state.ids.set(real, id);
   }
-  return { id, path: real, text, rev: revisionOf(text) };
+  return { id, path: real, text, rev: rememberText(text) };
 }
 
 export function reviewFileById(id: number): ReviewFile | undefined {
   const recorded = reviewState().paths[id];
   if (recorded === undefined || !allowed(recorded)) return undefined;
   const text = readVerified(recorded);
-  return text === undefined ? undefined : { id, path: recorded, text, rev: revisionOf(text) };
+  return text === undefined ? undefined : { id, path: recorded, text, rev: rememberText(text) };
 }
 
 // From astro packages/internal-helpers/src/frontmatter.ts (MIT).

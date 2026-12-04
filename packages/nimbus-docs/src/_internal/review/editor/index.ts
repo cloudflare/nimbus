@@ -898,9 +898,19 @@ interface Op {
   anchorUid?: string;
 }
 
+const bases = new Map<number, string>();
+
+const noteBases = (root: ParentNode) => {
+  for (const element of root.querySelectorAll("[data-nbr]")) {
+    const [file, rev] = element.getAttribute("data-nbr")!.split(".");
+    if (rev) bases.set(Number(file), rev);
+  }
+};
+
 export async function startEditor(options: EditorOptions): Promise<ReviewEditor> {
   const { root, post, toast } = options;
   installHold();
+  noteBases(root);
   if (!document.getElementById("nbr-pm-style")) {
     const style = document.createElement("style");
     style.id = "nbr-pm-style";
@@ -1392,8 +1402,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       for (const [file, fileOps] of byFile) {
         const result = await post("apply", {
           file,
+          rev: bases.get(file),
           ops: fileOps.map(({ replace, anchor, before, after }) => ({ replace, anchor, before, after })),
         });
+        if (result.status === "saved" && typeof result.rev === "string") bases.set(file, result.rev);
         if (result.status !== "saved") {
           if (result.status === "stale") {
             toast("This page changed on disk, so your last edit wasn't saved. Showing the latest.");
@@ -1769,6 +1781,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       return;
     }
+    if (typeof result.rev === "string") bases.set(entry.file, result.rev);
     const shift: SaveResult = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
     for (const other of bus.members) other.shift(entry.file, [shift]);
     field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };
@@ -1806,6 +1819,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const fresh = new DOMParser().parseFromString(html, "text/html");
     const stamps = [...fresh.querySelectorAll("[data-nbr]")];
     if (!stamps.length) return;
+    noteBases(fresh);
     let holder: Element | null = stamps[0]!.parentElement;
     while (holder && !stamps.every((stamp) => holder!.contains(stamp))) holder = holder.parentElement;
     if (!holder) return;

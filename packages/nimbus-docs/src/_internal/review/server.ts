@@ -7,7 +7,7 @@ import type { ApplyOp } from "./apply.js";
 import { parseLike, type MdastNode } from "./lookup.js";
 import { setReviewHooks } from "./hooks.js";
 import { stampPlugin } from "./stamp.js";
-import { configureReview, recordAdmonitions, reviewFileById, reviewState, withPreparationScope } from "./state.js";
+import { configureReview, recordAdmonitions, rememberText, reviewFileById, reviewState, withPreparationScope } from "./state.js";
 
 export const REVIEW_TOKEN = randomBytes(16).toString("hex");
 
@@ -38,6 +38,8 @@ interface DevServer extends DevServerGraphs {
 
 export const CONTENT_CHANGED = "nimbus-review:content-changed";
 
+const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
+
 const inserts = new Map<string, { file: number; before: string; after: string }>();
 
 let contentChangedAt = 0;
@@ -64,9 +66,10 @@ function softContentReloads(server: DevServer): void {
     let pending: ReturnType<typeof setTimeout> | undefined;
     channel.send = (payload: Payload | string, ...rest: unknown[]) => {
       const type = typeof payload === "string" ? payload : payload?.type;
-      const updates = typeof payload === "object" ? (payload as { updates?: { type: string }[] }).updates : undefined;
+      const updates = typeof payload === "object" ? (payload as { updates?: { type: string; path?: string }[] }).updates : undefined;
       const cssOnly = type === "update" && Boolean(updates?.length) && updates!.every((update) => update.type === "css-update");
-      if (reviewState().active && (type === "full-reload" || (type === "update" && !cssOnly)) && absorbing()) {
+      const styles = type === "update" && Boolean(updates?.length) && updates!.every((update) => STYLESHEET.test(update.path ?? ""));
+      if (reviewState().active && (type === "full-reload" || (styles && !cssOnly)) && absorbing()) {
         absorbUntil ||= Date.now() + 1500;
         clearTimeout(pending);
         pending = setTimeout(() => {
@@ -130,11 +133,17 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     reviewState().active = false;
   });
   softContentReloads(server);
+  let writes: Promise<unknown> = Promise.resolve();
+  const WRITES = new Set(["component", "revert", "prop", "apply"]);
   server.middlewares.use((req, res, next) => {
     if (!req.url?.startsWith("/_nimbus/review/")) return next();
-    handle(req, res).catch(() => {
-      if (!res.headersSent) send(res, 500, { status: "error" });
-    });
+    const action = req.url.slice("/_nimbus/review/".length).split("?")[0]!;
+    const run = () =>
+      handle(req, res).catch(() => {
+        if (!res.headersSent) send(res, 500, { status: "error" });
+      });
+    if (!WRITES.has(action)) return void run();
+    writes = writes.then(run, run);
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -244,7 +253,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const undo = randomBytes(8).toString("hex");
       inserts.set(undo, { file: file.id, before: file.text, after: result.text });
       if (inserts.size > 20) inserts.delete(inserts.keys().next().value!);
-      return send(res, 200, { status: "saved", undo, anchor: "anchor" in result ? result.anchor : undefined });
+      return send(res, 200, { status: "saved", undo, anchor: "anchor" in result ? result.anchor : undefined, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {
@@ -282,15 +291,15 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (result.text !== file.text) writeSource(file.path, result.text);
       const { text: _text, ...rest } = result;
       void _text;
-      return send(res, 200, rest);
+      return send(res, 200, { ...rest, rev: rememberText(result.text) });
     }
 
     if (action === "apply") {
       const { applyOps } = await import("./apply.js");
-      const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? []);
+      const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? [], typeof body.rev === "string" ? body.rev : undefined);
       if (result.status !== "saved") return send(res, 409, result);
       if (result.text !== reviewFileById(Number(body.file))?.text) writeSource(result.path, result.text);
-      return send(res, 200, { status: "saved", ops: result.ops, relocated: result.relocated, partial: result.partial });
+      return send(res, 200, { status: "saved", ops: result.ops, relocated: result.relocated, partial: result.partial, rev: rememberText(result.text) });
     }
 
     return send(res, 404, { status: "unknown" });

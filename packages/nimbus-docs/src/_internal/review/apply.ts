@@ -1,6 +1,7 @@
 import { insertBlocks, patchUnit, type PatchNode } from "./block-patch.js";
 import { featuresOf, parseLike, type MdastNode } from "./lookup.js";
-import { reviewFileById } from "./state.js";
+import { diffHunks, type Hunk } from "./offset-map.js";
+import { reviewFileById, textAt } from "./state.js";
 
 export interface ApplyOp {
   file: number;
@@ -10,25 +11,16 @@ export interface ApplyOp {
   after: PatchNode[];
 }
 
-function relocate(tree: Node, expected: PatchNode[], definitions: Map<string, { url: string; title: string | null }>): Located | undefined {
-  const want = JSON.stringify(normalize(expected as Node[], definitions));
-  const found: Located[] = [];
-  const search = (node: Node, path: number[]) => {
-    const children = (node.children as Node[] | undefined) ?? [];
-    for (let index = 0; index + expected.length <= children.length; index++) {
-      if (children[index]!.type !== expected[0]!.type) continue;
-      if (JSON.stringify(normalize(children.slice(index, index + expected.length), definitions)) === want) found.push({ parent: node, index, count: expected.length, path });
-    }
-    children.forEach((child, index) => {
-      if (child.type === "mdxJsxFlowElement" || child.type === "containerDirective") search(child, [...path, index]);
-    });
-  };
-  search(tree, []);
-  return found.length === 1 ? found[0] : undefined;
+function rebase(ranges: [number, number][], hunks: Hunk[] | null): [number, number][] | undefined {
+  if (!hunks) return ranges;
+  const moved: [number, number][] = [];
+  for (const [start, end] of ranges) {
+    if (hunks.some((hunk) => hunk.fromStart <= end && hunk.fromEnd >= start)) return undefined;
+    const shift = hunks.filter((hunk) => hunk.fromEnd < start).reduce((sum, hunk) => sum + (hunk.toEnd - hunk.toStart) - (hunk.fromEnd - hunk.fromStart), 0);
+    moved.push([start + shift, end + shift]);
+  }
+  return moved;
 }
-
-const rangeOf = (located: Located): [number, number][] =>
-  ((located.parent.children as Node[]).slice(located.index, located.index + located.count)).map((child) => [child.position!.start.offset!, child.position!.end.offset!]);
 
 export type ApplyResult =
   | { status: "saved"; path: string; text: string; relocated: boolean; partial: boolean; ops: { start: number; end: number; delta: number; ranges: [number, number][] }[] }
@@ -218,11 +210,17 @@ function foreign(nodes: PatchNode[]): boolean {
 
 const childAt = (tree: Node, path: number[]) => path.reduce<Node | undefined>((node, index) => (node?.children as Node[] | undefined)?.[index], tree);
 
-export function applyOps(fileId: number, input: ApplyOp[]): ApplyResult {
+export function applyOps(fileId: number, input: ApplyOp[], base?: string): ApplyResult {
   let ops = input;
-  let relocated = false;
   const file = reviewFileById(fileId);
   if (!file) return { status: "unknown" };
+  let hunks: Hunk[] | null = null;
+  if (base !== undefined && base !== file.rev) {
+    const previous = textAt(base);
+    hunks = previous === undefined ? null : (diffHunks(previous, file.text) ?? null);
+    if (!hunks) return { status: "stale", reason: "content" };
+  }
+  const relocated = hunks !== null;
   if (ops.some((op) => !Array.isArray(op.after) || foreign(op.after))) return { status: "refused", reason: "node" };
   const mdx = file.path.endsWith(".mdx");
   const tree = parseLike(file, file.text) as Node | undefined;
@@ -251,15 +249,12 @@ export function applyOps(fileId: number, input: ApplyOp[]): ApplyResult {
   const planned: Planned[] = [];
   for (const op of ops) {
     if (op.replace.length) {
-      let located = locate(tree, op.replace);
-      let originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
-      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) {
-        located = relocate(tree, op.before, definitions);
-        if (!located) return { status: "stale", reason: "content" };
-        originals = (located.parent.children as Node[]).slice(located.index, located.index + located.count);
-        op.replace = rangeOf(located);
-        relocated = true;
-      }
+      const moved = rebase(op.replace, hunks);
+      if (!moved) return { status: "stale", reason: "content" };
+      op.replace = moved;
+      const located = locate(tree, op.replace);
+      const originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
+      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: "stale", reason: "content" };
       const marks = specials(originals);
       const holes = placeholders(op.before);
       if (marks.length !== holes.length) return { status: "stale", reason: "islands" };
@@ -274,17 +269,15 @@ export function applyOps(fileId: number, input: ApplyOp[]): ApplyResult {
         const last = children.at(-1);
         if (!last) return { status: "refused", reason: "empty" };
         op.anchor = { start: last.position!.start.offset!, end: last.position!.end.offset!, side: "after", node: last as PatchNode };
+      } else {
+        const [moved] = rebase([[op.anchor.start, op.anchor.end]], hunks) ?? [];
+        if (!moved) return { status: "stale", reason: "anchor" };
+        op.anchor = { ...op.anchor, start: moved[0], end: moved[1] };
       }
-      let located = locate(tree, [[op.anchor.start, op.anchor.end]]);
+      const located = locate(tree, [[op.anchor.start, op.anchor.end]]);
       const anchorMatches =
         located && (!op.anchor.node || JSON.stringify(normalize([(located.parent.children as Node[])[located.index]!], definitions)) === JSON.stringify(normalize([op.anchor.node as Node], definitions)));
-      if (!located || !anchorMatches) {
-        located = op.anchor.node ? relocate(tree, [op.anchor.node], definitions) : undefined;
-        if (!located) return { status: "stale", reason: "anchor" };
-        const [range] = rangeOf(located);
-        op.anchor = { ...op.anchor, start: range![0], end: range![1] };
-        relocated = true;
-      }
+      if (!located || !anchorMatches) return { status: "stale", reason: "anchor" };
       const wanted = op.anchor.side === "after" ? Math.max(0, Math.floor(Number(op.anchor.skip ?? 0))) : 0;
       const siblings = located.parent.children as Node[];
       const kept = [siblings[located.index]!];
