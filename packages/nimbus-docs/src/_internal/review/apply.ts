@@ -11,11 +11,18 @@ export interface ApplyOp {
   after: PatchNode[];
 }
 
-function rebase(ranges: [number, number][], hunks: Hunk[] | null): [number, number][] | undefined {
-  if (!hunks) return ranges;
+function occurrences(text: string, part: string): number {
+  let count = 0;
+  for (let at = text.indexOf(part); at !== -1 && count < 2; at = text.indexOf(part, at + 1)) count++;
+  return count;
+}
+
+function rebase(ranges: [number, number][], hunks: Hunk[] | null, previous: string | undefined): [number, number][] | undefined {
+  if (!hunks || previous === undefined) return ranges;
   const moved: [number, number][] = [];
   for (const [start, end] of ranges) {
     if (hunks.some((hunk) => hunk.fromStart <= end && hunk.fromEnd >= start)) return undefined;
+    if (occurrences(previous, previous.slice(start, end)) > 1) return undefined;
     const shift = hunks.filter((hunk) => hunk.fromEnd < start).reduce((sum, hunk) => sum + (hunk.toEnd - hunk.toStart) - (hunk.fromEnd - hunk.fromStart), 0);
     moved.push([start + shift, end + shift]);
   }
@@ -215,8 +222,8 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
   const file = reviewFileById(fileId);
   if (!file) return { status: "unknown" };
   let hunks: Hunk[] | null = null;
+  const previous = base !== undefined && base !== file.rev ? textAt(base) : undefined;
   if (base !== undefined && base !== file.rev) {
-    const previous = textAt(base);
     hunks = previous === undefined ? null : (diffHunks(previous, file.text) ?? null);
     if (!hunks) return { status: "stale", reason: "content" };
   }
@@ -249,7 +256,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
   const planned: Planned[] = [];
   for (const op of ops) {
     if (op.replace.length) {
-      const moved = rebase(op.replace, hunks);
+      const moved = rebase(op.replace, hunks, previous);
       if (!moved) return { status: "stale", reason: "content" };
       op.replace = moved;
       const located = locate(tree, op.replace);
@@ -270,7 +277,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
         if (!last) return { status: "refused", reason: "empty" };
         op.anchor = { start: last.position!.start.offset!, end: last.position!.end.offset!, side: "after", node: last as PatchNode };
       } else {
-        const [moved] = rebase([[op.anchor.start, op.anchor.end]], hunks) ?? [];
+        const [moved] = rebase([[op.anchor.start, op.anchor.end]], hunks, previous) ?? [];
         if (!moved) return { status: "stale", reason: "anchor" };
         op.anchor = { ...op.anchor, start: moved[0], end: moved[1] };
       }

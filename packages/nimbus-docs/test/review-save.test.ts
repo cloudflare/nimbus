@@ -151,6 +151,13 @@ describe("review saves", () => {
     assert.equal(result.status, "stale");
   });
 
+  it("refuses an edit when an identical block was deleted on disk", () => {
+    const { file, tree } = open("twins-deleted.md", "Hello.\n\nHello.\n");
+    writeFileSync(path.join(root, "docs", "twins-deleted.md"), "Hello.\n");
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, paragraph("Hello."), [paragraph("Edited.")])], file.rev);
+    assert.equal(result.status, "stale");
+  });
+
   it("follows a block that moved because the file changed elsewhere", () => {
     const { file, tree } = open("moved.md", "First.\n\nSecond.\n");
     writeFileSync(path.join(root, "docs", "moved.md"), "New intro.\n\nFirst.\n\nSecond.\n");
