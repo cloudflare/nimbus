@@ -1086,14 +1086,44 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const vertical =
     (down: boolean): Command =>
-    (state, _dispatch, current) => {
-      if (!current || !state.selection.empty || !current.endOfTextblock(down ? "down" : "up")) return false;
+    (state, dispatch, current) => {
+      if (!current || !state.selection.empty) return false;
       const { $head } = state.selection;
+      const code = $head.parent.type === N.code_block;
+      const text = $head.parent.textContent;
+      const atEdge = code ? !(down ? text.slice($head.parentOffset) : text.slice(0, $head.parentOffset)).includes("\n") : current.endOfTextblock(down ? "down" : "up");
+      if (!atEdge && code) {
+        const offset = $head.parentOffset;
+        const lineStart = text.lastIndexOf("\n", offset - 1) + 1;
+        const column = offset - lineStart;
+        let target: number;
+        if (down) {
+          const nextStart = text.indexOf("\n", offset) + 1;
+          const nextEnd = text.indexOf("\n", nextStart);
+          target = Math.min(nextStart + column, nextEnd === -1 ? text.length : nextEnd);
+        } else {
+          const previousStart = text.lastIndexOf("\n", lineStart - 2) + 1;
+          target = Math.min(previousStart + column, lineStart - 1);
+        }
+        dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, $head.start() + target)).scrollIntoView());
+        return true;
+      }
+      if (!atEdge) return false;
       const beyond = down ? Selection.findFrom(state.doc.resolve($head.after()), 1, true) : Selection.findFrom(state.doc.resolve($head.before()), -1, true);
       const inside = beyond && !(beyond instanceof NodeSelection);
-      if (options.region) return inside ? false : (bus.step?.(current.dom, down) ?? false);
+      const $edge = state.doc.resolve(down ? $head.after() : $head.before());
+      const adjacent = down ? $edge.nodeAfter : $edge.nodeBefore;
+      const overComponent = Boolean(adjacent && (adjacent.type === N.island || adjacent.type === N.container));
+      const jump = () => {
+        dispatch?.(state.tr.setSelection(beyond!).scrollIntoView());
+        return true;
+      };
+      if (options.region) {
+        if (!inside) return bus.step?.(current.dom, down) ?? false;
+        return overComponent || code ? jump() : false;
+      }
       const top = $head.index(0);
-      if (inside && beyond.$head.index(0) === top) return false;
+      if (inside && beyond.$head.index(0) === top) return overComponent || code ? jump() : false;
       if ($head.depth >= 2 && $head.node(1).type === N.container) {
         const holder = (current.nodeDOM($head.before(1)) as Element | null)?.querySelector("[data-nbr-content]");
         if (holder) return bus.step?.(holder, down) ?? false;
@@ -1630,6 +1660,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "F2") open(event);
+      else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
     element.addEventListener("mousedown", onDown);
     element.addEventListener("click", onClick);
@@ -1810,26 +1844,31 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   type UnitSource = { file: number; start: number; end: number; side: "after" | "before"; skip?: number; between?: number };
-  const unitSource = (state: EditorState): UnitSource | null => {
-    const { $from } = state.selection;
+  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | null => {
+    let after: ReturnType<typeof parseSrc> = null;
+    let between = 0;
+    let skip = 0;
+    for (let index = last; index >= 0 && !after; index--) {
+      const child = parent.child(index);
+      after = parseSrc(child.attrs.src ?? null);
+      if (after || (child.type !== N.island && child.type !== N.container)) continue;
+      between++;
+      if (!INVISIBLE.has(loaded.islands.get(child.attrs.html)?.tagName ?? "")) skip++;
+    }
+    let before: ReturnType<typeof parseSrc> = null;
+    for (let index = next; index < parent.childCount && !before; index++) before = parseSrc(parent.child(index).attrs.src ?? null);
+    if (after) return { ...after, side: "after", skip, between };
+    if (before) return { ...before, side: "before" };
+    return null;
+  };
+
+  const unitSource = (state: EditorState, at?: number): UnitSource | null => {
+    const $from = at === undefined ? state.selection.$from : state.doc.resolve(at);
+    if ($from.parent.type.name === "doc" || $from.parent.type === N.container) return sourceAround($from.parent, $from.index() - 1, $from.index());
     for (let depth = $from.depth; depth >= 1; depth--) {
       const parent = $from.node(depth - 1);
       if (parent.type.name !== "doc" && parent.type !== N.container) continue;
-      let after: ReturnType<typeof parseSrc> = null;
-      let between = 0;
-      let skip = 0;
-      for (let index = $from.index(depth - 1); index >= 0 && !after; index--) {
-        const child = parent.child(index);
-        after = parseSrc(child.attrs.src ?? null);
-        if (after || (child.type !== N.island && child.type !== N.container)) continue;
-        between++;
-        if (!INVISIBLE.has(loaded.islands.get(child.attrs.html)?.tagName ?? "")) skip++;
-      }
-      let before: ReturnType<typeof parseSrc> = null;
-      for (let index = $from.index(depth - 1) + 1; index < parent.childCount && !before; index++) before = parseSrc(parent.child(index).attrs.src ?? null);
-      if (after) return { ...after, side: "after", skip, between };
-      if (before) return { ...before, side: "before" };
-      return null;
+      return sourceAround(parent, $from.index(depth - 1), $from.index(depth - 1) + 1);
     }
     return null;
   };
@@ -1978,12 +2017,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         if (list.childCount === 1) tr.delete($from.before(-2), $from.after(-2));
         else tr.delete($from.before(-1), $from.after(-1));
       }
+      const at = tr.mapping.map(from);
       view.dispatch(tr);
       const y = view.coordsAtPos(view.state.selection.head).top;
       const existing = textsOf(placeholder);
       await flush();
       const previous = articleOf(await fetchPage());
-      const anchor = unitSource(view.state);
+      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
       if (!anchor) {
         toast("Write a line of text first, then add this after it.");
         return;
