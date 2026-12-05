@@ -21,8 +21,8 @@ export async function mergeSearchIndexes(
 ): Promise<string[]> {
   const present = await Promise.all(
     bundles.map(async (bundle) => {
-      const url = new URL(bundle, location.origin).href;
       try {
+        const url = new URL(bundle, location.origin).href;
         const response = await fetch(new URL("pagefind-entry.json", url));
         return response.ok ? url : undefined;
       } catch {

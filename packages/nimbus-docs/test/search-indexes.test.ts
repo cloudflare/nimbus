@@ -38,3 +38,27 @@ test("mergeSearchIndexes merges the bundles that exist and skips the rest", asyn
     g.fetch = prev.fetch;
   }
 });
+
+test("a malformed bundle URL is skipped without losing valid bundles", async () => {
+  const g = globalThis as any;
+  const prev = { location: g.location, fetch: g.fetch };
+  const requested: string[] = [];
+  const merged: string[] = [];
+  g.location = { origin: "https://docs.example" };
+  g.fetch = async (url: URL) => {
+    requested.push(url.href);
+    return { ok: true };
+  };
+  try {
+    const result = await mergeSearchIndexes(
+      { mergeIndex: async (url) => void merged.push(url) },
+      ["https://", "/manual/api/pagefind/"],
+    );
+    assert.deepEqual(result, ["https://docs.example/manual/api/pagefind/"]);
+    assert.deepEqual(requested, ["https://docs.example/manual/api/pagefind/pagefind-entry.json"]);
+    assert.deepEqual(merged, ["https://docs.example/manual/api/pagefind/"]);
+  } finally {
+    g.location = prev.location;
+    g.fetch = prev.fetch;
+  }
+});
