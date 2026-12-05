@@ -92,3 +92,24 @@ test("writeUrlParam no-ops when the URL would not change", () => {
     assert.equal(location.href, before);
   });
 });
+
+test("writing a choice preserves fragment text unconnected to that choice", () => {
+  withUrl("https://x.dev/create#what?", () => {
+    writeUrlParam("lang", "curl");
+    assert.equal(location.href, "https://x.dev/create?lang=curl#what?");
+  });
+  withUrl("https://x.dev/create#guide?from=tab%20one&expanded", () => {
+    writeUrlParam("lang", "curl");
+    assert.equal(location.hash, "#guide?from=tab%20one&expanded");
+  });
+});
+
+test("writing the current choice does not rewrite an unrelated fragment", () => {
+  withUrl("https://x.dev/create?lang=curl#guide?from=tab%20one", () => {
+    const initialState = { step: 4 };
+    history.replaceState(initialState, "");
+    writeUrlParam("lang", "curl");
+    assert.equal(location.href, "https://x.dev/create?lang=curl#guide?from=tab%20one");
+    assert.equal(history.state, initialState);
+  });
+});
