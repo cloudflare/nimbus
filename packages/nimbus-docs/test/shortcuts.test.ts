@@ -242,3 +242,37 @@ test("an Alt combo matches its key's place when Option changes the character", a
   press("∏", { code: "KeyO", shiftKey: true, altKey: true });
   assert.equal(hits, 2);
 });
+
+function clearStorageFromIframe(area: "localStorage" | "sessionStorage"): Promise<StorageEvent> {
+  const iframe = dom.window.document.createElement("iframe");
+  dom.window.document.body.append(iframe);
+  const storage = iframe.contentWindow![area];
+  // Ensure clear() removes a key, even when exercising unrelated session storage.
+  storage.setItem("fixture", "value");
+  return new Promise((resolve) => {
+    dom.window.addEventListener("storage", (event) => {
+      if (event.key === null && event.storageArea === dom.window[area]) resolve(event);
+    });
+    storage.clear();
+  });
+}
+
+test("clearing shared local storage resets the cached shortcut preference", { timeout: 1000 }, async () => {
+  const s = await load();
+  s.setSingleKeyShortcutsEnabled(false);
+  let changes = 0;
+  document.addEventListener(s.SHORTCUTS_CHANGE, () => changes++);
+  await clearStorageFromIframe("localStorage");
+  assert.equal(s.singleKeyShortcutsEnabled(), true);
+  assert.equal(changes, 1, "shortcut hints are refreshed");
+});
+
+test("a session storage clear does not reset the shortcut preference", { timeout: 1000 }, async () => {
+  const s = await load();
+  s.setSingleKeyShortcutsEnabled(false);
+  let changes = 0;
+  document.addEventListener(s.SHORTCUTS_CHANGE, () => changes++);
+  await clearStorageFromIframe("sessionStorage");
+  assert.equal(s.singleKeyShortcutsEnabled(), false);
+  assert.equal(changes, 0);
+});
