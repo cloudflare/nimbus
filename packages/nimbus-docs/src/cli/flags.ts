@@ -27,10 +27,10 @@ const VALUE_FLAGS = new Set(["type", "format", "rule", "root", "to", "adapter", 
 /** The error for the first flag `command` doesn't take, or null when all are
  * valid. Unknown commands are left to the dispatcher's own error. */
 export function unknownFlagError(command: string | undefined, argv: string[]): string | null {
-  const allowed = COMMAND_FLAGS[command ?? "list"];
-  if (!allowed) return null;
-  const valid = new Set([...allowed, ...GLOBAL_FLAGS]);
   const name = command ?? "list";
+  if (!Object.hasOwn(COMMAND_FLAGS, name)) return null;
+  const allowed = COMMAND_FLAGS[name]!;
+  const valid = new Set([...allowed, ...GLOBAL_FLAGS]);
   for (const token of argv) {
     if (token === "--") break;
     if (!token.startsWith("-") || token === "-") continue;
