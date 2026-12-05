@@ -37,7 +37,15 @@ function bindStorage(): void {
   storageBound = true;
   // Another tab changed it: forget this tab's copy and tell listeners.
   window.addEventListener("storage", (event) => {
-    if (event.key !== STORAGE_KEY) return;
+    if (event.key !== STORAGE_KEY) {
+      // A localStorage clear has no key, but also resets this preference.
+      if (event.key !== null) return;
+      try {
+        if (event.storageArea !== localStorage) return;
+      } catch {
+        return;
+      }
+    }
     chosen = undefined;
     document.dispatchEvent(new CustomEvent(SHORTCUTS_CHANGE));
   });
