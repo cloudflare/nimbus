@@ -43,10 +43,12 @@ function diffOps(a: string[], b: string[]): Op[] {
 }
 
 function splitLines(s: string): string[] {
-  if (s === "") return [];
+  // Keep terminators through LCS so a newline-only edit is still a change.
   const lines = s.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop(); // trailing newline isn't a line
-  return lines;
+  const last = lines.pop()!;
+  const terminated = lines.map((line) => line + "\n");
+  if (last !== "") terminated.push(last);
+  return terminated;
 }
 
 export interface UnifiedDiffOptions {
@@ -107,13 +109,16 @@ export function unifiedDiff(a: string, b: string, opts: UnifiedDiffOptions = {})
       const op = ops[k]!;
       if (op.kind !== "+") aCount++;
       if (op.kind !== "-") bCount++;
+      const terminated = op.line.endsWith("\n");
+      const line = terminated ? op.line.slice(0, -1) : op.line;
       body.push(
         op.kind === "+"
-          ? paint(`+${op.line}`, ADD)
+          ? paint(`+${line}`, ADD)
           : op.kind === "-"
-            ? paint(`-${op.line}`, DEL)
-            : ` ${op.line}`,
+            ? paint(`-${line}`, DEL)
+            : ` ${line}`,
       );
+      if (!terminated) body.push("\\ No newline at end of file");
       k++;
     }
     aLine = aStart + aCount;

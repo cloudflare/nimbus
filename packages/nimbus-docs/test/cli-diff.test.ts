@@ -52,3 +52,21 @@ test("path header uses the real path, never a temp path", () => {
   assert.match(d, /^--- src\/components\/ui\/Dialog\.astro$/m);
   assert.match(d, /^\+\+\+ src\/components\/ui\/Dialog\.astro$/m);
 });
+
+test("reports a final newline as a visible edit in both directions", () => {
+  assert.equal(
+    unifiedDiff("one\ntwo\n", "one\ntwo"),
+    "@@ -1,2 +1,2 @@\n one\n-two\n+two\n\\ No newline at end of file",
+  );
+  assert.equal(
+    unifiedDiff("one\ntwo", "one\ntwo\n"),
+    "@@ -1,2 +1,2 @@\n one\n-two\n\\ No newline at end of file\n+two",
+  );
+});
+
+test("marks an unterminated context line without affecting the hunk count", () => {
+  assert.equal(
+    unifiedDiff("one\ntwo", "ONE\ntwo"),
+    "@@ -1,2 +1,2 @@\n-one\n+ONE\n two\n\\ No newline at end of file",
+  );
+});
