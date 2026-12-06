@@ -26,6 +26,7 @@ import { resolveOperationRoute, routeSlugFault } from "./route-policy.js";
 import {
   HTTP_METHODS,
   type HttpMethod,
+  type OpenApiHeader,
   type OpenApiMediaType,
   type OpenApiOperation,
   type OpenApiParameter,
@@ -38,6 +39,7 @@ import type {
   ParameterLocation,
   RequestBodyFacts,
   ResponseFacts,
+  ResponseHeaderFacts,
   ResponseMediaFacts,
 } from "./model.js";
 import { dedupeParameters, mediaExample, resolveAuth } from "./facts.js";
@@ -386,6 +388,8 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
       status,
       description: asString(response.description),
     };
+    const headers = responseHeaders(response.headers);
+    if (headers.length > 0) facts.headers = headers;
     // Derived response example — authored `example`/`examples` win, else
     // sampler synthesis with WRITE-only fields hidden (the inverse of the
     // request). A `oneOf`/`anyOf` body is best-effort: the sampler picks one
@@ -546,13 +550,36 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
  *  `examples` entry with an inline `value` (an `externalValue` is never
  *  fetched); its schema's `example`, then the first of its schema's
  *  `examples` (OAS 3.1). Falsy values, `null` included, count. */
-function parameterExample(param: OpenApiParameter): unknown {
+function parameterExample(param: Pick<OpenApiParameter, "example" | "examples" | "schema">): unknown {
   if (param.example !== undefined) return param.example;
   for (const entry of Object.values(param.examples ?? {})) {
     if (entry && typeof entry === "object" && "value" in entry && entry.value !== undefined) return entry.value;
   }
   if (param.schema?.example !== undefined) return param.schema.example;
   return Array.isArray(param.schema?.examples) ? param.schema.examples[0] : undefined;
+}
+
+function responseHeaders(definitions: Record<string, OpenApiHeader> | undefined): ResponseHeaderFacts[] {
+  const headers: ResponseHeaderFacts[] = [];
+  for (const [name, header] of Object.entries(definitions ?? {})) {
+    // OpenAPI ignores a response header named Content-Type. The response's
+    // content map already declares the media types.
+    if (name.toLowerCase() === "content-type" || !isPlainObject(header)) continue;
+    const sourceSchema = header.schema ?? primaryMediaEntry(header.content)?.media.schema;
+    const schema = sourceSchema && foldAllOf(sourceSchema);
+    headers.push({
+      name,
+      required: header.required === true,
+      deprecated: header.deprecated,
+      description: asString(header.description) ?? asString(schema?.description),
+      type: typeLabel(schema),
+      constraints: constraintsOf(schema),
+      default: schema?.default,
+      enum: schema?.enum,
+      example: parameterExample({ ...header, schema }),
+    });
+  }
+  return headers;
 }
 
 /** Where a parameter is declared: its index in the operation's list, or in the

@@ -2062,3 +2062,62 @@ describe("a dotted name is the field's whole name", () => {
     assert.doesNotMatch(markdown, /`exact`/);
   });
 });
+
+test("response headers belong to their own status, including referenced headers", async () => {
+  const model = await buildApiModel({
+    collection: "response-headers",
+    label: "inline.yaml",
+    spec: `
+openapi: 3.0.3
+info: { title: Header test, version: "1" }
+paths:
+  /things:
+    get:
+      operationId: listThings
+      responses:
+        "200":
+          description: OK
+        "429":
+          description: Slow down
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            X-Reason:
+              description: Limit category.
+              content:
+                text/plain:
+                  schema: { type: string }
+            Content-Type:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+components:
+  headers:
+    RetryAfter:
+      description: Seconds to wait.
+      schema: { type: integer, example: 0 }
+`,
+  });
+  const page = getApiPageProps(model, "listThings");
+  assert.equal(page.kind, "operation");
+  const ok = page.responses.find((response) => response.status === "200");
+  const limited = page.responses.find((response) => response.status === "429");
+  assert.ok(ok);
+  assert.ok(limited);
+  assert.equal(ok.headers, undefined);
+  assert.deepEqual(limited.headers?.map(({ name, type, description, example }) => (
+    { name, type, description, example }
+  )), [
+    { name: "Retry-After", type: "integer", description: "Seconds to wait.", example: 0 },
+    { name: "X-Reason", type: "string", description: "Limit category.", example: undefined },
+  ]);
+  assert.deepEqual(limited.fields.map((field) => field.name), ["message"]);
+  const md = renderApiPageMarkdown(page);
+  assert.match(md, /Retry-After/);
+  assert.match(md, /Seconds to wait/);
+  assert.doesNotMatch(md, /Content-Type/i);
+});
