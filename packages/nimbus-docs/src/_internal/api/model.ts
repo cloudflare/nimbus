@@ -303,9 +303,17 @@ export interface ScalarShape {
   nullable?: boolean;
 }
 
+export interface ResponseHeaderFacts extends ScalarShape {
+  name: string;
+  required: boolean;
+  deprecated?: boolean;
+  description?: string;
+}
+
 export interface ResponseFacts {
   kind: "response";
   status: string;
+  headers?: ResponseHeaderFacts[];
   schema?: Coordinate;
   /** Derived response example for this status — authored `example`/`examples`
    *  win, else sampler synthesis with write-only fields hidden. Symmetric with

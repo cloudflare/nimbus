@@ -681,6 +681,25 @@ function responseViews(view: ModelView, opCoord: Coordinate): ApiResponseView[] 
       anchor: coordinateAnchor(`response-${f.status}`),
       fields: bounded.fields,
     };
+    if (f.headers?.length) {
+      out.headers = f.headers.map((header) => {
+        const field: ApiFieldView = {
+          ...scalarView(header),
+          coordinate: `${node.id}#header/${header.name}`,
+          name: header.name,
+          required: header.required,
+          children: [],
+          childCount: 0,
+          truncated: false,
+        };
+        if (header.deprecated) field.deprecated = true;
+        if (header.description) {
+          field.description = header.description;
+          field.descriptionHtml = renderMarkdown(header.description);
+        }
+        return field;
+      });
+    }
     const statusClass = statusClassOf(f.status);
     if (statusClass) out.statusClass = statusClass;
     if (bounded.truncated) out.truncated = { total: bounded.total };

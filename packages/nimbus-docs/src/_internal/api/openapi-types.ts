@@ -128,8 +128,13 @@ export interface OpenApiRequestBody {
   content?: Record<string, OpenApiMediaType>;
 }
 
+export type OpenApiHeader = Omit<OpenApiParameter, "name" | "in" | "content"> & {
+  content?: Record<string, OpenApiMediaType>;
+};
+
 export interface OpenApiResponse {
   description?: string;
+  headers?: Record<string, OpenApiHeader>;
   content?: Record<string, OpenApiMediaType>;
 }
 
