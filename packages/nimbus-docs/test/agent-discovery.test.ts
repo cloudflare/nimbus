@@ -322,6 +322,35 @@ test("agent text header rules stay bounded as the number of emitted pages grows"
   );
 });
 
+test("MDX header rules cover emitted root and nested sources under either base", () => {
+  for (const base of ["/", "/docs/"]) {
+    const prefix = base === "/" ? "" : "/docs";
+    const paths = ["/index.mdx", "/guide/start/index.mdx", "/download.mdx"];
+    const headers = agentDiscoveryHeaderRules(minimal, { ...options, base }, [], { paths });
+    for (const suffix of ["/index.mdx", "/*/index.mdx"])
+      assert.ok(headers.includes(
+        prefix + suffix + "\n  Content-Type: text/mdx; charset=utf-8",
+      ));
+    assert.doesNotMatch(headers, /download\.mdx|\*\.mdx/);
+    const notEmitted = agentDiscoveryHeaderRules(minimal, { ...options, base }, [], {
+      paths: ["/download.mdx"],
+    });
+    assert.doesNotMatch(notEmitted, /Content-Type: text\/mdx/);
+  }
+});
+
+test("MDX owner Content-Type rules remain authoritative", () => {
+  const paths = ["/index.mdx", "/guide/start/index.mdx"];
+  const owner = "/*.mdx\n  content-type: text/mdx; charset=windows-1252\n";
+  const headers = agentDiscoveryHeaderRules(minimal, options, [], {
+    paths,
+    ownerHeaders: owner,
+  });
+  assert.doesNotMatch(headers, /Content-Type: text\/mdx/);
+  assert.ok(appendAgentDiscoveryHeaders(owner, headers).startsWith(owner));
+});
+
+
 test("owner Content-Type rules take precedence without comma-joining generated text types", () => {
   const paths = [
     "/llms.txt",
