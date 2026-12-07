@@ -118,5 +118,8 @@ export async function ingestRemoteReference(
     if (version === (defaultVersion ?? null)) scopes.push([collection, scope]);
   }
   for (const [name, scope] of scopes) index.add(name, scope);
+  for (const version of published.keys()) {
+    if (version !== null && !wanted.includes(version)) index.unlistedVersions.add(`${collection}@${version}`);
+  }
   return diagnostics;
 }

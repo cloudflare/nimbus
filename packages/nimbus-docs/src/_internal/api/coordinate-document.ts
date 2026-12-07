@@ -247,6 +247,7 @@ export class CoordinateIndex implements CitationIndex {
   /** The one on-demand document kept, so a build can't retain every old version. */
   private demand: { scope: string; document: LoadedDocument } | undefined;
   private base = "";
+  readonly unlistedVersions = new Set<string>();
 
   /** Register a scope: `collection`, or `collection@version`. */
   add(scope: string, entry: Scope): void {

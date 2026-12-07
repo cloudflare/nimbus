@@ -86,6 +86,7 @@ export interface CitationIndex extends ReadonlyMap<string, string> {
   candidates?(key: string): Iterable<string>;
   /** A value that changes when the index's contents do. */
   readonly digest?: string;
+  readonly unlistedVersions?: ReadonlySet<string>;
 }
 
 /** The lookup key for a parsed citation. Version-bearing when a version is given. */
@@ -279,6 +280,20 @@ export function resolveCitations(source: string, options: ResolveCitationsOption
         message:
           `Citation "${token}" has no page to link to: ${target}, and schema pages are off for "${parsed.collection}" ` +
           `(\`schemaPages: false\`). Cite an operation that uses it, or set \`schemaPages: true\`.`,
+        token,
+      });
+      return "#";
+    }
+    if (
+      mode === "author" &&
+      parsed.version !== undefined &&
+      citationIndex.unlistedVersions?.has(`${parsed.collection}@${parsed.version}`)
+    ) {
+      diagnostics.push({
+        level: "error",
+        message:
+          `Citation "${token}" names version "${parsed.version}" of "${parsed.collection}", which this site doesn't read. ` +
+          `Add "${parsed.version}" to \`versions\` in the "${parsed.collection}" entry of \`apiReferences\`.`,
         token,
       });
       return "#";

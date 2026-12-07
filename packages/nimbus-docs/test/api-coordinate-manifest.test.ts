@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildCitationIndex, type CitationIndexResult } from "../src/_internal/api/citation-index.ts";
+import { resolveCitations } from "../src/_internal/api/citations.ts";
 import {
   CoordinateIndex,
   createCoordinateDocument,
@@ -118,6 +119,14 @@ test("only the default version is read unless the reference lists others", async
   assert.equal(index.get("svc@v2:create"), "/svc/charges/create");
   assert.equal(index.get("svc@v1:create"), undefined);
   assert.equal(index.hasCollection("svc"), true);
+  const errorFor = (token: string) =>
+    resolveCitations(`[x](${token})`, { mode: "author", citationIndex: index }).diagnostics.map(({ level, message }) => `${level}: ${message}`).join();
+  assert.match(errorFor("api.ref:svc@v1:create"), /^error: .*Add "v1" to `versions` in the "svc" entry of `apiReferences`\.$/);
+  assert.match(errorFor("api.ref:svc@v2:missing"), /^error: .*does not resolve to any API page/);
+  assert.match(errorFor("api.ref:svc@v9:create"), /^error: .*does not resolve to any API page/);
+  index.unlistedVersions.add("svc@undefined");
+  assert.match(errorFor("api.ref:svc:missing"), /^error: .*does not resolve to any API page/);
+  assert.match(errorFor("api.ref:svc@undefined:create"), /Add "undefined" to `versions`/);
   await assert.rejects(
     ingestRemoteReference(new CoordinateIndex(), { collection: "svc", versions: ["v9"] },
       JSON.parse(files["coordinates.json"]!), async (file) => files[file]!),
