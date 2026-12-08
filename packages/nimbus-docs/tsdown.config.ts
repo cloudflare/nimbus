@@ -1,6 +1,23 @@
 import { defineConfig } from "tsdown";
 
-export default defineConfig({
+const editor = defineConfig({
+  entry: { "review-editor": "src/_internal/review/editor/index.ts" },
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  sourcemap: false,
+  dts: false,
+  clean: false,
+  noExternal: [/^prosemirror-/],
+  inlineOnly: false,
+  outputOptions: {
+    entryFileNames: "[name].js",
+    banner: "/*! ProseMirror, orderedmap, rope-sequence, w3c-keyname: (c) Marijn Haverbeke and others, MIT License */",
+  },
+});
+
+const main = defineConfig({
   entry: {
     index: "src/index.ts",
     runtime: "src/runtime.ts",
@@ -112,3 +129,5 @@ export default defineConfig({
     },
   },
 });
+
+export default [main, editor];

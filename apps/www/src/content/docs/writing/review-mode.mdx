@@ -1,0 +1,56 @@
+---
+title: Review mode
+description: Edit a page where it renders in astro dev, and Nimbus writes the change into its Markdown source.
+sidebar:
+  order: 6
+---
+
+Review mode turns the page you're reading in `astro dev` into its own editor. Fix a sentence, add a step or rename a tab where you see it, and Nimbus writes the change into the page's `.md` or `.mdx` file.
+
+It's for reading docs the way readers do, often after an agent wrote them, and fixing what you find on the spot.
+
+## Turn it on
+
+Run `astro dev`, open a docs page and press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>E</kbd> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>E</kbd> on Windows and Linux), or click **Review** in the bottom-left corner. Press it again to stop.
+
+Nothing reaches `astro build` or `astro preview`, and Nimbus never commits or stages anything.
+
+## What you can edit
+
+- **Text and formatting.** Type anywhere on the page. <kbd>⌘</kbd> <kbd>B</kbd>, <kbd>⌘</kbd> <kbd>I</kbd> and <kbd>⌘</kbd> <kbd>E</kbd> toggle bold, italic and code, and <kbd>⌘</kbd> <kbd>K</kbd> adds a link. Markdown shortcuts such as `## `, `- ` and ` ``` ` work as you type.
+- **Blocks.** Type `/` on an empty line for headings, lists, quotes, code, dividers and tables.
+- **Components.** The same menu inserts the Nimbus components your site registers in `src/components.ts`: callouts, steps, cards, tabs and install commands. Inside a step, card or tab, choose **New step**, **New card** or **New tab**, or press <kbd>Enter</kbd> on an empty last line.
+- **Titles and labels.** Click the page title, a step, card or callout title, or a tab label to rename it. The sidebar and table of contents follow.
+- **Tables.** Hover a table for a **+** below it to add a row and one beside it to add a column.
+
+Components keep their place in review mode: edit the text inside them, not the component itself. Text a component computes, such as an install command, stays as it is.
+
+## What gets written
+
+Only the characters you changed. A save keeps the file's own style: its list markers, emphasis, heading style, table padding and line endings.
+
+Each save is checked before it's written. Nimbus re-reads the result and writes it only if the page comes out as you edited it. If the file changed on disk since the page loaded, or the edit can't be written as Markdown, nothing is written and the page shows the file as it is.
+
+## Change the shortcut
+
+Set `review.shortcut` to other keys. `Mod` is <kbd>⌘</kbd> on macOS and <kbd>Ctrl</kbd> elsewhere, and the **Review** button shows the keys you choose.
+
+```ts title="astro.config.ts"
+const config = defineNimbusConfig({
+  // ...
+  review: { shortcut: "Mod+Alt+R" },
+});
+```
+
+A shortcut is modifiers joined by `+` (`Mod`, `Cmd`, `Ctrl`, `Alt` or `Shift`), then a letter, a digit or <kbd>F1</kbd>–<kbd>F12</kbd>. It needs `Mod`, `Cmd` or `Ctrl` unless it's a function key, so typing never toggles review mode. `false` leaves only the button.
+
+## Turn it off
+
+Review mode is on by default in dev. To remove it, including its script and dev endpoints:
+
+```ts title="astro.config.ts"
+const config = defineNimbusConfig({
+  // ...
+  review: { enabled: false },
+});
+```

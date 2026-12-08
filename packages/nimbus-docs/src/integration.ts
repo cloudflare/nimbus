@@ -254,6 +254,10 @@ import { createSitemapSerialize, sitemapSources } from "./_internal/sitemap-last
 import { isSitemapRoutePattern, sitemapAliasIntegration } from "./_internal/sitemap-alias.js";
 import { setMarkdownFeatures } from "./_internal/markdown-features.js";
 import { MATH_PLUGIN } from "./markdown/math.js";
+import { notePreparation } from "./_internal/review/state.js";
+import { reviewClient } from "./_internal/review/client.js";
+import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
+import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
 import { SHALLOW_CLONE_MESSAGE, loadLastUpdatedIndex } from "./_internal/git-last-updated.js";
 import { virtualLastUpdatedPlugin } from "./_internal/last-updated-virtual.js";
 import {
@@ -2039,6 +2043,16 @@ export function nimbus(
         ) {
           params.injectScript("page-ssr", 'import "@cloudflare/nimbus-docs/styles/math.css";');
         }
+        const reviewOn = command === "dev" && config.review?.enabled !== false;
+        installReviewHooks(reviewOn);
+        if (reviewOn) {
+          const configured = config.review?.shortcut ?? DEFAULT_REVIEW_SHORTCUT;
+          const shortcut = configured === false ? null : parseReviewShortcut(configured);
+          params.injectScript?.(
+            "page",
+            `(${reviewClient.toString()})(${scriptValue(REVIEW_TOKEN)}, import.meta.hot, ${scriptValue(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"), ${scriptValue(typeof shortcut === "object" ? shortcut : null)});`,
+          );
+        }
 
         // Materialize the resolved lint config so the standalone
         // `nimbus-docs lint` CLI can read severities authored here. Guarded
@@ -3042,11 +3056,13 @@ export function nimbus(
           source: string,
           sourceId: string | undefined,
           format: "markdown" | "mdx",
-        ) =>
-          authoredLinks.normalizeAuthoredLinks(
+        ) => {
+          const prepared = authoredLinks.normalizeAuthoredLinks(
             resolveAuthoredCitations(rewriteSourceLinks(source, sourceId), sourceId),
             { base: authoredLinkBase, format, sourceId },
           );
+          return notePreparation(sourceId, source, prepared, format);
+        };
         const preparedMarkdownProcessor = decorateMarkdownProcessor(
           markdownProcessor as import("astro/markdown").MarkdownProcessor,
           (source, renderOptions) =>
@@ -3382,6 +3398,7 @@ export function nimbus(
               },
             ],
             optimizeDeps: {
+              ...(command === "dev" && config.review?.enabled !== false ? { include: ["@cloudflare/nimbus-docs/review-editor"] } : {}),
               rolldownOptions: {
                 resolve: {
                   alias: {
@@ -3617,6 +3634,13 @@ export function nimbus(
         // this hook only once its setup succeeded): the old server's
         // transformed specs can go.
         serveDevSpecLeases(projectRootForBuild);
+        if (config.review?.enabled !== false)
+          registerReviewServer(
+            server as never,
+            projectRootForBuild,
+            (file) => isPreparedMarkdownSourceFile(projectRootForBuild, file),
+            refreshContent ? () => refreshContent({ context: { nimbusReview: true } }) : undefined,
+          );
         reloadDevModules = () => {
           // workerd executes in a separate Vite module runner. Invalidating
           // only Node's compatibility graph leaves its virtual modules and

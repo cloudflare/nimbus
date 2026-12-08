@@ -32,6 +32,7 @@ import {
   transformerNotationWordHighlight,
 } from "@shikijs/transformers";
 import { getCodeStyleTransformer } from "./code-style-registry.js";
+import { CODE_STAMP } from "./review/hooks.js";
 
 export interface DefaultCodeTransformersOptions {
   /** Convert repeated Shiki inline token styles to shared `nb-shiki-*` classes. */
@@ -247,6 +248,7 @@ export function defaultCodeTransformers(
 ): ShikiTransformer[] {
   const beforeTitle = options.beforeTitleTransformers ?? [];
   return [
+    reviewSourceTransformer(),
     transformerNotationDiff(),
     transformerNotationHighlight(),
     transformerNotationFocus(),
@@ -257,6 +259,22 @@ export function defaultCodeTransformers(
     ...(options.classTokens ? [getCodeStyleTransformer()] : []),
     titleAndLangTransformer(),
   ];
+}
+
+const REVIEW_SOURCE = new RegExp(`(?:^|\\s)${CODE_STAMP}=(\\d+\\.[0-9a-f]+\\.\\d+-\\d+)(?=\\s|$)`);
+const REVIEW_SOURCE_KEY = Symbol.for("@cloudflare/nimbus-docs/review-source");
+
+export function reviewSourceTransformer(): ShikiTransformer {
+  return {
+    name: "nimbus:review-source",
+    preprocess() {
+      const meta = this.options.meta as { __raw?: string } | undefined;
+      const match = meta?.__raw?.match(REVIEW_SOURCE);
+      if (!meta || !match) return;
+      meta.__raw = meta.__raw!.replace(match[0], "").trim();
+      (this.meta as Record<symbol, unknown>)[REVIEW_SOURCE_KEY] = match[1];
+    },
+  };
 }
 
 /**
@@ -391,6 +409,8 @@ export function titleAndLangTransformer(): ShikiTransformer {
       };
       if (wrap) figureProps["data-nb-wrap"] = "";
       if (typeof frame === "string") figureProps["data-nb-frame"] = frame;
+      const source = (this.meta as Record<symbol, unknown>)[REVIEW_SOURCE_KEY];
+      if (typeof source === "string") figureProps["data-nbr-code"] = source;
 
       return {
         type: "element",
