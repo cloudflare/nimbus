@@ -133,9 +133,7 @@ export function expandDynamicRedirects(
  * them and as Netlify requires, so a space can't split the field and a line
  * break can't start another rule. Existing `%XX` escapes are kept. */
 function redirectPath(url: string): string {
-  return url.replace(/[\s\u0000-\u001f\u007f]|[^\u0000-\u007f]/gu, (c) =>
-    [...new TextEncoder().encode(c)].map((byte) => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join(""),
-  );
+  return url.replace(/[^!-~]/gu, (c) => encodeURIComponent(c));
 }
 
 // A rule's second field: a path or an absolute URL. A line without one (an
@@ -156,7 +154,7 @@ export function formatRedirectsFile(
       const trimmed = line.trim();
       if (trimmed === "" || trimmed.startsWith("#")) continue;
       const [source, destination] = trimmed.split(/\s+/);
-      if (source && destination && DESTINATION.test(destination)) existingSources.add(source);
+      if (source && destination && DESTINATION.test(destination)) existingSources.add(redirectPath(source));
     }
     while (existingLines.length > 0 && existingLines.at(-1)!.trim() === "") {
       existingLines.pop();

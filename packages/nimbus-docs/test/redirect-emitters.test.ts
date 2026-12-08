@@ -147,9 +147,11 @@ test("formatRedirectsFile: a path with whitespace or a line break stays one fiel
     ["/a%0Ab", "/c%09d", "301"],
     ["/caf%C3%A9", "/d%C3%A9j%C3%A0%20vu", "301"],
   ]);
-  // A rule the file already has, written encoded, still wins.
-  assert.equal(formatRedirectsFile("/old%20page /kept 302\n", redirects).split("\n")[0], "/old%20page /kept 302");
-  assert.equal(formatRedirectsFile("/old%20page /kept 302\n", redirects).match(/old%20page/g)?.length, 1);
+});
+
+test("formatRedirectsFile: an existing rule wins whether its path is written raw or encoded", () => {
+  const { redirects } = normalizeRedirects({ "/café": "/new" }, "/");
+  for (const rule of ["/café /kept 302\n", "/caf%C3%A9 /kept 302\n"]) assert.equal(formatRedirectsFile(rule, redirects), rule);
 });
 
 test("formatRedirectsFile: a line that is no rule reserves no source", () => {
