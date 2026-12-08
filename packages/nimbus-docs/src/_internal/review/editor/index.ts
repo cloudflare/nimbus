@@ -52,6 +52,7 @@ const isEmptyParagraph = (node: PMNode) => {
 };
 const MAPPED_TYPES = new Set(["island", "container"]);
 import type { Shift as SaveResult } from "../apply.js";
+import { createFields } from "./fields.js";
 import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
 
@@ -730,7 +731,7 @@ interface BusMember {
   ready(): Promise<void>;
 }
 
-interface Bus {
+export interface Bus {
   members: Set<BusMember>;
   reloadAll: () => Promise<void>;
   inserts: string[];
@@ -1437,7 +1438,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         syncSources(file, [], outside);
         syncSources(file, fileOps, saved);
         for (const results of [outside, saved]) {
-          shiftProps(file, results);
+          fields.shift(file, results);
           for (const other of bus.members) if (other !== member) other.shift(file, results);
         }
         if (outside.length) options.onMerged?.();
@@ -1534,301 +1535,20 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     pendingSrc.clear();
   }
 
-  interface PropEntry {
-    file: number;
-    kind: "attribute" | "frontmatter";
-    component: string | null;
-    name: string;
-    value: string;
-    raw: string;
-    start: number;
-    end: number;
-  }
-  interface PropField {
-    entry: PropEntry;
-    expected: string;
-    element: HTMLElement;
-    timer?: ReturnType<typeof setTimeout>;
-    saving?: Promise<void>;
-    cleanup: () => void;
-  }
-  let propFields: PropField[] = [];
-  const flatText = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
-
-  function shiftProps(file: number, results: SaveResult[]) {
-    for (const field of propFields) {
-      if (field.entry.file !== file) continue;
-      const shift = results.filter((result) => result.end <= field.entry.start).reduce((sum, result) => sum + result.delta, 0);
-      field.entry.start += shift;
-      field.entry.end += shift;
-    }
-  }
-
-  function detachProps() {
-    for (const field of propFields) field.cleanup();
-    propFields = [];
-  }
-
-  const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLElement) => boolean) =>
-    [...scope.querySelectorAll<HTMLElement>("*")].filter(
-      (element) =>
-        flatText(element.textContent) === value &&
-        ![...element.children].some((child) => flatText(child.textContent) === value) &&
-        !element.closest("pre, code, script, style, .nbr-toast, .nbr-pill, .nbr-toolbar2, .nbr-menu2") &&
-        accept(element),
-    );
-
-  async function attachProps() {
-    if (options.region) return;
-    const ids = [...new Set(fileIds())];
-    if (!ids.length) return;
-    const result = await post("props", { files: ids });
-    const entries = (result.entries as PropEntry[] | undefined) ?? [];
-    detachProps();
-    const editorRoot = view.dom as HTMLElement;
-    const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
-    const groups = new Map<string, PropEntry[]>();
-    for (const entry of entries) {
-      const key = entry.kind === "frontmatter" ? `fm:${entry.name}:${entry.value}` : `attr:${entry.value}`;
-      groups.set(key, [...(groups.get(key) ?? []), entry]);
-    }
-    for (const [key, group] of groups) {
-      const value = group[0]!.value;
-      if (!value) continue;
-      let elements: HTMLElement[];
-      if (key.startsWith("fm:title")) elements = leafMatches(document.body, value, (element) => element.tagName === "H1" && !editorRoot.contains(element));
-      else if (key.startsWith("fm:description")) {
-        const heading = document.querySelector("h1");
-        const header = heading?.closest("[data-slot='page-header']") ?? heading?.parentElement?.parentElement;
-        elements = header ? leafMatches(header, value, (element) => element.tagName === "P") : [];
-      } else elements = leafMatches(editorRoot, value, inChrome);
-      if (elements.length !== group.length) continue;
-      group.forEach((entry, index) => propFields.push(makeField(entry, elements[index]!)));
-    }
-  }
-
-  function makeOverlayField(entry: PropEntry, element: HTMLElement): PropField {
-    const field: PropField = { entry: { ...entry }, expected: entry.raw, element, cleanup: () => {} };
-    element.setAttribute("data-nbr-prop", "");
-    let wasSelected = false;
-    const onDown = () => {
-      wasSelected = element.getAttribute("aria-selected") === "true";
-    };
-    const onClick = (event: MouseEvent) => {
-      if (wasSelected) open(event);
-    };
-    const open = (event: Event) => {
-      if (document.querySelector(".nbr-prop-input")) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const style = getComputedStyle(element);
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const text = range.getBoundingClientRect();
-      const input = document.createElement("input");
-      input.className = "nbr-prop-input";
-      input.value = flatText(element.textContent);
-      const typography = {
-        fontFamily: style.fontFamily,
-        fontSize: style.fontSize,
-        fontWeight: style.fontWeight,
-        fontStyle: style.fontStyle,
-        lineHeight: style.lineHeight,
-        letterSpacing: style.letterSpacing,
-        fontFeatureSettings: style.fontFeatureSettings,
-      };
-      const ruler = document.createElement("span");
-      Object.assign(ruler.style, typography, { position: "absolute", visibility: "hidden", whiteSpace: "pre", left: "-9999px", top: "0" });
-      document.body.append(ruler);
-      const fit = () => {
-        ruler.textContent = input.value || " ";
-        input.style.width = `${Math.ceil(ruler.getBoundingClientRect().width) + 4}px`;
-        input.scrollLeft = 0;
-      };
-      Object.assign(input.style, typography, {
-        position: "absolute",
-        left: `${text.left + window.scrollX}px`,
-        top: `${text.top + window.scrollY}px`,
-        height: `${text.height}px`,
-        padding: "0",
-        color: style.color,
-        background: "transparent",
-        textAlign: "left",
-      });
-      fit();
-      const previousColor = element.style.color;
-      element.style.color = "transparent";
-      document.body.append(input);
-      input.addEventListener("input", fit);
-      input.focus();
-      input.select();
-      let done = false;
-      const onResize = () => finish(true);
-      window.addEventListener("resize", onResize);
-      const finish = (commit: boolean) => {
-        if (done) return;
-        done = true;
-        window.removeEventListener("resize", onResize);
-        const value = input.value.replace(/\s+/g, " ").trim();
-        input.remove();
-        ruler.remove();
-        element.style.color = previousColor;
-        if (commit && !value) toast("A label can't be empty, so it was put back.");
-        if (!commit || !value || value === field.entry.value) {
-          element.focus();
-          return;
-        }
-        element.textContent = value;
-        element.focus();
-        bus.edits++;
-        field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
-      };
-      input.addEventListener("keydown", (keyEvent) => {
-        keyEvent.stopPropagation();
-        if (keyEvent.key === "Enter" || keyEvent.key === "Escape") finish(true);
-      });
-      input.addEventListener("blur", () => finish(true));
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "F2") open(event);
-      else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    element.addEventListener("mousedown", onDown);
-    element.addEventListener("click", onClick);
-    element.addEventListener("dblclick", open);
-    element.addEventListener("keydown", onKey);
-    field.cleanup = () => {
-      element.removeEventListener("mousedown", onDown);
-      element.removeEventListener("click", onClick);
-      element.removeEventListener("dblclick", open);
-      element.removeEventListener("keydown", onKey);
-      element.removeAttribute("data-nbr-prop");
-    };
-    return field;
-  }
-
-  function makeField(entry: PropEntry, outer: HTMLElement): PropField {
-    if (outer.closest("button")) return makeOverlayField(entry, outer.closest("button") as HTMLElement);
-    let element = outer;
-    if (outer.getAttribute("contenteditable") === "false") {
-      element = document.createElement("span");
-      element.append(...outer.childNodes);
-      outer.append(element);
-    }
-    const field: PropField = { entry: { ...entry }, expected: entry.raw, element, cleanup: () => {} };
-    element.setAttribute("contenteditable", "plaintext-only");
-    element.setAttribute("data-nbr-prop", "");
-    element.spellcheck = true;
-    const save = () => {
-      clearTimeout(field.timer);
-      field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
-      return field.saving;
-    };
-    const onInput = () => {
-      bus.edits++;
-      clearTimeout(field.timer);
-      field.timer = setTimeout(() => void save(), 600);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      event.stopPropagation();
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        window.getSelection()?.removeAllRanges();
-        window.getSelection()?.addRange(range);
-        return;
-      }
-      if (event.key === "Enter" || event.key === "Escape") {
-        event.preventDefault();
-        element.blur();
-        return;
-      }
-      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) event.preventDefault();
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === " ") event.preventDefault();
-    };
-    const onClick = (event: MouseEvent) => {
-      if (element.closest("a")) event.preventDefault();
-    };
-    const onPaste = (event: ClipboardEvent) => {
-      event.preventDefault();
-      document.execCommand("insertText", false, (event.clipboardData?.getData("text/plain") ?? "").replace(/\s*[\r\n]+\s*/g, " "));
-    };
-    const onBlur = () => void save();
-    element.addEventListener("input", onInput);
-    element.addEventListener("keydown", onKey);
-    element.addEventListener("keyup", onKeyUp);
-    element.addEventListener("click", onClick);
-    element.addEventListener("paste", onPaste);
-    element.addEventListener("blur", onBlur);
-    field.cleanup = () => {
-      clearTimeout(field.timer);
-      element.removeEventListener("input", onInput);
-      element.removeEventListener("keydown", onKey);
-      element.removeEventListener("keyup", onKeyUp);
-      element.removeEventListener("click", onClick);
-      element.removeEventListener("paste", onPaste);
-      element.removeEventListener("blur", onBlur);
-      element.removeAttribute("contenteditable");
-      element.removeAttribute("data-nbr-prop");
-      if (element !== outer) element.replaceWith(...element.childNodes);
-    };
-    return field;
-  }
-
-  async function saveProp(field: PropField) {
-    const value = flatText(field.element.textContent);
-    if (value === field.entry.value) return;
-    const { entry } = field;
-    if (!value) {
-      toast("A title can't be empty, so it was put back.");
-      field.element.textContent = entry.value;
-      return;
-    }
-    const result = await post("prop", { file: entry.file, kind: entry.kind, name: entry.name, start: entry.start, end: entry.end, expected: field.expected, value });
-    if (result.status !== "saved") {
-      if (result.status === "stale") {
-        toast("This page changed on disk, so that edit wasn't saved. Showing the latest.");
-        await bus.reloadAll();
-      } else {
-        toast("That text can't be written as-is, so it was undone.");
-        field.element.textContent = entry.value;
-      }
-      return;
-    }
-    if (typeof result.rev === "string") bases.set(entry.file, result.rev);
-    const shift: SaveResult = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
-    for (const other of bus.members) other.shift(entry.file, [shift]);
-    field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };
-    field.expected = String(result.raw);
-    if (entry.kind === "frontmatter" && entry.name === "title") document.title = document.title.replace(entry.value, value);
-    options.onSaved?.();
-  }
+  const fields = createFields({ post, toast, onSaved: options.onSaved, region: options.region, bus, bases, files: fileIds, root: () => view.dom as HTMLElement });
 
   let readyNow: Promise<void> = Promise.resolve();
-  const propsBusy = () => propFields.some((field) => field.timer !== undefined && field.element.isConnected && document.activeElement === field.element);
 
   const member: BusMember = {
     shift: (file, results) => {
       applyShift(file, results);
-      shiftProps(file, results);
+      fields.shift(file, results);
     },
     flush: async () => {
       await flush();
-      await Promise.all(
-        propFields.map((field) => {
-          clearTimeout(field.timer);
-          field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
-          return field.saving;
-        }),
-      );
+      await fields.flush();
     },
-    busy: () => Boolean(saving) || pendingTimer() || propsBusy(),
+    busy: () => Boolean(saving) || pendingTimer() || fields.busy(),
     view: () => view,
     ready: () => readyNow,
   };
@@ -1876,7 +1596,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
     document.dispatchEvent(new Event("nimbus:remount"));
-    void attachProps();
+    void fields.attach();
     options.onSaved?.();
     return true;
   }
@@ -2127,13 +1847,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   })();
   readyNow = ready;
 
-  void attachProps();
+  void fields.attach();
 
   return {
     destroy() {
       clearTimeout(timer);
       bus.members.delete(member);
-      detachProps();
+      fields.detach();
       toolbar.destroy();
       tableBar?.destroy();
       menu.destroy();
@@ -2166,7 +1886,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
     },
     root: () => view.dom as HTMLElement,
-    attachProps,
+    attachProps: fields.attach,
   };
 }
 
