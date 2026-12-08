@@ -51,6 +51,7 @@ const isEmptyParagraph = (node: PMNode) => {
   return blank;
 };
 const MAPPED_TYPES = new Set(["island", "container"]);
+import type { Shift as SaveResult } from "../apply.js";
 import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
 
@@ -61,6 +62,7 @@ export interface EditorOptions {
   post: Post;
   toast: (message: string, sticky?: boolean) => void;
   onSaved?: () => void;
+  onMerged?: () => void;
   units?: CodeUnit[];
   bus?: Bus;
   region?: boolean;
@@ -69,7 +71,8 @@ export interface EditorOptions {
 export interface ReviewEditor {
   destroy(): void;
   flush(): Promise<void>;
-  reload(html: string): Promise<void>;
+  reload(html: string, since?: number): Promise<boolean>;
+  edits(): number;
   busy(): boolean;
   files(): number[];
   headings(): string[];
@@ -719,8 +722,6 @@ const exitEmptyItem: Command = (state, dispatch) => {
   return liftListItem(N.list_item!)(state, dispatch);
 };
 
-type SaveResult = { start: number; end: number; delta: number; ranges: [number, number][] };
-
 interface BusMember {
   shift(file: number, results: SaveResult[]): void;
   flush(): Promise<void>;
@@ -731,8 +732,9 @@ interface BusMember {
 
 interface Bus {
   members: Set<BusMember>;
-  reloadAll: (changedFrom?: string) => Promise<void>;
+  reloadAll: () => Promise<void>;
   inserts: string[];
+  edits: number;
   step?: (from: Element, down: boolean) => boolean;
 }
 
@@ -924,8 +926,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   const codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
   let loaded = loadDocument(root, codeUnits);
   root.replaceChildren();
-  const bus: Bus = options.bus ?? { members: new Set(), reloadAll: async () => {}, inserts: [] };
-  const spawn = (holder: HTMLElement) => startEditor({ root: holder, post, toast, onSaved: options.onSaved, units: codeUnits, bus, region: true });
+  const bus: Bus = options.bus ?? { members: new Set(), reloadAll: async () => {}, inserts: [], edits: 0 };
+  const spawn = (holder: HTMLElement) => startEditor({ root: holder, post, toast, onSaved: options.onSaved, onMerged: options.onMerged, units: codeUnits, bus, region: true });
 
   const baselines = new Map<string, Baseline>();
   const captureBaseline = (doc: PMNode) => {
@@ -991,13 +993,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       bus.inserts.pop();
       void (async () => {
         await flush();
-        const previous = articleOf(await fetchPage());
         const result = await post("revert", { undo: id });
         if (result.status !== "saved") {
           toast("That insert can't be undone: the file changed since.");
           return;
         }
-        await bus.reloadAll(previous);
+        await bus.reloadAll();
       })();
     }
     return true;
@@ -1258,7 +1259,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       dispatchTransaction(tr) {
         const state = view.state.apply(tr);
         view.updateState(state);
-        if (tr.docChanged && !tr.getMeta("nbr-sync")) schedule();
+        if (tr.docChanged && !tr.getMeta("nbr-sync")) {
+          bus.edits++;
+          schedule();
+        }
         toolbar.update(view);
         tableBar?.update();
         menu.update(view, tr);
@@ -1423,14 +1427,20 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           await reloadFromServer();
           return;
         }
-        if (result.partial) toast("Part of that edit can't be written as Markdown, so that part was undone.");
-        if (result.relocated) {
+        if (result.partial) {
+          toast("Part of that edit can't be written as Markdown, so that part was undone.");
           await reloadFromServer();
           return;
         }
-        syncSources(file, fileOps, result.ops as SaveResult[]);
-        shiftProps(file, result.ops as SaveResult[]);
-        for (const other of bus.members) if (other !== member) other.shift(file, result.ops as SaveResult[]);
+        const outside = result.outside as SaveResult[];
+        const saved = result.ops as SaveResult[];
+        syncSources(file, [], outside);
+        syncSources(file, fileOps, saved);
+        for (const results of [outside, saved]) {
+          shiftProps(file, results);
+          for (const other of bus.members) if (other !== member) other.shift(file, results);
+        }
+        if (outside.length) options.onMerged?.();
       }
       captureBaselineFrom(doc);
       options.onSaved?.();
@@ -1444,13 +1454,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const pendingSrc = new Map<string, string | null>();
 
-  function syncSources(file: number, ops: Op[], results: { start: number; end: number; delta: number; ranges: [number, number][] }[]) {
+  function syncSources(file: number, ops: Op[], results: SaveResult[]) {
     const shiftFor = (offset: number) => results.filter((result) => result.end <= offset).reduce((sum, result) => sum + result.delta, 0);
     const sentUids = new Map<string, string>();
     const deleted = results.filter((result) => !result.ranges.length && result.end > result.start);
     ops.forEach((op, index) => {
-      const sorted = [...results].sort((a, b) => a.start - b.start);
-      const result = sorted.find((candidate) => candidate.start === (op.replace[0]?.[0] ?? op.anchor!.start)) ?? results[index]!;
+      const result = results.find((candidate) => candidate.op === index)!;
       const skipped: (PMNode | "skip")[] = Array.from({ length: op.anchor?.skip ? Math.max(0, result.ranges.length - 1 - op.sent.length) : 0 }, () => "skip");
       const nodes = op.anchor ? (op.anchor.side === "after" ? [null, ...skipped, ...op.sent] : [...op.sent, null]) : op.sent;
       nodes.forEach((node, k) => {
@@ -1499,14 +1508,19 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     pendingSrc.clear();
   }
 
-  async function reloadFromServer(changedFrom?: string) {
-    if (options.region) return bus.reloadAll(changedFrom);
-    let html = await fetchPage();
-    for (let attempt = 0; changedFrom !== undefined && articleOf(html) === changedFrom && attempt < 40; attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      html = await fetchPage();
+  async function reloadFromServer() {
+    if (options.region) return bus.reloadAll();
+    const hold = held === null;
+    if (hold) setHeld([]);
+    try {
+      for (let attempt = 0; attempt < 40; attempt++) {
+        if (await reload(await fetchPage())) return;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      location.reload();
+    } finally {
+      if (hold) setHeld(null);
     }
-    await reload(html);
   }
   if (!options.bus) bus.reloadAll = reloadFromServer;
 
@@ -1666,6 +1680,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         }
         element.textContent = value;
         element.focus();
+        bus.edits++;
         field.saving = (field.saving ?? Promise.resolve()).then(() => saveProp(field));
       };
       input.addEventListener("keydown", (keyEvent) => {
@@ -1713,6 +1728,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       return field.saving;
     };
     const onInput = () => {
+      bus.edits++;
       clearTimeout(field.timer);
       field.timer = setTimeout(() => void save(), 600);
     };
@@ -1818,19 +1834,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
   bus.members.add(member);
 
-  async function reload(html: string) {
-    if (view.isDestroyed) return;
+  async function reload(html: string, since?: number): Promise<boolean> {
     const fresh = new DOMParser().parseFromString(html, "text/html");
     const stamps = [...fresh.querySelectorAll("[data-nbr]")];
-    if (!stamps.length) return;
-    noteBases(fresh);
+    if (!stamps.length) return true;
     let holder: Element | null = stamps[0]!.parentElement;
     while (holder && !stamps.every((stamp) => holder!.contains(stamp))) holder = holder.parentElement;
-    if (!holder) return;
+    if (!holder) return true;
     const scratch = document.createElement("article");
     scratch.innerHTML = holder.innerHTML;
     const fileIds = stampFiles(fresh);
     const freshUnits = await post("units", { files: fileIds });
+    if (view.isDestroyed) return true;
+    if (since !== undefined && (since !== bus.edits || held !== null)) return false;
+    const revs = (freshUnits.revs as Record<string, string> | undefined) ?? {};
+    if (stampsOf(fresh).some(([file, rev]) => revs[file!] !== rev)) return false;
+    noteBases(fresh);
     const { $head } = view.state.selection;
     const oldIndex = $head.index(0);
     const offset = $head.pos - $head.posAtIndex(oldIndex, 0);
@@ -1859,6 +1878,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     document.dispatchEvent(new Event("nimbus:remount"));
     void attachProps();
     options.onSaved?.();
+    return true;
   }
 
   type UnitSource = { file: number; start: number; end: number; side: "after" | "before"; skip?: number; between?: number };
@@ -2040,7 +2060,6 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const y = view.coordsAtPos(view.state.selection.head).top;
       const existing = textsOf(placeholder);
       await flush();
-      const previous = articleOf(await fetchPage());
       const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
       if (!anchor) {
         toast("Write a line of text first, then add this after it.");
@@ -2055,7 +2074,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         return;
       }
       if (typeof result.undo === "string") bus.inserts.push(result.undo);
-      await bus.reloadAll(previous);
+      await bus.reloadAll();
       const moved = result.anchor as { start: number; end: number } | undefined;
       if (!bus.members.size) return;
       await focusAfterInsert(placeholder, y, existing, moved ? { ...anchor, ...moved } : anchor, following);
@@ -2124,6 +2143,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await Promise.all([...bus.members].map((other) => other.flush()));
     },
     reload,
+    edits: () => bus.edits,
     busy: () => [...bus.members].some((other) => other.busy()),
     files: () => [...new Set(fileIds())],
     headings: () => {
@@ -2461,8 +2481,6 @@ const fetchPage = () =>
   fetch(location.href, { cache: "no-store" })
     .then((response) => response.text())
     .catch(() => "");
-
-const articleOf = (html: string) => new DOMParser().parseFromString(html, "text/html").querySelector("article.docs-content")?.innerHTML ?? html;
 
 const INVISIBLE = new Set(["SCRIPT", "STYLE", "LINK", "TEMPLATE"]);
 

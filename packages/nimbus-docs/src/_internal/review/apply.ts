@@ -29,8 +29,16 @@ function rebase(ranges: [number, number][], hunks: Hunk[] | null, previous: stri
   return moved;
 }
 
+export interface Shift {
+  start: number;
+  end: number;
+  delta: number;
+  ranges: [number, number][];
+  op?: number;
+}
+
 export type ApplyResult =
-  | { status: "saved"; path: string; text: string; relocated: boolean; partial: boolean; ops: { start: number; end: number; delta: number; ranges: [number, number][] }[] }
+  | { status: "saved"; path: string; text: string; partial: boolean; outside: Shift[]; ops: Shift[] }
   | { status: "stale" | "refused" | "unknown" | "unverified"; reason?: string };
 
 const STANDARD = new Set(["text", "emphasis", "strong", "delete", "inlineCode", "link", "image", "break", "linkReference", "imageReference"]);
@@ -227,7 +235,14 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     hunks = previous === undefined ? null : (diffHunks(previous, file.text) ?? null);
     if (!hunks) return { status: "stale", reason: "content" };
   }
-  const relocated = hunks !== null;
+  const outside = (hunks ?? []).map(
+    (hunk): Shift => ({
+      start: hunk.fromStart,
+      end: hunk.fromEnd,
+      delta: hunk.toEnd - hunk.toStart - (hunk.fromEnd - hunk.fromStart),
+      ranges: [[hunk.toStart, hunk.toEnd]],
+    }),
+  );
   if (ops.some((op) => !Array.isArray(op.after) || foreign(op.after))) return { status: "refused", reason: "node" };
   const mdx = file.path.endsWith(".mdx");
   const tree = parseLike(file, file.text) as Node | undefined;
@@ -317,7 +332,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
 
   let text = file.text;
   let failed = 0;
-  const results: { start: number; end: number; delta: number; count: number; located: Located; newEnd: number }[] = [];
+  const results: { op: number; start: number; end: number; delta: number; count: number; located: Located; newEnd: number }[] = [];
   for (const plan of planned) {
     if (unsafeLinks(plan.after)) {
       failed++;
@@ -352,7 +367,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       continue;
     }
     const delta = chosen.length - text.length;
-    results.push({ start: plan.start, end: plan.end, delta, count: plan.after.length, located: plan.located, newEnd: plan.end + delta });
+    results.push({ op: ops.indexOf(plan.op), start: plan.start, end: plan.end, delta, count: plan.after.length, located: plan.located, newEnd: plan.end + delta });
     text = chosen;
   }
 
@@ -377,11 +392,12 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     const parent = final && childAt(final, path);
     const children = ((parent?.children as Node[] | undefined) ?? []).slice(index, index + result.count);
     return {
+      op: result.op,
       start: result.start,
       end: result.end,
       delta: result.delta,
       ranges: children.map((child) => [child.position!.start.offset!, child.position!.end.offset!] as [number, number]),
     };
   });
-  return { status: "saved", path: file.path, text, ops: out, relocated: relocated || failed > 0, partial: failed > 0 };
+  return { status: "saved", path: file.path, text, ops: out, outside, partial: failed > 0 };
 }

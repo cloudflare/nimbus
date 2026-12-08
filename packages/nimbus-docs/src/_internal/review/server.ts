@@ -47,16 +47,18 @@ const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
 const inserts = new Map<string, { file: number; before: string; after: string }>();
 
 let contentChangedAt = 0;
-let absorbUntil = 0;
 const changedFiles = new Set<number>();
-const absorbing = () => Date.now() - contentChangedAt < 10_000 && (!absorbUntil || Date.now() < absorbUntil);
+const absorbing = () => Date.now() - contentChangedAt < 10_000;
 
-function softContentReloads(server: DevServer): void {
+function softContentReloads(server: DevServer, root: string): void {
+  const generated = (file: string) => path.relative(root, file).split(path.sep).some((part) => part.startsWith(".") && part !== "..");
   for (const event of ["change", "add", "unlink"])
     server.watcher?.on(event, (file) => {
-      if (!/\.mdx?$/.test(file) || !reviewState().loaded(file)) return;
+      if (!/\.mdx?$/.test(file) || !reviewState().loaded(file)) {
+        if (!generated(file)) contentChangedAt = 0;
+        return;
+      }
       contentChangedAt = Date.now();
-      absorbUntil = 0;
       let real = file;
       try {
         real = realpathSync(file);
@@ -74,7 +76,6 @@ function softContentReloads(server: DevServer): void {
       const cssOnly = type === "update" && Boolean(updates?.length) && updates!.every((update) => update.type === "css-update");
       const styles = type === "update" && Boolean(updates?.length) && updates!.every((update) => STYLESHEET.test(update.path ?? ""));
       if (reviewState().active && (type === "full-reload" || (styles && !cssOnly)) && absorbing()) {
-        absorbUntil ||= Date.now() + 1500;
         clearTimeout(pending);
         pending = setTimeout(() => {
           const files = [...changedFiles];
@@ -119,13 +120,12 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function writeSource(path: string, text: string): void {
+function writeSource(file: string, text: string): void {
   contentChangedAt = Date.now();
-  absorbUntil = 0;
-  const temporary = `${path}.nimbus-review-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const temporary = path.join(path.dirname(file), `.${path.basename(file)}.nimbus-review-${process.pid}-${randomBytes(4).toString("hex")}`);
   try {
-    writeFileSync(temporary, text, { flag: "wx", mode: statSync(path).mode & 0o777 });
-    renameSync(temporary, path);
+    writeFileSync(temporary, text, { flag: "wx", mode: statSync(file).mode & 0o777 });
+    renameSync(temporary, file);
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
@@ -137,7 +137,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
   (server.httpServer as { on?(event: string, listener: () => void): void } | null | undefined)?.on?.("close", () => {
     reviewState().active = false;
   });
-  softContentReloads(server);
+  softContentReloads(server, root);
   let writes: Promise<unknown> = Promise.resolve();
   const WRITES = new Set(["component", "revert", "prop", "apply"]);
   server.middlewares.use((req, res, next) => {
@@ -194,8 +194,10 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     if (action === "units") {
       const files = ((body.files as number[] | undefined) ?? []).map(Number);
       const code: { file: number; start: number; end: number; lang: string | null; meta: string | null; value: string }[] = [];
+      const revs: Record<number, string> = {};
       for (const id of files) {
         const file = reviewFileById(id);
+        if (file) revs[id] = file.rev;
         const tree = file && parseLike(file, file.text);
         if (!tree) continue;
         const walk = (node: MdastNode) => {
@@ -212,7 +214,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
         };
         walk(tree);
       }
-      return send(res, 200, { status: "ok", code });
+      return send(res, 200, { status: "ok", code, revs });
     }
 
     if (action === "components") {
@@ -306,7 +308,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? [], typeof body.rev === "string" ? body.rev : undefined);
       if (result.status !== "saved") return send(res, 409, result);
       if (result.text !== reviewFileById(Number(body.file))?.text) writeSource(result.path, result.text);
-      return send(res, 200, { status: "saved", ops: result.ops, relocated: result.relocated, partial: result.partial, rev: rememberText(result.text) });
+      return send(res, 200, { status: "saved", ops: result.ops, outside: result.outside, partial: result.partial, rev: rememberText(result.text) });
     }
 
     return send(res, 404, { status: "unknown" });

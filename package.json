@@ -15,6 +15,7 @@
     "api-reference:check": "node scripts/api-reference-check.mjs",
     "workers-feasibility:check": "node scripts/workers-feasibility-check.mjs",
     "webmcp:check": "node scripts/webmcp-check.mjs",
+    "review:check": "node scripts/review-check.mjs",
     "templates:check": "node scripts/templates-check.mjs",
     "site-parts:check": "node scripts/site-parts-check.mjs",
     "templates:sync": "node scripts/sync-templates-repo.mjs",

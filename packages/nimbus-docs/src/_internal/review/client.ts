@@ -5,7 +5,8 @@ type Post = (action: string, body?: Record<string, unknown>) => Promise<Record<s
 type Editor = {
   destroy(): void;
   flush(): Promise<void>;
-  reload(html: string): Promise<void>;
+  reload(html: string, since?: number): Promise<boolean>;
+  edits(): number;
   busy(): boolean;
   files(): number[];
   headings(): string[];
@@ -20,6 +21,7 @@ type EditorModule = {
     post: Post;
     toast: (message: string, sticky?: boolean) => void;
     onSaved?: () => void;
+    onMerged?: () => void;
   }): Promise<Editor>;
 };
 
@@ -252,6 +254,28 @@ export function reviewClient(
     }
   }
 
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleReload = (delay: number, attempts = 40) => {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => void reloadWhenIdle(attempts), delay);
+  };
+
+  async function reloadWhenIdle(attempts: number) {
+    const current = editor;
+    if (!current) return;
+    if (current.busy()) return scheduleReload(1000, attempts);
+    const since = current.edits();
+    const html = await fetch(location.href, { cache: "no-store" })
+      .then((response) => response.text())
+      .catch(() => "");
+    if (editor !== current) return;
+    const done = await current.reload(html, since);
+    if (editor !== current) return;
+    if (done) rebindHeadingLinks(current.root());
+    else if (since !== current.edits()) scheduleReload(1000);
+    else if (attempts > 1) scheduleReload(1000, attempts - 1);
+  }
+
   let mounting: Promise<boolean> | null = null;
   const mountEditor = (): Promise<boolean> =>
     (mounting ??= (async () => {
@@ -261,7 +285,7 @@ export function reviewClient(
         if (!root) return false;
         const module = await loadEditor();
         lastRender = await fetchRender();
-        editor = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh });
+        editor = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh, onMerged: () => scheduleReload(1000) });
         rebindHeadingLinks(editor.root());
         remountComponents();
         return true;
@@ -371,16 +395,10 @@ export function reviewClient(
       return;
     }
     const current = editor;
-    if (!current || current.busy() || Date.now() - ownWriteAt < 2500) return;
+    if (!current || Date.now() - ownWriteAt < 2500) return;
     const mine = current.files();
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
-    void fetch(location.href, { cache: "no-store" })
-      .then((response) => response.text())
-      .then(async (html) => {
-        if (current.busy() || editor !== current || Date.now() - ownWriteAt < 2500) return;
-        await current.reload(html);
-        rebindHeadingLinks(current.root());
-      });
+    scheduleReload(0);
   });
 
   if (stored) void setReviewing(true);

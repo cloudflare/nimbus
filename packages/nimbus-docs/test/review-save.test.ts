@@ -165,7 +165,23 @@ describe("review saves", () => {
     const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [paragraph("Second, edited.")])], file.rev);
     assert.equal(result.status, "saved");
     assert.equal((result as { text: string }).text, "New intro.\n\nFirst.\n\nSecond, edited.\n");
-    assert.equal((result as { relocated: boolean }).relocated, true);
+  });
+
+  it("reports how an outside change moved the blocks an edit didn't touch", () => {
+    const before = "Intro.\n\nFirst.\n\nSecond.\n\nThird.\n";
+    const { file, tree } = open("shifted.md", before);
+    writeFileSync(path.join(root, "docs", "shifted.md"), before.replace("Intro.", "Intro, now longer."));
+    const edit = (index: number, from: string, to: string) => replace(file, tree.children![index]!, paragraph(from), [paragraph(to)]);
+    const result = applyOps(file.id, [edit(2, "Second.", "Second, edited."), edit(1, "First.", "First, edited.")], file.rev);
+    assert.equal(result.status, "saved");
+    const { text, outside, ops } = result as Extract<typeof result, { status: "saved" }>;
+    const shift = (offset: number, shifts: typeof ops) => offset + shifts.filter(({ end }) => end <= offset).reduce((sum, { delta }) => sum + delta, 0);
+    const third = shift(shift(before.indexOf("Third."), outside), ops);
+    assert.equal(text.slice(third), "Third.\n");
+    assert.deepEqual(
+      [0, 1].map((index) => text.slice(...ops.find(({ op }) => op === index)!.ranges[0]!)),
+      ["Second, edited.", "First, edited."],
+    );
   });
 
   it("refuses an edit based on a revision it has never seen", () => {
