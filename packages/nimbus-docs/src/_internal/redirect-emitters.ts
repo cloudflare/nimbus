@@ -128,6 +128,18 @@ export function expandDynamicRedirects(
   return out;
 }
 
+/** A path or URL as one field of a `_redirects` line: whitespace, control
+ * and non-ASCII characters percent-encoded (UTF-8), as a request carries
+ * them and as Netlify requires, so a space can't split the field and a line
+ * break can't start another rule. Existing `%XX` escapes are kept. */
+function redirectPath(url: string): string {
+  return url.replace(/[^!-~]/gu, (c) => encodeURIComponent(c));
+}
+
+// A rule's second field: a path or an absolute URL. A line without one (an
+// older file's unencoded space) is no rule, so it reserves no source.
+const DESTINATION = /^(?:\/|[a-z][a-z0-9+.-]*:\/\/)/iu;
+
 // Existing content is kept verbatim and existing sources win, so re-running over
 // a user's `public/_redirects` (or our own prior output) is idempotent.
 export function formatRedirectsFile(
@@ -141,8 +153,8 @@ export function formatRedirectsFile(
       existingLines.push(line);
       const trimmed = line.trim();
       if (trimmed === "" || trimmed.startsWith("#")) continue;
-      const source = trimmed.split(/\s+/)[0];
-      if (source) existingSources.add(source);
+      const [source, destination] = trimmed.split(/\s+/);
+      if (source && destination && DESTINATION.test(destination)) existingSources.add(redirectPath(source));
     }
     while (existingLines.length > 0 && existingLines.at(-1)!.trim() === "") {
       existingLines.pop();
@@ -150,8 +162,8 @@ export function formatRedirectsFile(
   }
 
   const appended = redirects
-    .filter((r) => !existingSources.has(r.from))
-    .map((r) => `${r.from} ${r.to} ${r.status}`);
+    .filter((r) => !existingSources.has(redirectPath(r.from)))
+    .map((r) => `${redirectPath(r.from)} ${redirectPath(r.to)} ${r.status}`);
 
   const lines = [...existingLines, ...appended];
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
