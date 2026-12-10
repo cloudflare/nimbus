@@ -178,7 +178,7 @@
 		"@shikijs/types": "^4.6.0",
 		"@vercel/detect-agent": "1.2.7",
 		"clsx": "^2.1.1",
-		"cross-spawn": "7.0.6",
+		"cross-spawn": "7.1.1",
 		"giget": "^3.3.1",
 		"github-slugger": "^2.0.0",
 		"hast-util-from-html": "^2.1.0",
