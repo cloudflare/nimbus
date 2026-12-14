@@ -96,7 +96,15 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
   const site = await paritySite({ components: true, integration: { admonitions: {} } });
   try {
     await writePages(site);
-    const server = await dev({ ...site.config, logLevel: "warn", server: { port: 0, host: "127.0.0.1" } });
+    let vite: import("vite").ViteDevServer | undefined;
+    const server = await dev({
+      ...site.config,
+      vite: {
+        ...site.config.vite,
+        plugins: [{ name: "capture-import-diagnostics", configureServer(server) { vite = server; } }],
+      },
+      logLevel: "warn", server: { port: 0, host: "127.0.0.1" },
+    });
     try {
       const address = server.address;
       const base = `http://127.0.0.1:${address.port}`;
@@ -113,6 +121,15 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
       }
       if (!html.includes("Added callout")) {
         const imports = await readFile(path.join(site.root, ".astro/content-modules.mjs"), "utf8");
+        for (const env of Object.values(vite?.environments ?? {})) {
+          if (!("runner" in env)) continue;
+          const runner = env.runner as import("vite/module-runner").ModuleRunner;
+          for (const [id, mod] of runner.evaluatedModules.idToModuleMap) {
+            if (!/content-modules|content-module-imports/.test(id)) continue;
+            const map = mod.exports?.default;
+            console.error("Deferred imports", env.name, id, map instanceof Map ? [...map.keys()] : typeof map);
+          }
+        }
         assert.fail(`Missing callout. Deferred imports: ${imports}\n${html.slice(0, 500)}`);
       }
       const aside = main(html).querySelector("aside");

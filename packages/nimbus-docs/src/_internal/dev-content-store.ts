@@ -6,7 +6,7 @@
 
 import { existsSync, watchFile, unwatchFile } from "node:fs";
 import path from "node:path";
-import { refreshDevRunners } from "./dev-invalidation.js";
+import type { ModuleRunner } from "vite/module-runner";
 import type { Plugin } from "vite";
 
 export const STORE_MODULE_ID = "\0astro:data-layer-content";
@@ -46,12 +46,27 @@ export function devContentStorePlugin(file: string): Plugin {
 // Astro skips the write entirely when the import list is unchanged.
 export function devContentImportsPlugin(root: string): Plugin {
   const file = path.join(root, ".astro", "content-modules.mjs");
+  const ids = [file.split(path.sep).join("/"), "\0astro:content-module-imports"];
   let stop: (() => void) | undefined;
   return {
     name: "nimbus-docs:dev-content-imports",
     configureServer(server) {
       stop?.();
-      const refresh = () => refreshDevRunners(server);
+      const refresh = () => {
+        // Invalidate the evaluated map too. A new transform alone can
+        // leave Vite's module runner serving the old dynamic import.
+        for (const environment of Object.values(server.environments)) {
+          if (environment.name === "client") continue;
+          for (const id of ids) {
+            const module = environment.moduleGraph.getModuleById(id);
+            if (module) environment.moduleGraph.invalidateModule(module, undefined, Date.now(), true);
+            if (!("runner" in environment)) continue;
+            const { evaluatedModules } = environment.runner as ModuleRunner;
+            const cached = evaluatedModules.getModuleById(id);
+            if (cached) evaluatedModules.invalidateModule(cached);
+          }
+        }
+      };
       watchFile(file, { interval: 250, persistent: false }, refresh);
       stop = () => unwatchFile(file, refresh);
     },
