@@ -239,31 +239,26 @@
 .fl-expandable {
   margin-top: 6px;
 }
-/* Closed, it renders nothing, so it takes no space. */
-.fl-expandable:not([open]) {
-  margin-top: 0;
-}
-/* The <details> summary stays for semantics but is hidden: the { n properties }
-   button on the signature line toggles the row (api-field-row.client). */
-.fl-expand-trigger {
-  display: none;
-}
-
 /* Fold toggle, after code folding. Closed: "{ 4 properties }" on a faint fill,
    like an editor's folded block. Open: the title keeps only "{", and "}"
-   closes the block under the children. */
-.fl-count {
+   closes the block under the children. The toggle is the row's <summary>, so
+   it works without JavaScript. `.fl-count-spacer` is an invisible copy on the
+   signature line that holds the toggle's place there (see below), so the two
+   share a box. */
+.fl-count,
+.fl-count-spacer {
   display: inline-flex;
   align-items: center;
   gap: 0.25em;
-  appearance: none;
-  border: 0;
   border-radius: 0.25rem;
   background: color-mix(in oklab, var(--color-foreground) 6%, transparent);
   padding: 0 0.25rem;
-  font: inherit;
   font-size: 0.8125rem;
+  /* The signature line's, which the <summary> sits outside of. */
+  line-height: 1.5rem;
   color: var(--color-muted-foreground);
+}
+.fl-count {
   cursor: pointer;
 }
 .fl-count:hover {
@@ -274,11 +269,16 @@
   outline: 2px solid var(--color-info);
   outline-offset: 1px;
 }
-.fl-count[aria-expanded="true"] {
+/* Safari before 18.4 draws its marker even on a flex <summary>. */
+.fl-count::-webkit-details-marker {
+  display: none;
+}
+.fl-expandable[open] > .fl-count {
   background: none;
 }
-/* Open, the count stays the button's accessible name, just not on screen. */
-.fl-count[aria-expanded="true"] .fl-count-text {
+/* Open, the count leaves the screen; the toggle's aria-label still names it. */
+.fl-expandable[open] > .fl-count .fl-count-text,
+.fl-body:has(> .fl-expandable[open]) > .fl-sig .fl-count-spacer .fl-count-text {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -286,8 +286,40 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.fl-count[aria-expanded="true"] .fl-count-brace:last-child {
+.fl-expandable[open] > .fl-count .fl-count-brace:last-child,
+.fl-body:has(> .fl-expandable[open]) > .fl-sig .fl-count-spacer .fl-count-brace:last-child {
   display: none;
+}
+/* The toggle sits over its spacer at the end of the signature line, wherever
+   the line wraps. Each row scopes the anchor name, so a toggle finds only its
+   own spacer, and the toggle stays visible although the spacer isn't. */
+@supports (anchor-scope: --fl-count) {
+  .fl-body {
+    position: relative;
+    anchor-scope: --fl-count;
+  }
+  .fl-count-spacer {
+    visibility: hidden;
+    anchor-name: --fl-count;
+  }
+  .fl-expandable > .fl-count {
+    position: absolute;
+    position-anchor: --fl-count;
+    top: anchor(top);
+    inset-inline-start: anchor(start);
+    position-visibility: always;
+  }
+  /* Closed, the details hold only the toggle, which is out of the flow. */
+  .fl-expandable:not([open]) {
+    margin-top: 0;
+  }
+}
+/* Without anchor positioning, the toggle stays where the <details> is, under
+   the description. */
+@supports not (anchor-scope: --fl-count) {
+  .fl-count-spacer {
+    display: none;
+  }
 }
 .fl-fold-close {
   display: none;
@@ -320,6 +352,7 @@
 .fl-item--child .fl-type,
 .fl-item--child .fl-type-link,
 .fl-item--child .fl-count,
+.fl-item--child .fl-count-spacer,
 .fl-item--child .fl-expandable[open] > .fl-fold-close {
   font-size: 0.75rem;
 }
