@@ -29,6 +29,7 @@ import { join, relative } from "node:path";
 import mri from "mri";
 import * as p from "@clack/prompts";
 
+import { CF_PINS } from "../_internal/cloudflare-project.js";
 import { ADAPTER_IDS, type AdapterId } from "../_internal/adapters.js";
 import { DEFAULT_RENDERING_NOTE } from "../_internal/route-modes.js";
 import {
@@ -728,7 +729,7 @@ async function runAdapterInstall(
     cwd,
     installDeps: async (deps, at, dev) => {
       const pm = detectPackageManager(at);
-      const { bin, args } = pmAddCommand(pm, deps, { exact: dev || deps.includes("@astrojs/cloudflare@15.0.0") });
+      const { bin, args } = pmAddCommand(pm, deps, { exact: dev || deps.includes(`@astrojs/cloudflare@${CF_PINS.adapter}`) });
       if (dev) args.push("-D");
       const display = `${bin} ${args.map(quoteForDisplay).join(" ")}`;
       spinner.start(display);

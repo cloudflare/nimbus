@@ -315,7 +315,7 @@ test("server fails closed and rolls back when the config has no output to flip",
   // Marker present, but no `output` property — the marker edit must refuse.
   const tmpl = makeTemplate(
     `import { defineConfig } from "astro/config";\n` +
-      `export default defineConfig({\n  // nimbus:adapter\n  output: "static",\n});\n`,
+      `export default defineConfig({\n  // nimbus:adapter\n});\n`,
   );
   try {
     await assert.rejects(

@@ -113,7 +113,7 @@ Nimbus doesn't rate-limit readers. Add a deployment-wide rule for `/_nimbus/try`
 
 Your host's own limits apply before Nimbus sees a request, and Nimbus's settings can't raise them. Vercel caps request bodies at 4.5 MB. Netlify caps binary bodies at about 4.5 MB, functions at 60 seconds and streamed responses at 20 MB.
 
-On Cloudflare, Stop and closing the panel cancel the API request only when Workers pass the route the request's abort signal. Add `enable_request_signal` to `worker.compatibilityFlags` in `cloudflare.config.ts` or `compatibility_flags` in `wrangler.jsonc`, or use a compatibility date of 2026-11-17 or later. Nimbus checks the date in Wrangler JSON configs.
+On Cloudflare, Stop and closing the panel cancel the API request only when Workers pass the route the request's abort signal. Add `enable_request_signal` to `worker.compatibilityFlags` in `cloudflare.config.ts` or `compatibility_flags` in `wrangler.jsonc`, or use a compatibility date of 2026-11-17 or later. Nimbus checks literal Cloudflare CLI and Wrangler JSON configs.
 
 ## What is sent and stored
 

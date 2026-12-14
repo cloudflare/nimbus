@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { build, dev } from "astro";
 import { JSDOM } from "jsdom";
 
+import { writeFileAtomic } from "./fixtures/write-file.js";
 import { paritySite, type ParitySite } from "./fixtures/parity-site.ts";
 
 // A 2x2 PNG, so Astro's image service has something real to optimise.
@@ -101,7 +102,8 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
       const base = `http://127.0.0.1:${address.port}`;
       const before = await fetch(`${base}/ext/page/`);
       assert.equal(before.status, 200);
-      await site.write("external/ext/added.mdx", "---\ntitle: Added\n---\n\n:::tip[Added callout]\nNew file.\n:::\n");
+      // The watcher must see the complete document on its first add event.
+      await writeFileAtomic(path.join(site.root, "external/ext/added.mdx"), "---\ntitle: Added\n---\n\n:::tip[Added callout]\nNew file.\n:::\n");
       let html = "";
       for (let attempt = 0; attempt < 50; attempt++) {
         const response = await fetch(`${base}/ext/added/`);
@@ -109,6 +111,7 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
         if (response.status === 200 && html.includes("Added callout")) break;
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
+      assert.match(html, /Added callout/, html.slice(0, 500));
       const aside = main(html).querySelector("aside");
       assert.equal(aside?.getAttribute("aria-label"), "Added callout", html.slice(0, 500));
       assert.equal(aside?.getAttribute("data-type"), "tip");
