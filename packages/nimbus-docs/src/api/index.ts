@@ -13,7 +13,6 @@ import { createHash } from "node:crypto";
 
 import { parseOpenApi } from "../_internal/api/parse.js";
 import { unwrapModel as unwrap, wrapModel as wrap } from "../_internal/api/model-handle.js";
-import type { CoordinateSource } from "../_internal/api/coordinate-components.js";
 import {
   projectNav,
   projectPageProps,
@@ -273,14 +272,4 @@ export function getApiFieldCitations(
  * content-sync → render boundary. */
 export function getApiPageIndex(model: ApiModel): ApiPageIndexEntry[] {
   return indexPages(unwrap(model));
-}
-
-export function coordinateSource(model: ApiModel): CoordinateSource {
-  return {
-    coordinates: new Set(pageSlugs(unwrap(model)).map((page) => page.coordinate)),
-    async operation(coordinate) {
-      const page = projectPageProps(unwrap(model), coordinate);
-      return page.kind === "operation" ? page : undefined;
-    },
-  };
 }

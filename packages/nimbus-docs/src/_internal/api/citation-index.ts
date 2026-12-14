@@ -11,7 +11,6 @@ import { apiVersionQuery, targetUrlFields } from "./resolve-versions.js";
 import { projectMountContext } from "../project-mount-context.js";
 import {
   buildApiModel,
-  coordinateSource,
   type ApiModel,
   getApiFieldCitations,
   getApiPageProps,
@@ -166,6 +165,16 @@ class UnpublishedCitationMap extends Map<string, string> {
   override has(key: string): boolean {
     return super.has(key) || this.historical(key) !== undefined;
   }
+}
+
+function coordinateSource(model: ApiModel): CoordinateSource {
+  return {
+    coordinates: new Set(getApiPageSlugs(model).map((page) => page.coordinate)),
+    async operation(coordinate) {
+      const page = getApiPageProps(model, coordinate);
+      return page.kind === "operation" ? page : undefined;
+    },
+  };
 }
 
 export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string): CoordinateSources {
