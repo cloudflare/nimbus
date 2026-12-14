@@ -340,7 +340,9 @@ export async function installAdapter(
       server = cfConfig(sanitizeWorkerName(basename(cwd)), true);
     }
     const cli = deps.cf && resolveCatalogRange(cwd, "cf", deps.cf);
-    if (deps.cf && (!cli || !isSupportedDeclaredRange(cwd, "cf", cli, "^1.1.0"))) return refuse(manual);
+    if (deps.cf && (!cli || !isSupportedDeclaredRange(cwd, "cf", cli, "^1.1.0"))) {
+      return refuse(`Install cf@${CF_PINS.cf} as a local dev dependency, then retry adding the Cloudflare adapter. ${CF_GUIDE}`);
+    }
     const astro = resolveCatalogRange(cwd, "astro", deps.astro ?? "");
     if (!astro || !isSupportedDeclaredRange(cwd, "astro", astro, "^7.5.0")) {
       return refuse(`Update Astro to ${CF_PINS.astro} before adding the Cloudflare adapter. ${CF_GUIDE}`);

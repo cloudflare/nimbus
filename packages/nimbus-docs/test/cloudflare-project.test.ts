@@ -42,9 +42,10 @@ test("a static cf starter opts in once and refuses custom or ambiguous config", 
   const initial = applyAdapterToConfig(source, "cloudflare", { cf: "static", requestRendering: false });
   assert.equal(initial.status, "applied");
   writeFileSync(astro, initial.source);
-  writeFileSync(join(cwd, "package.json"), JSON.stringify({
-    dependencies: { astro: "7.5.1", "@astrojs/cloudflare": "15.0.0" }, devDependencies: { cf: "1.1.0" },
+  const declareCli = (cf: string) => writeFileSync(join(cwd, "package.json"), JSON.stringify({
+    dependencies: { astro: "7.5.1", "@astrojs/cloudflare": "15.0.0" }, devDependencies: { cf },
   }));
+  declareCli("1.1.0");
   const run = () => installAdapter("cloudflare", { cwd, installDeps: async () => assert.fail("unexpected install") });
   const config = cfConfig("example", false, "2026-10-09");
   writeFileSync(provider, config + "// keep\n");
@@ -55,6 +56,13 @@ test("a static cf starter opts in once and refuses custom or ambiguous config", 
   assert.equal((await run()).status, "error");
   assert.equal(readFileSync(astro, "utf8"), initial.source);
   rmSync(join(cwd, "wrangler.json"));
+  declareCli("1.0.0");
+  const incompatible = await run();
+  assert.equal(incompatible.status, "error");
+  assert.match(incompatible.message, /Install cf@1\.1\.0/);
+  assert.equal(readFileSync(provider, "utf8"), config);
+  assert.equal(readFileSync(astro, "utf8"), initial.source);
+  declareCli("1.1.0");
   assert.equal((await run()).status, "applied");
   const updated = readFileSync(astro, "utf8");
   assert.match(updated, /output: "server"/);
