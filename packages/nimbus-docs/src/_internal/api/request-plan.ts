@@ -29,6 +29,7 @@ import type {
   RequestPlan,
 } from "../try-it/plan.js";
 import { IGNORED_HEADER_PARAMS } from "../try-it/serialize.js";
+import { parameterDeprecated } from "./schema-algebra.js";
 
 export interface RequestPlanInput {
   id: PlanId;
@@ -141,7 +142,7 @@ function planParam(param: OpenApiParameter, sample: string | undefined): PlanPar
   };
   if (contentEntry) out.content = contentEntry[0];
   if (typeof param.description === "string") out.description = param.description;
-  if (param.deprecated) out.deprecated = true;
+  if (parameterDeprecated(param)) out.deprecated = true;
   if (param.in === "header" && IGNORED_HEADER_PARAMS.has(param.name.toLowerCase())) out.ignored = true;
   const refused = refusal(param, out);
   if (refused) out.refused = refused;
