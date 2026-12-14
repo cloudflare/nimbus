@@ -512,11 +512,18 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
 }
 
 function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
-  const attrs = attributesOf(node);
+  if (node.attributes.some((attribute) => attribute.type !== "mdxJsxAttribute")) {
+    throw new Error(`nimbus-docs: <${node.name}> takes each prop written out, not spread.`);
+  }
+  const expression = (name: string) => {
+    const attribute = node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);
+    if (!attribute) return undefined;
+    return attribute.value && typeof attribute.value === "object" ? attribute.value.value.trim() : "";
+  };
   const list = (name: string) => {
-    const value = attrs[name];
+    const value = expression(name);
     if (value === undefined) return undefined;
-    const items = typeof value === "string" ? stringList(value) : undefined;
+    const items = stringList(value);
     if (!items) throw new Error(`nimbus-docs: <${node.name}> takes ${name} as a list of strings, such as ${name}={["a", "b"]}.`);
     return items;
   };
@@ -538,7 +545,7 @@ function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
         name: node.name,
         coordinates: [coordinate()],
         samples: list("samples"),
-        response: attrs.response === "false" ? (false as const) : list("response"),
+        response: expression("response") === "false" ? (false as const) : list("response"),
       };
   }
 }
@@ -547,8 +554,8 @@ const COORDINATE_COMPONENT_TAG = new RegExp(`<(?:${COORDINATE_COMPONENTS.join("|
 
 export const usesCoordinateComponents = (body: string) => COORDINATE_COMPONENT_TAG.test(body);
 
-export function componentCoordinates(body: string): string[] {
-  if (!usesCoordinateComponents(body)) return [];
+export function componentCoordinates(body: string, filePath?: string): string[] {
+  if (filePath?.endsWith(".md") || !usesCoordinateComponents(body)) return [];
   const found = new Set<string>();
   walk(satteri().mdxToMdast(body), (node) => {
     if (isJsx(node) && isCoordinateComponent(node.name)) {

@@ -7,6 +7,7 @@ import type {
   JsonValue,
 } from "./api-view-types.js";
 import { parseCitation, CITATION_SENTINEL } from "./citations.js";
+import { inlineCode, inlineText, link, plainText, safeHref } from "./markdown.js";
 import { suggest } from "../levenshtein.js";
 import { withBase } from "../url.js";
 
@@ -39,15 +40,30 @@ export async function resolveComponentCoordinate(value: string, sources: Coordin
   if (!source) {
     throw new Error(`nimbus-docs: "${value}" names no API: there is no collection "${collection}"${version ? ` with version "${version}"` : ""}.`);
   }
+  const found: CoordinateTarget[] = [];
+  let failure: unknown;
   for (let end = coordinate.length; end > 0; end = coordinate.lastIndexOf(".", end - 1)) {
     const page = coordinate.slice(0, end);
     if (!source.coordinates.has(page)) continue;
     const operation = await source.operation(page);
-    if (!operation) throw new Error(`nimbus-docs: "${value}" names ${page}, which is not an operation.`);
+    if (!operation) {
+      failure ??= new Error(`nimbus-docs: "${value}" names ${page}, which is not an operation.`);
+      continue;
+    }
     const target = { operation, coordinate };
-    if (coordinate !== page) fieldList(target);
-    return target;
+    try {
+      if (coordinate !== page) fieldList(target);
+      found.push(target);
+    } catch (error) {
+      failure ??= error;
+    }
   }
+  if (found.length > 1) {
+    const operations = found.map(({ operation }) => `"${operation.coordinate}"`).join(" and ");
+    throw new Error(`nimbus-docs: "${value}" is ambiguous: it names something on both ${operations}.`);
+  }
+  if (found[0]) return found[0];
+  if (failure) throw failure;
   const near = suggest(coordinate, source.coordinates);
   throw new Error(`nimbus-docs: "${value}" names no operation.${near ? ` Did you mean "${collection}${version ? `@${version}` : ""}:${near}"?` : ""}`);
 }
@@ -259,7 +275,7 @@ export interface ExampleResponse {
   highlightedHtml?: string;
 }
 
-const isJson = (example: ApiExampleView) => /[/+]json\b/i.test(example.mediaType);
+const isJson = (example: ApiExampleView) => example.mediaType.includes("json");
 
 function exampleSource(example: ApiExampleView, value = example.value): string {
   return typeof value === "string" && !isJson(example) ? value : JSON.stringify(value, null, 2);
@@ -289,7 +305,8 @@ export function exampleSamples(operation: ApiOperationPage, names: readonly stri
   return names.map((name) => {
     const key = name.toLowerCase();
     const sample =
-      operation.samples.find((candidate) => candidate.id === key) ??
+      operation.samples.find((candidate) => candidate.id === name) ??
+      operation.samples.find((candidate) => candidate.id.toLowerCase() === key) ??
       operation.samples.find((candidate) => candidate.lang.toLowerCase() === key || candidate.label.toLowerCase() === key);
     if (!sample) {
       throw new Error(`nimbus-docs: ${operation.title} has no "${name}" sample. It has: ${operation.samples.map((s) => s.id).join(", ")}.`);
@@ -307,17 +324,10 @@ function fence(lang: string, body: string): string {
   return `${marks}${lang.replace(/[\s`]+/g, "")}\n${body}\n${marks}`;
 }
 
-function inline(text: string): string {
-  const marks = "`".repeat(longestRun(text) + 1);
-  const pad = /^`|`$/.test(text) || (/^ | $/.test(text) && /[^ ]/.test(text)) ? " " : "";
-  return `${marks}${pad}${text}${pad}${marks}`;
-}
-
-const cell = (text: string) => text.replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|");
-const label = (text: string) => text.replace(/[[\]\\]/g, "\\$&");
-const request = (operation: ApiOperationPage) => inline(`${operation.method.toUpperCase()} ${operation.path}`);
+const cell = (text: string) => inlineText(text).replace(/\|/g, "\\|");
+const request = (operation: ApiOperationPage) => inlineCode(`${operation.method.toUpperCase()} ${operation.path}`);
 const operationLink = (operation: ApiOperationPage, base: string) =>
-  `[${label(operation.title)}](${operationHref(operation, base)}) ${request(operation)}${operation.deprecated ? " (deprecated)" : ""}`;
+  `${link(operation.title, operationHref(operation, base))} ${request(operation)}${operation.deprecated ? " (deprecated)" : ""}`;
 
 export function apiExampleMarkdown(
   target: CoordinateTarget,
@@ -326,9 +336,9 @@ export function apiExampleMarkdown(
 ): string {
   const operation = operationOf(target);
   const out = [operationLink(operation, base)];
-  for (const sample of exampleSamples(operation, samples)) out.push(`${sample.label}:`, fence(sampleLang(sample.lang), sample.source));
+  for (const sample of exampleSamples(operation, samples)) out.push(`${plainText(sample.label)}:`, fence(sampleLang(sample.lang), sample.source));
   const response = exampleResponse(operation, pick);
-  if (response) out.push(`Response ${inline(response.status)}:`, fence(response.lang, response.source));
+  if (response) out.push(`Response ${inlineCode(response.status)}:`, fence(response.lang, response.source));
   return out.join("\n\n");
 }
 
@@ -337,23 +347,25 @@ export function apiFieldsMarkdown(target: CoordinateTarget, names: readonly stri
   const tables = optionGroups(fieldRows(list, names)).map(({ options, rows }) => {
     const table = ["| Field | Type | Description |", "| --- | --- | --- |", ...rows.map((row) => fieldRowMarkdown(target, row, base))].join("\n");
     if (options.length === 0) return table;
-    const names = options.map(({ label: name, when }) => (when ? `when ${inline(when.property)} is ${inline(when.value)} (${name})` : `as ${name}`));
+    const names = options.map(({ label, when }) =>
+      when ? `when ${inlineCode(when.property)} is ${inlineCode(when.value)} (${plainText(label)})` : `as ${plainText(label)}`,
+    );
     const heading = names.join(", ");
     return `${heading[0]!.toUpperCase()}${heading.slice(1)}:\n\n${table}`;
   });
   const all = tables.join("\n\n");
-  return list.total === undefined ? all : `${all}\n\n[All ${list.total} fields](${operationHref(target.operation, base)})`;
+  return list.total === undefined ? all : `${all}\n\n${link(`All ${list.total} fields`, operationHref(target.operation, base))}`;
 }
 
 function fieldRowMarkdown(target: CoordinateTarget, row: FieldRow, base: string): string {
   const { field, path } = row;
   const href = fieldHref(target.operation, row, base);
   const notes = [field.description ?? ""];
-  if (field.enum) notes.push(`One of ${field.enum.map((value) => inline(enumValue(value))).join(", ")}.`);
-  if (field.default !== undefined) notes.push(`Default ${inline(JSON.stringify(field.default))}.`);
-  for (const more of omittedNotes(target.operation, row, base)) notes.push(`[${label(more.text)}](${more.href}).`);
-  const type = [inline(fieldType(field)), field.required && "required", field.deprecated && "deprecated"].filter(Boolean).join(", ");
-  return `| ${cell(`[${inline(path)}](${href})`)} | ${cell(type)} | ${cell(notes.filter(Boolean).join(" "))} |`;
+  if (field.enum) notes.push(`One of ${field.enum.map((value) => inlineCode(enumValue(value))).join(", ")}.`);
+  if (field.default !== undefined) notes.push(`Default ${inlineCode(JSON.stringify(field.default))}.`);
+  for (const more of omittedNotes(target.operation, row, base)) notes.push(`${link(more.text, more.href)}.`);
+  const type = [inlineCode(fieldType(field)), field.required && "required", field.deprecated && "deprecated"].filter(Boolean).join(", ");
+  return `| ${cell(`[${inlineCode(path)}](${safeHref(href)})`)} | ${cell(type)} | ${cell(notes.filter(Boolean).join(" "))} |`;
 }
 
 export function apiOperationsMarkdown(targets: readonly CoordinateTarget[], base: string): string {

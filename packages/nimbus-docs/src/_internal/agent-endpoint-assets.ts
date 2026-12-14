@@ -1756,7 +1756,7 @@ export async function bakeAgentEndpointAssets(
         getPartial,
         resolvePartialId: options.partialResolver?.resolve,
       }));
-    const coordinates = reused ? [] : componentCoordinates(expanded);
+    const coordinates = reused ? [] : componentCoordinates(expanded, entry.filePath);
     const sources = options.coordinateSources;
     if (coordinates.length > 0 && !sources) {
       throw new Error(`nimbus-docs: "${entry.collection}:${entry.id}" uses coordinate components, but no API was loaded to render them.`);

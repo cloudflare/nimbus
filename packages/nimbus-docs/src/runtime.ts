@@ -208,8 +208,8 @@ async function withPublishedMarkdownHref<T extends { markdownHref?: string }>(pa
   return rest as T;
 }
 
-async function coordinateTargetsOf(body: string | undefined) {
-  const coordinates = body ? componentCoordinates(body) : [];
+async function coordinateTargetsOf({ body, filePath }: Parameters<typeof renderEntryAsMarkdown>[0]) {
+  const coordinates = body ? componentCoordinates(body, filePath) : [];
   if (coordinates.length === 0) return undefined;
   const { loadComponentTargets } = await import("./_internal/api/coordinate-components.js");
   return loadComponentTargets(coordinates, runtimeCoordinateSources(undefined));
@@ -226,7 +226,7 @@ export async function getEntryMarkdown(
   return renderEntryAsMarkdown(entry, {
     ...options,
     citationIndex: await loadCitationIndex(),
-    coordinateTargets: options.coordinateTargets ?? (await coordinateTargetsOf(entry.body)),
+    coordinateTargets: options.coordinateTargets ?? (await coordinateTargetsOf(entry)),
   });
 }
 
@@ -615,7 +615,7 @@ export async function renderIndexedEntryMarkdown(
 ): Promise<string> {
   const apiCollections = await loadApiCollections();
   if (!apiCollections.includes(item.collection)) {
-    return getEntryMarkdown(item.entry);
+    return getEntryMarkdown(item.entry, { base: options?.base });
   }
   const { renderApiPageMarkdown } = await import("./_internal/api/markdown.js");
   const { isPreparedApiPage } = await import("./_internal/api/prepared.js");

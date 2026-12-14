@@ -29,7 +29,7 @@ import type {
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { withBase } from "../url.js";
 
-function inlineCode(value: string): string {
+export function inlineCode(value: string): string {
   // Inline code is single-line by nature; a newline would let the block parser
   // split the span and read a `#` on the next line as a heading. Other
   // whitespace is significant (regex patterns) and preserved.
@@ -84,14 +84,14 @@ function documentText(out: string[]): string {
 
 /** Collapse to one line — for prose spliced mid-line, where a newline would
  * escape to column 0 and a heading (or thematic break) could form. */
-function inlineText(text: string): string {
+export function inlineText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
 /** Link targets carry raw spec name segments (`tags/…`, `schemas/…`). Strip
  * newlines (a break would drop the tail to column 0) and percent-encode the
  * parens that would otherwise close the link early. */
-function safeHref(href: string): string {
+export function safeHref(href: string): string {
   // A bare link destination admits no space/tab/control char. Strip CR/LF (the
   // heading-forge vector — a break would drop the tail to column 0), then
   // percent-encode every remaining control char + space (covers tab), and the
@@ -104,7 +104,7 @@ function safeHref(href: string): string {
     .replace(/`/g, "%60");
 }
 
-function link(label: string, href: string, base?: string): string {
+export function link(label: string, href: string, base?: string): string {
   // Escape backslash first-class (a trailing `\` would escape the closing `]`),
   // brackets (break the label span), and backticks (an odd count opens a code
   // span whose precedence swallows the trailing `](href)`).
@@ -260,7 +260,7 @@ function unclosedFence(src: string, last: MdNode | undefined): string | undefine
 /** Spec text spliced into a line as literal text: `array<string>` would
  *  otherwise read `<string>` as an HTML tag and drop it, so Markdown's inline
  *  punctuation is escaped. */
-function plainText(text: string): string {
+export function plainText(text: string): string {
   return inlineText(text).replace(/[\\<>[\]*_`#~&]/g, "\\$&");
 }
 

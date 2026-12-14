@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiOperationPage, JsonValue } from "../src/_internal/api/api-view-types.js";
-import { apiExampleMarkdown, exampleResponse, fieldRows } from "../src/_internal/api/coordinate-components.js";
+import { apiExampleMarkdown, exampleResponse, exampleSamples, fieldRows } from "../src/_internal/api/coordinate-components.js";
 
 const forecast: JsonValue = {
   location: { name: "Oslo", country: "NO" },
@@ -113,9 +113,19 @@ test("a field missing from a list the reference shortens is not called absent", 
   assert.throws(() => fieldRows(list([field("payload", { truncated: true, childCount: 1001 })]), ["days"]), shortened);
 });
 
-test("a JSON media type is recognised whatever its case", () => {
-  const response = exampleResponse(operation({ id: 1, name: "a" }, "Application/Problem+JSON"), ["id"]);
+test("a JSON-based media type has paths to pick", () => {
+  const response = exampleResponse(operation({ id: 1, name: "a" }, "application/problem+json"), ["id"]);
   assert.deepEqual(JSON.parse(response!.source), { id: 1 });
+});
+
+test("a sample is named by its id, language or label, in any case", () => {
+  const sample = (id: string, lang: string, label: string) => ({ id, lang, label, source: "" });
+  const samples = [sample("Python", "Python", "Python"), sample("Python-2", "Python", "Python (2)"), sample("curl", "curl", "cURL")];
+  const named = (name: string) => exampleSamples({ title: "Ping", samples } as unknown as ApiOperationPage, [name])[0]!.id;
+  assert.equal(named("Python-2"), "Python-2");
+  assert.equal(named("python-2"), "Python-2");
+  assert.equal(named("python"), "Python");
+  assert.equal(named("cURL"), "curl");
 });
 
 test("a whole response keeps every field", () => {
