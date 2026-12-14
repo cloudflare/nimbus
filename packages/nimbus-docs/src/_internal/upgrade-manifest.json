@@ -1453,6 +1453,24 @@
       "verify": [
         "Switch the theme on a page with the search bar and a sidebar filter: both change colour with the page, and hovering the search bar still fades its border."
       ]
+    },
+    {
+      "id": "api-field-toggles",
+      "introducedIn": "0.20.3",
+      "mode": "optional",
+      "changeset": "field-toggles-without-javascript",
+      "summary": "Optionally make API field toggles work without JavaScript and name them for screen readers: a { 3 properties } toggle opens before the page's script loads, and is read as \"settings, 3 properties\".",
+      "affected": "Sites with the api-field-row registry component.",
+      "instructions": [
+        "No action is needed: without these files, API field toggles keep working once the page's JavaScript runs.",
+        "api-field-row is a registry component, which nimbus-docs diff doesn't cover. If it's unmodified, update it with nimbus-docs add api-field-row --overwrite.",
+        "If it's customized, take ApiFieldRow.astro, ApiUnionExplorer.astro, field-list.css and api-field-row.client.ts together: the toggle moves from a <button data-fl-toggle> on the signature line to the <details>' own <summary class=\"fl-count\">, with an aria-label of the field's name and count, and a <span class=\"fl-count-spacer\" aria-hidden=\"true\"> takes the button's place. field-list.css sets the summary over the spacer with CSS anchor positioning, and api-field-row.client.ts no longer handles the toggle. Styles or scripts that target [data-fl-toggle] or .fl-count[aria-expanded] move to .fl-expandable > .fl-count and .fl-expandable[open]."
+      ],
+      "verify": [
+        "With JavaScript turned off, clicking a closed { n properties } toggle on an operation page shows its fields.",
+        "A screen reader names each toggle after its field, such as \"settings, 3 properties\".",
+        "The toggles look as before, at the end of each field's signature line."
+      ]
     }
   ]
 }

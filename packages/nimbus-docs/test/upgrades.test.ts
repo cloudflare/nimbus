@@ -43,6 +43,7 @@ test("only universally skippable entries are optional", () => {
       "api-code-sample-before-paint",
       "api-code-sample-ids",
       "api-collections-from-config",
+      "api-field-toggles",
       "api-home",
       "api-page-layout",
       "api-page-polish",
