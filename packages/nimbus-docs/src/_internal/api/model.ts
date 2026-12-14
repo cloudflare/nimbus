@@ -110,6 +110,8 @@ export interface SecuritySchemeFacts {
   /** http scheme, e.g. `bearer` / `basic`. */
   scheme?: string;
   bearerFormat?: string;
+  displayName?: string;
+  description?: string;
 }
 
 export interface SectionFacts {

@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AstroIntegration, ShikiConfig } from "astro";
 import mdx from "@astrojs/mdx";
+import { spawn as crossSpawn } from "cross-spawn";
 import type {
   Features as SatteriFeatures,
   HastPluginInput,
@@ -313,10 +314,6 @@ import {
   stageDevSpecLeases,
   restoreBuiltSpecTransforms,
 } from "./_internal/api/spec-transform.js";
-
-const crossSpawn = createRequire(import.meta.url)(
-  "cross-spawn",
-) as typeof import("node:child_process").spawn;
 
 /**
  * Common shorthand fences that Shiki doesn't recognise out of the box.
