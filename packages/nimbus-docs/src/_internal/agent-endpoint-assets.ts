@@ -79,7 +79,9 @@ import { orderPageCollections } from "./page-collections.js";
 import { registerAgentEndpointAssetReader } from "./agent-endpoint-asset-reader.js";
 import {
   absoluteMarkdownLinks,
+  componentCoordinates,
   renderEntryAsMarkdown,
+  usesCoordinateComponents,
 } from "./transform.js";
 import {
   MCP_PAGE_INDEX_VERSION,
@@ -88,6 +90,7 @@ import {
 } from "./mcp/page-index.js";
 import type { SidebarPosition } from "./llms-order.js";
 import { toDocumentHref, toRouteKey, withBase } from "./url.js";
+import { loadComponentTargets, type CoordinateSources } from "./api/coordinate-components.js";
 import type {
   GeneratedMarkdownComponentTransform,
   GeneratedMarkdownPartialResolver,
@@ -217,6 +220,8 @@ export interface BakeAgentEndpointAssetsOptions {
   /** The remote MCP endpoint, when the site serves one; `llms.txt` names it. */
   mcpUrl?: string;
   citationIndex?: ReadonlyMap<string, string>;
+  /** The APIs coordinate components (`<ApiExample>`, …) read, for their Markdown. */
+  coordinateSources?: CoordinateSources;
   componentMap?: Record<string, GeneratedMarkdownComponentTransform>;
   partialResolver?: GeneratedMarkdownPartialResolver;
   decidePublic?: (entry: PreparedMarkdownEntry) => AgentEndpointVisibilityDecision;
@@ -1741,8 +1746,10 @@ export async function bakeAgentEndpointAssets(
     }
     const pageKey = `${entry.collection}\0${entry.id}`;
     const cached = reusable?.get(pageKey);
+    // A page that shows the API reference changes when the spec does, so its
+    // Markdown is made again rather than reused.
     const reused =
-      cached?.body === entry.body && cached.filePath === entry.filePath
+      cached?.body === entry.body && cached.filePath === entry.filePath && !usesCoordinateComponents(cached.expanded)
         ? cached
         : undefined;
     const expanded =
@@ -1752,6 +1759,11 @@ export async function bakeAgentEndpointAssets(
         getPartial,
         resolvePartialId: options.partialResolver?.resolve,
       }));
+    const coordinates = reused ? [] : componentCoordinates(expanded);
+    const sources = options.coordinateSources;
+    if (coordinates.length > 0 && !sources) {
+      throw new Error(`nimbus-docs: "${entry.collection}:${entry.id}" uses coordinate components, but no API was loaded to render them.`);
+    }
     const markdown =
       reused?.markdown ??
       absoluteMarkdownLinks(
@@ -1761,6 +1773,8 @@ export async function bakeAgentEndpointAssets(
             citationIndex: basedCitationIndex,
             componentMap: renderers,
             base,
+            coordinateTargets:
+              coordinates.length > 0 && sources ? await loadComponentTargets(coordinates, sources) : undefined,
           },
         ),
         options.site,

@@ -11,6 +11,7 @@ import { apiVersionQuery, targetUrlFields } from "./resolve-versions.js";
 import { projectMountContext } from "../project-mount-context.js";
 import {
   buildApiModel,
+  coordinateSource,
   type ApiModel,
   getApiFieldCitations,
   getApiPageProps,
@@ -28,6 +29,7 @@ import {
   type CoordinateRoute,
 } from "./coordinate-document.js";
 import { citationKey } from "./citations.js";
+import type { CoordinateSource, CoordinateSources } from "./coordinate-components.js";
 import { resolveSpecSource } from "./resolve-spec.js";
 import {
   resolveAllApiCollections,
@@ -177,6 +179,42 @@ class UnpublishedCitationMap extends Map<string, string> {
  * never holds every old version. It is published from the file preparation
  * wrote, by name and hash, without being read at all.
  */
+/** The configured APIs for coordinate components at build time, each version's
+ *  model built when a page first names it. */
+export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string): CoordinateSources {
+  const sources = new Map<string, Promise<CoordinateSource>>();
+  let targets: ResolvedApiVersion[] | undefined;
+  return async (collection, version) => {
+    targets ??= resolveAllApiCollections(api, projectMountContext(root));
+    const target = targets.find(
+      (candidate) => candidate.namespace === collection && (version === undefined ? candidate.isDefault : candidate.version === version),
+    );
+    if (!target) return undefined;
+    let source = sources.get(target.versionKey);
+    if (!source) {
+      source = resolveSpecSource(
+        {
+          collection: target.namespace,
+          spec: target.spec,
+          label: target.label,
+          mountPath: target.mountPath,
+          ...targetUrlFields(target),
+          requireOperationId: target.requireOperationId,
+          schemaPages: target.schemaPages,
+          routes: target.routes,
+          samples: target.samples,
+          extensions: target.extensions,
+        },
+        root,
+      )
+        .then(buildApiModel)
+        .then(coordinateSource);
+      sources.set(target.versionKey, source);
+    }
+    return source;
+  };
+}
+
 export async function buildCitationIndex(
   api: ApiSpec[] | undefined,
   root: string,

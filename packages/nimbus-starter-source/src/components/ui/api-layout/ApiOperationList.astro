@@ -11,15 +11,17 @@ import type { ApiOperationRef } from "@cloudflare/nimbus-docs/api";
 
 interface Props {
   operations: ApiOperationRef[];
+  /** Opens each operation in a new tab, as a guide's list does. */
+  newTab?: boolean;
 }
 
-const { operations } = Astro.props;
+const { operations, newTab = false } = Astro.props;
 ---
 
 <ul data-slot="api-operation-list" class="m-0 flex list-none flex-col gap-1 p-0">
   {operations.map((op) => (
     <li>
-      <a href={withBase(op.href, import.meta.env.BASE_URL)} data-slot="api-operation-row" class="group flex flex-col gap-1 py-2 text-inherit no-underline">
+      <a href={withBase(op.href, import.meta.env.BASE_URL)} target={newTab ? "_blank" : undefined} rel={newTab ? "noopener" : undefined} data-slot="api-operation-row" class="group flex flex-col gap-1 py-2 text-inherit no-underline">
         <div data-slot="api-operation-name" class:list={[
           "w-fit text-[0.9375rem] font-medium leading-6 text-foreground underline-offset-4 [overflow-wrap:anywhere] group-hover:underline",
           op.deprecated && "text-muted-foreground line-through",

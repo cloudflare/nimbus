@@ -164,6 +164,7 @@ import { virtualCoordinatesPlugin } from "./_internal/virtual-coordinates.js";
 import { createAuthoredCitationResolver } from "./_internal/api/authored-citations.js";
 import {
   buildCitationIndex,
+  buildCoordinateSources,
   type CoordinatesManifest,
 } from "./_internal/api/citation-index.js";
 import { ingestApiReferences } from "./_internal/api/ingest-references.js";
@@ -1696,6 +1697,7 @@ export function nimbus(
               versions: config.versions,
               ...(mcpServerForBuild ? { mcpUrl: mcpServerForBuild.endpointUrl } : {}),
               citationIndex,
+              coordinateSources: buildCoordinateSources(config.api, projectRoot),
               componentMap: options.markdown?.componentMap,
               partialResolver,
               fullDocument: servesFullDocument ?? true,

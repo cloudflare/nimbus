@@ -60,8 +60,11 @@ export const STARTER_MANIFEST = {
   registryOnlyComponents: [
     "accordion",
     "api-code-rail",
+    "api-example",
     "api-field-row",
+    "api-fields",
     "api-layout",
+    "api-operations",
     "api-sidebar",
     "api-try-it",
     "code-group",
