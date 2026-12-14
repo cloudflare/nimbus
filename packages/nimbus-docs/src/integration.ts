@@ -294,7 +294,7 @@ import {
   preparedMarkdownRootKey,
 } from "./_internal/prepared-markdown-registry.js";
 import { currentPageLoadScope } from "./_internal/page-load-scope.js";
-import { invalidateDevModules, invalidatePreparedModules, isDevContentFile, refreshDevRunners } from "./_internal/dev-invalidation.js";
+import { invalidateDevModules, invalidatePreparedModules, isDevContentFile } from "./_internal/dev-invalidation.js";
 import type {
   ApiSpecTransform,
   GeneratedMarkdownComponentTransform,
@@ -3029,7 +3029,7 @@ export function nimbus(
           await import("./_internal/markdown-processor-decorator.js");
         const { markdownSourcePlugin } =
           await import("./_internal/markdown-source-vite-plugin.js");
-        const { devContentStorePlugin } =
+        const { devContentStorePlugin, devContentImportsPlugin } =
           await import("./_internal/dev-content-store.js");
         const authoredLinkBase = astroConfig.base || "/";
         // One authored-source pipeline for `.md` (processor) and `.mdx` (Vite):
@@ -3189,6 +3189,7 @@ export function nimbus(
                     );
                 },
               },
+              ...(command === "dev" ? [devContentImportsPlugin(projectRoot)] : []),
               ...(command === "dev" &&
               (astroConfig.experimental?.collectionStorage ?? "single-file") === "single-file"
                 ? [devContentStorePlugin(path.join(projectRoot, ".astro", "data-store.json"))]
@@ -3786,21 +3787,6 @@ export function nimbus(
           res.setHeader("cache-control", "no-store");
           res.end(fs.readFileSync(file));
         });
-
-        // Astro 7.5 refreshes its data store but a runner can keep the old
-        // deferred MDX import map. Watch the generated map itself: the source
-        // add event fires before Astro has written the new imports.
-        const imports = path.join(projectRootForBuild, ".astro", "content-modules.mjs");
-        let previousImports = fs.existsSync(imports) ? fs.readFileSync(imports, "utf8") : "";
-        const refreshImports = (file: string) => {
-          if (file !== imports || !fs.existsSync(file)) return;
-          const current = fs.readFileSync(file, "utf8");
-          if (current === previousImports) return;
-          previousImports = current;
-          refreshDevRunners(server);
-        };
-        server.watcher.on("add", refreshImports);
-        server.watcher.on("change", refreshImports);
 
         // Nav caches (`getSidebar`/`getBreadcrumbs`/`getSidebarSections`) are
         // kept in dev too — rebuilding the full tree per request is too slow on

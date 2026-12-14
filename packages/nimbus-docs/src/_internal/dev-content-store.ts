@@ -4,7 +4,9 @@
  * lowest supported version does this itself.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, watchFile, unwatchFile } from "node:fs";
+import path from "node:path";
+import { refreshDevRunners } from "./dev-invalidation.js";
 import type { Plugin } from "vite";
 
 export const STORE_MODULE_ID = "\0astro:data-layer-content";
@@ -34,6 +36,27 @@ export function devContentStorePlugin(file: string): Plugin {
         if (id !== STORE_MODULE_ID || !("runner" in this.environment) || !existsSync(file)) return;
         return { code: storeModuleSource(file), map: { mappings: "" } };
       },
+    },
+  };
+}
+
+// Astro 7.5 invalidates the store directly but leaves deferred MDX imports
+// to the filesystem watcher. Vite can miss the atomic rename on Linux. Track
+// this one file independently until Astro invalidates the import map too.
+// Astro skips the write entirely when the import list is unchanged.
+export function devContentImportsPlugin(root: string): Plugin {
+  const file = path.join(root, ".astro", "content-modules.mjs");
+  let stop: (() => void) | undefined;
+  return {
+    name: "nimbus-docs:dev-content-imports",
+    configureServer(server) {
+      stop?.();
+      const refresh = () => refreshDevRunners(server);
+      watchFile(file, { interval: 250, persistent: false }, refresh);
+      stop = () => unwatchFile(file, refresh);
+    },
+    closeBundle() {
+      stop?.();
     },
   };
 }
