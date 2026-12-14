@@ -103,4 +103,11 @@ A component reads the spec as it is at build time, so a changed type, descriptio
 
 ## Mistakes fail the build
 
-An unknown coordinate, field, response path or sample name fails the build. The error suggests the nearest name, or lists what exists. Each component is a block: put it on its own line, not inside a sentence or table.
+An unknown coordinate, field, response path or sample name fails the build. Most errors suggest the nearest name, or list what exists.
+
+Two cases are checked when the page is requested instead:
+
+- A page of a hidden version that is rendered on request.
+- The names a component is given, on a site that replaces that component's Markdown renderer.
+
+Each component is a block: put it on its own line, not inside a sentence or table.

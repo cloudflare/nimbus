@@ -170,8 +170,9 @@ export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[
       return byCoordinate.length > 0 ? byCoordinate : indexes.filter((i) => rows[i]!.path === name);
     });
     if (starts.length === 0) {
-      const listed = list.total === undefined ? "" : ` The reference lists ${list.fields.length} of its ${list.total} fields.`;
-      throw new Error(`nimbus-docs: ${list.coordinate} has no field "${name}".${listed}${nearest(name, rows.map(({ path }) => path))}`);
+      const partial = list.total !== undefined || rows.some((row) => row.omitted || row.branchOmitted);
+      const missing = partial ? `lists only some of its fields, and "${name}" is not among them.` : `has no field "${name}".`;
+      throw new Error(`nimbus-docs: ${list.coordinate} ${missing}${nearest(name, rows.map(({ path }) => path))}`);
     }
     for (const start of starts) {
       const { depth } = rows[start]!;
@@ -225,18 +226,19 @@ export function omittedNotes(operation: ApiOperationPage, row: FieldRow, base: s
   return notes;
 }
 
-export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue {
-  if (Array.isArray(value)) return value.map((item) => pickJson(item, paths));
-  if (value === null || typeof value !== "object") return value;
+export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue | undefined {
+  if (Array.isArray(value)) {
+    const items = value.map((item) => pickJson(item, paths));
+    return items.some((item) => item !== undefined) ? items.map((item) => item ?? {}) : undefined;
+  }
+  if (value === null || typeof value !== "object") return undefined;
   const kept: Record<string, JsonValue> = Object.create(null);
   for (const [key, child] of Object.entries(value)) {
-    if (paths.includes(key)) kept[key] = child as JsonValue;
-    else if (child !== null && typeof child === "object") {
-      const inner = paths.filter((path) => path.startsWith(`${key}.`)).map((path) => path.slice(key.length + 1));
-      if (inner.length > 0) kept[key] = pickJson(child as JsonValue, inner);
-    }
+    const inner = paths.filter((path) => path.startsWith(`${key}.`)).map((path) => path.slice(key.length + 1));
+    const picked = paths.includes(key) ? (child as JsonValue) : pickJson(child as JsonValue, inner);
+    if (picked !== undefined) kept[key] = picked;
   }
-  return kept;
+  return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
 function* jsonPaths(value: JsonValue, prefix = ""): Generator<string> {
@@ -279,7 +281,7 @@ export function exampleResponse(operation: ApiOperationPage, pick: readonly stri
   for (const path of pick) {
     if (!known.has(path)) throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example has no "${path}".${nearest(path, known)}`);
   }
-  return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick)) };
+  return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick) ?? {}) };
 }
 
 export function exampleSamples(operation: ApiOperationPage, names: readonly string[] | undefined): ApiCodeSampleView[] {

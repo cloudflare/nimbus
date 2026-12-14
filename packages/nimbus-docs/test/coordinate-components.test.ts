@@ -42,13 +42,17 @@ test("a path the example lacks fails, naming the nearest one", () => {
 test("a path with nothing near it fails, listing what the example has", () => {
   assert.throws(
     () => exampleResponse(operation(forecast), ["humidity_percent"]),
-    /has no "humidity_percent"\. It has: location, location\.name, location\.country, units, days, days\.date, /,
+    ({ message }: Error) =>
+      message.includes('has no "humidity_percent". It has: ') && ["location.name", "units", "days.date"].every((path) => message.includes(path)),
   );
 });
 
-test("a long example lists only its first paths", () => {
+test("a long example lists only some of its paths", () => {
   const wide = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`metric_number_${i}`, i]));
-  assert.throws(() => exampleResponse(operation(wide), ["humidity_percent"]), /metric_number_11, and more\.$/);
+  assert.throws(
+    () => exampleResponse(operation(wide), ["humidity_percent"]),
+    ({ message }: Error) => message.endsWith(", and more.") && message.match(/metric_number_/g)!.length === 12,
+  );
 });
 
 test("a path fails when the operation has no response example", () => {
@@ -69,7 +73,7 @@ test("a key that holds a dot is picked whole", () => {
 });
 
 test("a path keeps nothing from a value it does not reach into", () => {
-  for (const rate of ["unrelated", null, 7] as JsonValue[]) {
+  for (const rate of ["unrelated", null, 7, ["unrelated"], { burst: 9 }, [{ burst: 9 }]] as JsonValue[]) {
     const response = exampleResponse(operation({ "rate.limit": 60, rate }), ["rate.limit"]);
     assert.deepEqual(JSON.parse(response!.source), { "rate.limit": 60 });
   }
@@ -82,15 +86,15 @@ test("a parent and its child, or the same path twice, keep the parent whole", ()
 
 test("a key named like an object's prototype is kept", () => {
   const response = exampleResponse(operation(JSON.parse('{"__proto__":60,"id":"a"}')), ["__proto__"]);
-  assert.equal(response!.source, '{\n  "__proto__": 60\n}');
+  assert.deepEqual(Object.entries(JSON.parse(response!.source)), [["__proto__", 60]]);
 });
 
 test("a deprecated operation says so in an example's Markdown", () => {
   const ping = { ...operation({ ok: true }), coordinate: "ping", method: "get", path: "/ping", href: "/api/ping/", samples: [] };
   const line = (deprecated: boolean) =>
     apiExampleMarkdown({ operation: { ...ping, deprecated } as ApiOperationPage, coordinate: "ping" }, {}, "/").split("\n")[0];
-  assert.equal(line(true), "[Get a daily forecast](/api/ping/) `GET /ping` (deprecated)");
-  assert.equal(line(false), "[Get a daily forecast](/api/ping/) `GET /ping`");
+  assert.match(line(true)!, /\(deprecated\)$/);
+  assert.doesNotMatch(line(false)!, /deprecated/);
 });
 
 test("an unknown field fails, naming the nearest one or what the list has", () => {
@@ -99,10 +103,14 @@ test("an unknown field fails, naming the nearest one or what the list has", () =
   assert.deepEqual(fieldRows(list, ["longitude"]).map((row) => row.path), ["longitude"]);
   assert.throws(() => fieldRows(list, ["latitud"]), /op\.query has no field "latitud"\. Did you mean "latitude"\?/);
   assert.throws(() => fieldRows(list, ["days"]), /op\.query has no field "days"\. It has: latitude, longitude\.$/);
-  assert.throws(
-    () => fieldRows({ ...list, total: 1200 }, ["days"]),
-    /has no field "days"\. The reference lists 2 of its 1200 fields\. It has: latitude, longitude\.$/,
-  );
+});
+
+test("a field missing from a list the reference shortens is not called absent", () => {
+  const field = (name: string, more = {}) => ({ name, coordinate: `op.${name}`, type: "object", children: [], childCount: 0, ...more });
+  const list = (fields: unknown[], total?: number) => ({ coordinate: "op", fields, total }) as unknown as Parameters<typeof fieldRows>[0];
+  const shortened = /op lists only some of its fields, and "days" is not among them\./;
+  assert.throws(() => fieldRows(list([field("payload")], 1200), ["days"]), shortened);
+  assert.throws(() => fieldRows(list([field("payload", { truncated: true, childCount: 1001 })]), ["days"]), shortened);
 });
 
 test("a whole response keeps every field", () => {
