@@ -76,6 +76,11 @@ test("an unknown version, collection, operation or field list fails with what ex
   await assert.rejects(markdown('<ApiFields coordinate="api:getForecast.cookie" />'), /has no fields at "getForecast\.cookie"\. It has: getForecast\.query/);
 });
 
+test("a list with nothing in it fails instead of rendering an empty table", async () => {
+  await assert.rejects(markdown('<ApiFields coordinate="api:getForecast" />'), /has no fields at "getForecast"\. It has: getForecast\.query, getForecast\.response\./);
+  await assert.rejects(markdown('<ApiFields coordinate="api:getForecast.query.latitude" />'), /has no fields at "getForecast\.query\.latitude"/);
+});
+
 test("an example renders its samples and the picked part of its response", async () => {
   const out = await markdown('<ApiExample coordinate="api:getForecast" response={["location.name"]} />');
   assert.match(out, /^\[Get a forecast\]\(\/docs\/[^)]*\) `GET \/forecast`$/m);
@@ -175,7 +180,8 @@ function fakeSource(operations: Record<string, object>): () => Promise<Coordinat
 }
 
 test("a field of one operation is found when another operation's id is its prefix", async () => {
-  const id = { name: "id", coordinate: "ping.query.id", type: "object", children: [], childCount: 0 };
+  const part = { name: "part", coordinate: "ping.query.id.part", type: "string", children: [], childCount: 0 };
+  const id = { name: "id", coordinate: "ping.query.id", type: "object", children: [part], childCount: 1 };
   const source = fakeSource({ ping: { parameters: [{ location: "query", fields: [id] }] }, "ping.query": {} });
   const target = await resolveComponentCoordinate("api:ping.query.id", source);
   assert.equal(target.operation.coordinate, "ping");

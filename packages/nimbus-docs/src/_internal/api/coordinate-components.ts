@@ -147,14 +147,17 @@ function rowsOf(fields: ApiFieldView[], union: ApiUnionView | undefined, at: Row
 
 const ROOT: RowContext = { prefix: "", depth: 0, options: [] };
 
+const hasFields = (list: FieldList) => list.fields.length > 0 || list.union !== undefined;
+
 export function fieldList({ operation, coordinate }: CoordinateTarget): FieldList {
-  const lists = [...fieldLists(operation)];
+  const lists = [...fieldLists(operation)].filter(hasFields);
   const list = lists.find((candidate) => candidate.coordinate === coordinate);
   if (list) return list;
   for (const { fields, union } of lists) {
     for (const { field } of rowsOf(fields, union, ROOT)) {
       if (field.coordinate !== coordinate) continue;
-      return { coordinate, fields: field.children, union: field.union, total: field.truncated ? field.childCount : undefined };
+      const nested = { coordinate, fields: field.children, union: field.union, total: field.truncated ? field.childCount : undefined };
+      if (hasFields(nested)) return nested;
     }
   }
   throw new Error(`nimbus-docs: ${operation.title} has no fields at "${coordinate}". It has: ${lists.map((l) => l.coordinate).join(", ")}.`);
