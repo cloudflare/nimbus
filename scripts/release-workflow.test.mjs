@@ -4,8 +4,10 @@
 // Wrangler config that a build wrote.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { posix } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { validateOutput } from "./deploy-config-drift.mjs";
+import { join, posix } from "node:path";
 import test from "node:test";
 import { parse } from "yaml";
 
@@ -113,26 +115,62 @@ test("verify-release holds nothing and restores no cache; release needs it and n
   }
 });
 
-test("the demo's deploy-config drift alarm passes on the adapter's output and fails when one field changes", async () => {
-  const { deployConfigDrift } = await import("./deploy-config-drift.mjs");
-  const checkedIn = JSON.parse(readFileSync(new URL("../apps/demo/wrangler.deploy.json", import.meta.url), "utf8"));
-  // What the adapter writes: the same Worker plus Wrangler's bookkeeping and empty defaults.
-  const generated = {
-    ...checkedIn,
-    configPath: "/repo/apps/demo/wrangler.jsonc",
-    userConfigPath: "/repo/apps/demo/wrangler.jsonc",
-    topLevelName: checkedIn.name,
-    definedEnvironments: [],
-    jsx_factory: "React.createElement",
-    jsx_fragment: "React.Fragment",
-    python_modules: { exclude: ["**/*.pyc"] },
-    dev: { ip: "localhost" },
-    vars: {},
-    r2_buckets: [],
-    queues: { producers: [], consumers: [] },
-  };
-  delete generated.$schema;
-  assert.deepEqual(deployConfigDrift(generated, checkedIn), []);
-  assert.deepEqual(deployConfigDrift({ ...generated, main: "worker.mjs" }, checkedIn), ["main"]);
-  assert.deepEqual(deployConfigDrift({ ...generated, build: { command: "make" } }, checkedIn), ["build"]);
-});
+for (const app of ["demo", "www"]) {
+  test(`${app} requires release settings and deploys the rehearsed output`, () => {
+    const suffix = app === "demo" ? "demo-weather" : "www";
+    const build = runs(workflow.jobs[`build-${suffix}`]).map(({ run }) => run).join("\n");
+    assert.match(build, /test -f "\$file"[\s\S]*exit 1[\s\S]*cf build --mode production[\s\S]*deploy-config-drift/);
+    const steps = runs(workflow.jobs[`deploy-${suffix}`]);
+    const dry = steps.findIndex(({ run }) => run.includes("cf deploy --prebuilt --dry-run"));
+    assert.ok(dry >= 0);
+    assert.equal(steps[dry].step.env, undefined);
+    assert.match(steps[dry].run, /deploy-config-drift/);
+    assert.ok(steps.slice(dry + 1).some(({ run }) => /cf deploy --prebuilt\n/.test(run)));
+  });
+
+  test(`${app} accepts new chunks and rejects unreviewed deployment inputs`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), "nimbus-drift-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const reviewed = new URL(`../apps/${app}/cloudflare-output/`, import.meta.url);
+    const source = join(root, "artifact");
+    cpSync(reviewed, source, { recursive: true });
+    const worker = join(source, "workers/default");
+    const bundle = join(worker, "bundle");
+    mkdirSync(bundle);
+    mkdirSync(join(worker, "assets"));
+    writeFileSync(join(worker, "assets/.headers"), "headers");
+    writeFileSync(join(bundle, "entry.mjs"), "");
+    writeFileSync(join(bundle, "a.mjs"), "");
+    const check = () => validateOutput(source, reviewed.pathname);
+    check();
+    renameSync(join(bundle, "a.mjs"), join(bundle, "b.mjs"));
+    validateOutput(source, reviewed.pathname, join(root, "restored"));
+    for (const [file, changes] of [
+      ["config.json", [{ buildContext: { mode: "test", isPreview: false } }]],
+      ["workers/default/worker.config.json", [
+        { name: "other" }, { domains: ["unknown.example"] }, { env: {} },
+        { manifest: { type: "partial", mainModule: "../entry.mjs", modules: {} } },
+        { manifest: { type: "partial", mainModule: "entry.mjs", modules: { "missing.mjs": {} } } },
+      ]],
+    ]) {
+      const path = join(source, file);
+      const original = readFileSync(path);
+      rmSync(path);
+      assert.throws(check);
+      for (const change of changes) {
+        writeFileSync(path, JSON.stringify({ ...JSON.parse(original), ...change }));
+        assert.throws(check);
+      }
+      writeFileSync(path, original);
+    }
+    for (const file of ["workers/other", "workers/default/bundle/.env", "config.extra.json"]) {
+      writeFileSync(join(source, file), "");
+      assert.throws(check);
+      rmSync(join(source, file));
+    }
+    rmSync(join(bundle, "entry.mjs"));
+    assert.throws(check);
+    symlinkSync("b.mjs", join(bundle, "entry.mjs"));
+    assert.throws(check);
+  });
+}

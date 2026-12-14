@@ -17,6 +17,7 @@ const NO_AGENT = Object.fromEntries(
 
 test("adapter install commands preserve the supported range without claiming an exact pin", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));
+  fs.writeFileSync(path.join(dir, "wrangler.jsonc"), JSON.stringify({ $schema: "node_modules/wrangler/config-schema.json", name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   fs.writeFileSync(path.join(dir, "astro.config.ts"), 'export default {\n // nimbus:adapter\n output: "static"\n};');
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ packageManager: "pnpm@9.0.0", dependencies: { astro: "7.3.1" } }));
   try {
@@ -34,6 +35,7 @@ test("adapter install commands preserve the supported range without claiming an 
 
 test("adapter no-op reports a wrangler write", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));
+  fs.writeFileSync(path.join(dir, "wrangler.jsonc"), JSON.stringify({ $schema: "node_modules/wrangler/config-schema.json", name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   fs.writeFileSync(
     path.join(dir, "astro.config.ts"),
     `import cloudflare from "@astrojs/cloudflare";
@@ -63,7 +65,7 @@ export default {
     const output = `${result.stdout}\n${result.stderr}`;
     assert.equal(result.status, 0, output);
     assert.ok(fs.existsSync(path.join(dir, "wrangler.jsonc")));
-    assert.match(output, /Wrote wrangler\.jsonc \(server\)/);
+    assert.match(output, /Updated wrangler\.jsonc for server output/);
     assert.match(output, /hand request-rendering configuration to your coding agent/);
     assert.match(output, /adapter-cloudflare --print \| claude/);
     assert.doesNotMatch(output, /Nothing to do/);
@@ -74,6 +76,7 @@ export default {
 
 test("adapter names the rendering policy it inserts", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));
+  fs.writeFileSync(path.join(dir, "wrangler.jsonc"), JSON.stringify({ $schema: "node_modules/wrangler/config-schema.json", name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   const configPath = path.join(dir, "astro.config.ts");
   fs.writeFileSync(
     configPath,
@@ -150,6 +153,7 @@ function runAdapter(files: Record<string, string>, env: Record<string, string>, 
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));
   const dir = path.join(parent, "site");
   fs.mkdirSync(dir);
+  if (adapter === "adapter-cloudflare") fs.writeFileSync(path.join(dir, "wrangler.jsonc"), "{}");
   for (const [file, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, file), body);
   try {
     const result = spawnSync(process.execPath, ["--import", TSX, CLI, "add", adapter], {
@@ -261,6 +265,7 @@ test("in an agent session, a failed install stays an error and a failed write ge
 
   // A folder the CLI can't write into: the config can't be replaced.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));
+  fs.writeFileSync(path.join(dir, "wrangler.jsonc"), JSON.stringify({ $schema: "node_modules/wrangler/config-schema.json", name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   fs.writeFileSync(path.join(dir, "astro.config.ts"), MARKED);
   fs.writeFileSync(path.join(dir, "package.json"), INSTALLED);
   fs.chmodSync(dir, 0o555);

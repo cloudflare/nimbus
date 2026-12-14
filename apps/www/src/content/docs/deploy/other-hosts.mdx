@@ -11,7 +11,7 @@ A Nimbus site builds to static files by default, so any host that serves files c
 
 ## Prerequisites
 
-- A Nimbus site. Scaffold with `--deploy other` to leave out the Cloudflare files, or delete `wrangler.jsonc` and the `deploy`, `predeploy` and `preview:cf` scripts from an existing one.
+- A Nimbus site. Scaffold with `--deploy other` to leave out the Cloudflare files, or remove the Cloudflare adapter, provider config, CLI and deployment scripts from an existing one and restore `astro build`.
 
 ## Steps
 

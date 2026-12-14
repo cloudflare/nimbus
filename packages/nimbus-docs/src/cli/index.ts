@@ -726,9 +726,10 @@ async function runAdapterInstall(
   const spinner = progress();
   const outcome = await installAdapter(adapter, {
     cwd,
-    installDeps: async (deps, at) => {
+    installDeps: async (deps, at, dev) => {
       const pm = detectPackageManager(at);
-      const { bin, args } = pmAddCommand(pm, deps);
+      const { bin, args } = pmAddCommand(pm, deps, { exact: dev || deps.includes("@astrojs/cloudflare@15.0.0") });
+      if (dev) args.push("-D");
       const display = `${bin} ${args.map(quoteForDisplay).join(" ")}`;
       spinner.start(display);
       try {

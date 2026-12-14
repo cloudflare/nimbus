@@ -45,7 +45,7 @@ To turn it off, set `agents.mcp` to `false`: `/mcp`, the card and the Copy MCP U
 
 <PackageManagers pkg="@modelcontextprotocol/inspector" type="dlx" args="--cli http://localhost:4321/mcp --transport http --method tools/list" />
 
-To try the production build, run it as the adapter does in production: `node dist/server/entry.mjs` on Node (set `HOST` and `PORT`), or `wrangler dev` on Cloudflare.
+To try the production build, run it as the adapter does in production: `node dist/server/entry.mjs` on Node (set `HOST` and `PORT`), or `npm run preview:cf` on Cloudflare.
 
 The URLs the server returns, and the Copy MCP URL action, use `site`, not the local address, so point your client at the local address yourself.
 

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+import { CF_PINS } from "./cloudflare-project.js";
 import ts from "typescript";
 
 /**
@@ -881,6 +882,14 @@ function chooseImportBinding(preferred: string, masked: string): string {
  * adapter → `noop`) and conflict-aware (missing marker / dirty output / a
  * different adapter → `error`, no write).
  */
+export const CF_ADAPTER: AdapterRecipe = {
+  ...ADAPTER_RECIPES.cloudflare,
+  installSpec: `@astrojs/cloudflare@${CF_PINS.adapter}`,
+  supportedRange: "^15.0.0",
+  adapterExpression: 'cloudflare({ prerenderEnvironment: "node", imageService: "compile" })',
+  serverWrangler: undefined,
+};
+
 export function applyAdapterToConfig(
   source: string,
   adapterId: AdapterId,
@@ -889,10 +898,11 @@ export function applyAdapterToConfig(
      * Render content collections on request: `true` for every collection, or
      * just the named ones. Defaults to Cloudflare only, for existing sites.
      */
+    cf?: "static" | "server";
     requestRendering?: boolean | { collections: readonly string[] };
   } = {},
 ): ApplyAdapterResult {
-  const recipe = ADAPTER_RECIPES[adapterId];
+  const recipe = options.cf ? CF_ADAPTER : ADAPTER_RECIPES[adapterId];
   const requestRendering = options.requestRendering ?? adapterId === "cloudflare";
   const policy =
     typeof requestRendering === "object"
@@ -1021,7 +1031,7 @@ export function applyAdapterToConfig(
 
   let next = source;
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  if (isStatic) {
+  if (isStatic && options.cf !== "static") {
     next = next.slice(0, valueStart) + '"server"' + next.slice(valueEnd);
   }
 
@@ -1045,6 +1055,8 @@ export function applyAdapterToConfig(
     next =
       next.slice(0, commaEnd) +
       `${eol}${indentMatch}adapter: ${adapterExpression},` +
+      (options.cf && objectBounds && !findPeerProperty(masked, objectBounds.start + 1, objectBounds.end, objectBounds.depth, "session")
+        ? `${eol}${indentMatch}session: false,` : "") +
       next.slice(commaEnd);
   }
 

@@ -73,14 +73,6 @@ function makeTemplate(astroConfig = STARTER_CONFIG): string {
 
 function makeCwd(): string {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-cwd-"));
-  // A wrangler the scaffold target resolves from its parent, the way a
-  // workspace hoists it: a new wrangler.jsonc takes its compatibility date
-  // from this workerd, and no test reaches the registry.
-  fs.mkdirSync(path.join(cwd, "node_modules", "wrangler"), { recursive: true });
-  fs.writeFileSync(
-    path.join(cwd, "node_modules", "wrangler", "package.json"),
-    JSON.stringify({ name: "wrangler", version: "4.150.0", dependencies: { workerd: "1.20250101.1" } }),
-  );
   return cwd;
 }
 
@@ -119,6 +111,7 @@ for (const adapter of ADAPTER_IDS) {
         "utf8",
       );
       const cliEdit = applyAdapterToConfig(STARTER_CONFIG, adapter, {
+        cf: adapter === "cloudflare" ? "server" : undefined,
         requestRendering: adapter === "cloudflare" ? true : { collections: ["docs"] },
       });
       assert.equal(cliEdit.status, "applied");
@@ -200,7 +193,7 @@ test("server scaffolds request-render docs (everything on Cloudflare); adding an
   assert.doesNotMatch(added.status === "applied" ? added.source : "", /default:\s*["']request["']/);
 });
 
-test("server + cloudflare writes a server wrangler.jsonc (nodejs_compat, no static assets.directory)", async () => {
+test("server + cloudflare writes cloudflare.config.ts (nodejs_compat, no static assets.directory)", async () => {
   const cwd = makeCwd();
   const tmpl = makeTemplate();
   try {
@@ -209,26 +202,17 @@ test("server + cloudflare writes a server wrangler.jsonc (nodejs_compat, no stat
       internals(cwd, tmpl),
     );
 
-    const wrangler = readJson(path.join(cwd, "my-docs", "wrangler.jsonc"));
-    assert.ok(wrangler.$schema, "carries a $schema");
-    assert.deepEqual(wrangler.compatibility_flags, ["nodejs_compat"]);
-    // The resolved wrangler's workerd date, not today's.
-    assert.equal(wrangler.compatibility_date, "2025-01-01");
-    assert.equal(
-      wrangler.assets?.directory,
-      undefined,
-      "the adapter derives assets.directory — the user config must not set it",
-    );
-    // "none", not "404-page": an unmatched path must reach the SSR worker
-    // instead of being intercepted with the static 404 at the assets layer.
-    assert.equal(wrangler.assets?.not_found_handling, "none");
-    assert.equal(wrangler.name, "my-docs");
+    const config = fs.readFileSync(path.join(cwd, "my-docs", "cloudflare.config.ts"), "utf8");
+    assert.match(config, /compatibilityFlags: \["nodejs_compat"\]/);
+    assert.match(config, /notFoundHandling: "none"/);
+    assert.match(config, /name: "my-docs"/);
+    assert.doesNotMatch(config, /directory/);
   } finally {
     cleanup(cwd, tmpl);
   }
 });
 
-test("server + cloudflare pins the adapter in dependencies and wrangler at the server floor", async () => {
+test("server + cloudflare pins the adapter in dependencies and cf in devDependencies", async () => {
   const cwd = makeCwd();
   const tmpl = makeTemplate();
   try {
@@ -242,13 +226,14 @@ test("server + cloudflare pins the adapter in dependencies and wrangler at the s
       pkg.dependencies?.["@astrojs/cloudflare"],
       "adapter is a runtime dependency",
     );
-    const floor =
-      ADAPTER_RECIPES.cloudflare.serverWrangler!.wranglerFloor.split("@").pop();
-    assert.equal(pkg.devDependencies?.wrangler, floor);
-    assert.equal(pkg.scripts?.deploy, "wrangler deploy");
-    assert.equal(pkg.scripts?.predeploy, "astro check && astro build");
+    assert.equal(pkg.dependencies?.["@astrojs/cloudflare"], "15.0.0");
+    assert.equal(pkg.dependencies?.astro, "7.5.1");
+    assert.equal(pkg.devDependencies?.cf, "1.1.0");
+    assert.equal(pkg.devDependencies?.wrangler, undefined);
+    assert.equal(pkg.scripts?.deploy, "cf deploy");
+    assert.equal(pkg.scripts?.predeploy, "astro check");
 
-    // wrangler pulls workerd — its build script must be declined so pnpm
+    // cf pulls workerd — its build script must be declined so pnpm
     // install doesn't trip the build-scripts gate.
     const ws = fs.readFileSync(
       path.join(cwd, "my-docs", "pnpm-workspace.yaml"),
@@ -330,7 +315,7 @@ test("server fails closed and rolls back when the config has no output to flip",
   // Marker present, but no `output` property — the marker edit must refuse.
   const tmpl = makeTemplate(
     `import { defineConfig } from "astro/config";\n` +
-      `export default defineConfig({\n  // nimbus:adapter\n});\n`,
+      `export default defineConfig({\n  // nimbus:adapter\n  output: "static",\n});\n`,
   );
   try {
     await assert.rejects(
@@ -380,7 +365,7 @@ test("prewired Cloudflare scaffolding still rejects ambiguous rendering", async 
       'import { defineConfig } from "astro/config";\nimport cloudflare from "@astrojs/cloudflare";',
     )
       .replace('  site: "https://example.com",', '  ...sharedConfig,\n  site: "https://example.com",')
-      .replace('output: "static",', 'output: "server",\n  adapter: cloudflare({ prerenderEnvironment: "node" }),'),
+      .replace('output: "static",', 'output: "server",\n  adapter: cloudflare({ prerenderEnvironment: "node", imageService: "compile" }),'),
   );
   try {
     await assert.rejects(

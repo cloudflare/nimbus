@@ -7,36 +7,119 @@ sidebar:
   label: Cloudflare
 ---
 
-The scaffolder sets every new site up for Cloudflare: a `wrangler.jsonc` that serves the built `dist/` folder with Workers Static Assets, and a `deploy` script. A static site needs no Astro adapter.
+New Cloudflare sites include a local [Cloudflare CLI](https://developers.cloudflare.com/cf/get-started/) (`cf`) and the Astro adapter. The default site serves static assets. Choose `--adapter cloudflare` for a server or `--deploy other` for another host.
 
-## Prerequisites
+Use Node 24.22.0 or a newer 24.x patch. In `astro.config.ts`, set the Nimbus `site` URL to your public address. Check the Worker name in `cloudflare.config.ts` before publishing to your Cloudflare account.
 
-- A site created with the [Quickstart](/quickstart), without `--deploy other`
-- A Cloudflare account
-
-## Steps
-
-<Steps>
-  <Step title="Set the site address">
-    In `astro.config.ts`, set `site` in the Nimbus config to the address readers will use. `nimbus-docs check` warns while it's still the placeholder.
-  </Step>
-  <Step title="Deploy">
-    <PackageManagers pkg="deploy" type="run" />
-
-    `predeploy` runs `astro check` and `astro build` first. The first run opens a browser to sign in to Cloudflare.
-  </Step>
-</Steps>
-
-## Verify
-
-Wrangler prints the site's address when it finishes:
-
-```text
-Deployed my-docs triggers (<n> sec)
-  https://my-docs.<your-subdomain>.workers.dev
+```sh
+npm run dev
+# After stopping dev, build and inspect the production site locally
+npm run preview:cf
+# When ready, check the site, build once and publish
+npm run deploy
 ```
 
-Open it: your site, as it ran locally. To check the production build before deploying, run `npm run preview:cf`, which serves it with `wrangler dev` as Cloudflare will.
+## Keep using Wrangler
+
+Wrangler remains supported. Keep your existing config, adapter, scripts and CI when updating Nimbus. Static sites can keep serving `dist/` directly. Server sites can keep adapter 14 and the generated deploy config. Use your existing `npm run build`, `npx wrangler dev` and `npx wrangler deploy --dry-run` to verify the build. Installing `cf` globally or using it for account commands leaves that setup unchanged.
+
+## Move from Wrangler to cf
+
+Start on a clean branch in the site package with dependencies installed. Record the current Worker version, domains, bindings, routes, environments, scripts and CI commands. Use your existing package manager throughout. The examples use npm.
+
+1. Check Node and the peer requirements of your installed adapters. On the stock Astro 7.4.8 starter, run `npm install --save-exact astro@7.5.1` first and commit that change separately. If another adapter blocks this upgrade, use the manual path below.
+2. Preview the conversion. With multiple configs, append `--wrangler-config <path>` to **both** commands. Review required follow-ups and repeat the preview after any prerequisite changes. A successful preview cannot guarantee a successful install.
+
+```sh
+npx cf@1.1.0 migrate --dry-run
+```
+
+3. If you accept the plan, run the conversion on the clean branch. Never force it over local edits.
+
+```sh
+npx cf@1.1.0 migrate
+```
+
+4. Review the diff, untracked files, dependencies and lockfile. Follow [Cloudflare's migration steps](https://developers.cloudflare.com/cf/wrangler/migrate/) and [configuration reference](https://developers.cloudflare.com/cf/wrangler/reference/). Preserve your name, date, custom domains, environments, routes, bindings, secret references, redirects and build hooks. Check the scripts even after a successful migration. The converter can leave `wrangler deploy` in place.
+
+### Static site
+
+For a Worker that served `./dist` with `not_found_handling: "404-page"`, keep static output. The adapter now supplies the asset directory. Replace the sample name and date with yours.
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "my-docs",
+    compatibilityDate: "2026-10-09",
+    assets: { notFoundHandling: "404-page" },
+  },
+});
+```
+
+Import `cloudflare` from `@astrojs/cloudflare` in your existing Astro config and merge these fields into `defineConfig`. Keep your integrations and any explicit session, image or rendering choices.
+
+```ts title="astro.config.ts"
+output: "static",
+adapter: cloudflare({ prerenderEnvironment: "node", imageService: "compile" }),
+session: false,
+```
+
+### Server site
+
+Keep `output: "server"` with the adapter settings above. New servers use `rendering: { default: "request" }` in Nimbus. Preserve an existing policy. Let the adapter supply the entry module and asset binding. Route missing files to the Worker.
+
+```ts title="cloudflare.config.ts"
+import { defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "my-docs",
+    compatibilityDate: "2026-10-09",
+    compatibilityFlags: ["nodejs_compat"],
+    assets: { notFoundHandling: "none" },
+  },
+});
+```
+
+### Finish either migration
+
+Merge these scripts with yours. Add `.cloudflare/` to `.gitignore`. Keep existing ignores and dependencies still needed for bundling or separate Workers.
+
+```json title="package.json"
+{
+  "scripts": {
+    "dev": "astro dev",
+    "build": "cf build",
+    "preview": "astro preview",
+    "prepreview:cf": "cf build",
+    "preview:cf": "astro preview",
+    "predeploy": "astro check",
+    "deploy": "cf deploy"
+  }
+}
+```
+
+Expect one Nimbus warning while both configs exist. Nimbus skips automatic provider edits during that time. Verify the site before changing CI.
+
+```sh
+npx @cloudflare/nimbus-docs check
+npm run build
+npx cf deploy --prebuilt --dry-run
+npm run preview:cf
+```
+
+Compare HTML, Markdown, redirects and a missing page against your last deployment. On a server, check a request-rendered page too. After a successful preview and verified release, remove only obsolete Wrangler files and dependencies.
+
+**Manual setup.** If the converter cannot preserve your Astro setup, keep the Wrangler files and install the matching versions together. Check for an existing Cloudflare Vite plugin to avoid registering it twice. Apply the matching example and verification steps above.
+
+```sh
+npm install --save-exact astro@7.5.1 @astrojs/cloudflare@15.0.0
+npm install -D --save-exact cf@1.1.0
+```
+
+**Recovery.** A failed install can leave a partial conversion. Inspect the diff before retrying. Resolve the reported items manually or restore only the conversion changes from your checkpoint, including new files and the lockfile. Reinstall from the restored lockfile. If you already published, restore the previous CI commands and roll back the Worker separately. Reverting Git leaves remote settings unchanged.
 
 ## Use your own domain
 
@@ -44,7 +127,7 @@ In the Cloudflare dashboard, add a custom domain to the Worker. Then set `site` 
 
 ## With a server
 
-[Request rendering](/reference/rendering), the [remote MCP server](/ai/remote-mcp) and [Markdown at page URLs](/ai/markdown-negotiation) need a server. Add the Cloudflare adapter:
+[Request rendering](/reference/rendering), the [remote MCP server](/ai/remote-mcp) and [Markdown at page URLs](/ai/markdown-negotiation) need a server. Enable server output on a stock Cloudflare site:
 
 <PackageManagers pkg="@cloudflare/nimbus-docs" type="exec" args="add adapter-cloudflare" />
 
@@ -53,6 +136,19 @@ The scripts stay the same: `deploy` builds and publishes the Worker. To start a 
 ## Deploy from CI
 
 The "Last updated" line and the sitemap's dates come from git history, and most CI systems clone only the latest commit. Set `fetch-depth: 0` on the checkout step in GitHub Actions, or run `git fetch --unshallow`, before the build.
+
+Build once without credentials. Transfer the whole `.cloudflare/output/v1/` directory, including hidden files, if deploying from another job. Supply `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` only to the final command.
+
+```sh
+npm ci
+npx astro check
+npx cf build --mode production
+npx cf deploy --prebuilt --dry-run
+# Authorized deployment step
+npx cf deploy --prebuilt
+```
+
+See [Cloudflare CI requirements and telemetry controls](https://developers.cloudflare.com/cf/ci/).
 
 ## Next steps
 

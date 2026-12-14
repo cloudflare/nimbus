@@ -1,58 +1,56 @@
-#!/usr/bin/env node
-/**
- * `node scripts/deploy-config-drift.mjs <generated wrangler.json> <checked-in deploy config>`
- *
- * The release deploys a Worker with a checked-in config, never the one its
- * build wrote (a build-written config is code the deploy would run). This
- * compares the two after a build and fails when the adapter's output has
- * changed, so a maintainer updates the checked-in config on purpose. It runs
- * in the untrusted build job: a drift alarm, not a security control.
- */
-import { readFileSync } from "node:fs";
-import { isDeepStrictEqual } from "node:util";
+// Deploy jobs download into a staging directory. Only validated files and
+// settings from the release checkout enter the CLI's Build Output directory.
+import assert from "node:assert/strict";
+import { copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
-// Wrangler's own bookkeeping and defaults, which say nothing about the Worker.
-const IGNORED = new Set([
-  "$schema",
-  "configPath",
-  "userConfigPath",
-  "topLevelName",
-  "definedEnvironments",
-  "jsx_factory",
-  "jsx_fragment",
-  "python_modules",
-  "dev",
-]);
+const worker = "workers/default";
+const settings = ["config.json", `${worker}/worker.config.json`];
+const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-const isEmpty = (value) =>
-  value === undefined ||
-  value === null ||
-  (Array.isArray(value) && value.length === 0) ||
-  (typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isEmpty));
-
-const meaningful = (config) =>
-  Object.fromEntries(Object.entries(config).filter(([key, value]) => !IGNORED.has(key) && !isEmpty(value)));
-
-export function deployConfigDrift(generated, checkedIn) {
-  const a = meaningful(generated);
-  const b = meaningful(checkedIn);
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
-    .filter((key) => !isDeepStrictEqual(a[key], b[key]))
-    .sort();
+export function validateOutput(source, reviewed, destination) {
+  const files = [];
+  function visit(relative) {
+    const path = join(source, relative);
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      assert.ok(["", "workers", worker, `${worker}/assets`, `${worker}/bundle`].includes(relative)
+        || relative.startsWith(`${worker}/assets/`) || relative.startsWith(`${worker}/bundle/`),
+      `Unexpected directory: ${relative}`);
+      for (const name of readdirSync(path)) {
+        assert.ok(!name.includes("\\"), `Invalid filename: ${name}`);
+        visit(relative ? `${relative}/${name}` : name);
+      }
+      return;
+    }
+    assert.ok(stat.isFile(), `Expected regular file: ${relative}`);
+    assert.ok(settings.includes(relative) || relative.startsWith(`${worker}/assets/`) ||
+      (relative.startsWith(`${worker}/bundle/`) && /\.(?:m?js|wasm)(?:\.map)?$/.test(relative)),
+    `Unexpected deploy input: ${relative}`);
+    files.push(relative);
+  }
+  visit("");
+  for (const file of settings) {
+    assert.ok(files.includes(file), `Missing ${file}`);
+    assert.deepEqual(json(join(source, file)), json(join(reviewed, file)), `Deploy settings changed in ${file}`);
+  }
+  const root = json(join(reviewed, settings[0]));
+  assert.deepEqual(root.buildContext, { isPreview: false, mode: "production" });
+  const { manifest } = json(join(reviewed, settings[1]));
+  assert.deepEqual(manifest, { type: "partial", mainModule: "entry.mjs", modules: {} });
+  assert.ok(files.includes(`${worker}/bundle/${manifest.mainModule}`), "Missing Worker entry");
+  assert.ok(files.some((file) => file.startsWith(`${worker}/assets/`)), "Missing assets");
+  if (!destination) return;
+  mkdirSync(dirname(destination), { recursive: true });
+  mkdirSync(destination);
+  for (const file of files) {
+    const target = join(destination, file);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(settings.includes(file) ? reviewed : source, file), target);
+  }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const [generatedPath, checkedInPath] = process.argv.slice(2);
-  const drift = deployConfigDrift(
-    JSON.parse(readFileSync(generatedPath, "utf8")),
-    JSON.parse(readFileSync(checkedInPath, "utf8")),
-  );
-  if (drift.length > 0) {
-    console.error(
-      `${checkedInPath} no longer matches the config the build generates (${drift.join(", ")}). ` +
-        `Compare it with ${generatedPath} and update it.`,
-    );
-    process.exit(1);
-  }
-  console.log(`${checkedInPath} matches the generated config.`);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  validateOutput(...process.argv.slice(2));
 }

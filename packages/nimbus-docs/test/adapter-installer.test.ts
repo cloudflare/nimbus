@@ -251,6 +251,7 @@ test("warns about a pre-existing vercel.json but still applies", async () => {
 test("warns about a pre-existing public/_redirects", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   mkdirSync(join(dir, "public"));
   writeFileSync(join(dir, "public", "_redirects"), "/old /new 301\n");
   const { installer } = recordingInstaller();
@@ -371,6 +372,7 @@ for (const [adapter, pkg, range] of [
   test(`rejects a declared ${adapter} range outside Nimbus compatibility`, async () => {
     const dir = scratch();
     project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
     writeFileSync(
       join(dir, "package.json"),
       JSON.stringify({
@@ -576,6 +578,7 @@ test("refuses a higher-priority Astro symlink created during installation", asyn
 test("warns about orphaned artifacts when switching adapters", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   writeFileSync(join(dir, "nimbus.json"), JSON.stringify({ version: "0.9.0" }));
   const { installer } = recordingInstaller();
 
@@ -622,6 +625,7 @@ test("brings the starter's route files in step with the request rendering it set
   const dir = scratch();
   const starter = new URL("../../nimbus-starter-source/", import.meta.url);
   project(dir, { config: readFileSync(new URL("astro.config.ts", starter), "utf8") });
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   const routes = ["[...slug].astro", "[...slug]/index.md.ts", "[...slug]/index.mdx.ts", "[...section]/llms.txt.ts", "llms.txt.ts", "llms-full.txt.ts"];
   for (const route of routes) {
     mkdirSync(join(dir, "src/pages", route, ".."), { recursive: true });
@@ -655,6 +659,7 @@ test("cloudflare on pnpm declines workerd's build script before installing", asy
   for (const dir of [own, nested, bare]) {
     mkdirSync(dir, { recursive: true });
     project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   }
   writeFileSync(join(own, "pnpm-lock.yaml"), "");
   writeFileSync(join(own, "pnpm-workspace.yaml"), "allowBuilds:\n  esbuild: true\n  workerd: set this to true or false\n");
@@ -686,6 +691,7 @@ test("cloudflare on pnpm declines workerd's build script before installing", asy
 test("cloudflare on npm leaves pnpm's settings alone", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "site", compatibility_date: "2025-01-01", assets: { directory: "./dist", not_found_handling: "404-page" } }));
   writeFileSync(join(dir, "package-lock.json"), "{}");
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: recordingInstaller().installer });
   assert.equal(res.status, "applied");

@@ -251,25 +251,26 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm --filter @nimbus/www run predeploy
-
-      # The deploy uses the checked-in apps/www/wrangler.deploy.json, never the
-      # config the build wrote; this tells a maintainer when an adapter upgrade
-      # changes what it must say. A release from before www ran as a Worker
-      # has no server output.
-      - name: Compare the deploy config
+      - name: Require reviewed Cloudflare settings at the release SHA
+        working-directory: apps/www
         run: |
-          if [ -f apps/www/dist/server/wrangler.json ]; then
-            node scripts/deploy-config-drift.mjs apps/www/dist/server/wrangler.json apps/www/wrangler.deploy.json
-            rm apps/www/dist/server/wrangler.json
-          fi
+          for file in cloudflare.config.ts cloudflare-output/config.json cloudflare-output/workers/default/worker.config.json; do
+            test -f "$file" || { echo "::error::This release predates the reviewed cf configuration ($file). Use the matching release workflow."; exit 1; }
+          done
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cloudflare/nimbus-docs build
+      - run: pnpm --filter @nimbus/www generate-registry
+      - run: pnpm --filter @nimbus/www exec astro check
+      - name: Build and verify the production Worker
+        working-directory: apps/www
+        run: |
+          pnpm exec cf build --mode production
+          node ../../scripts/deploy-config-drift.mjs .cloudflare/output/v1 cloudflare-output
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: released-www-dist
-          path: apps/www/dist
+          path: apps/www/.cloudflare/output/v1
           if-no-files-found: error
           include-hidden-files: true
           overwrite: true
@@ -296,13 +297,19 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install Wrangler
+      - name: Install deployment tools
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: released-www-dist
-          path: apps/www/dist
+          path: ${{ runner.temp }}/released-www
+
+      - name: Verify downloaded output and rehearse deployment
+        working-directory: apps/www
+        run: |
+          node ../../scripts/deploy-config-drift.mjs "$RUNNER_TEMP/released-www" cloudflare-output .cloudflare/output/v1
+          pnpm exec cf deploy --prebuilt --dry-run
 
       - name: Deploy only the current published release
         working-directory: apps/www
@@ -327,21 +334,7 @@ jobs:
               sleep 30
             done
           done
-          if [ -d dist/server ]; then
-            # The checked-in config sits where the build's would, so `main` and
-            # `assets.directory` resolve inside the download. Everything else in
-            # the server output that isn't a module, a Wasm module or a source
-            # map goes first: a tsconfig.json or .env there would configure the
-            # deploy.
-            rm -rf .wrangler
-            find dist/server -mindepth 1 \( -type l -o -type f ! -name '*.mjs' ! -name '*.js' ! -name '*.wasm' ! -name '*.map' \) -delete
-            find dist/server -mindepth 1 -type d -empty -delete
-            cp wrangler.deploy.json dist/server/wrangler.json
-            pnpm exec wrangler deploy --config dist/server/wrangler.json --tsconfig "$PWD/tsconfig.json"
-          else
-            # A release from before www ran as a Worker: static files only.
-            pnpm exec wrangler deploy
-          fi
+          pnpm exec cf deploy --prebuilt
           curl --fail --show-error --silent --retry 5 --retry-delay 3 \
             https://nimbus-docs.com/registry/registry.json | jq -e \
             --arg version "$(jq -r .version ../../packages/nimbus-docs/package.json)" \
@@ -353,7 +346,7 @@ jobs:
   # The weather demo builds against the framework at the same release commit,
   # so it never shows a Nimbus older than the one on npm. The build runs here,
   # without credentials; the deploy job uses the checked-in
-  # apps/demo/wrangler.deploy.json, never the config the build wrote.
+  # apps/demo/cloudflare-output/, never the config the build wrote.
   build-demo-weather:
     name: Build the weather demo
     needs: [build-www, deploy-www]
@@ -368,17 +361,6 @@ jobs:
           ref: ${{ needs.build-www.outputs.sha }}
           persist-credentials: false
 
-      # A redeploy can check out a release from before the demo had a checked-in
-      # deploy config; this run's own copies stand in for files it lacks.
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            scripts/deploy-config-drift.mjs
-            apps/demo/wrangler.deploy.json
-
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -386,26 +368,24 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm --filter "@nimbus/demo-weather..." build
-
-      # Tells a maintainer when an adapter upgrade changes what the deploy
-      # config must say.
-      - name: Compare the deploy config
+      - name: Require reviewed Cloudflare settings at the release SHA
+        working-directory: apps/demo
         run: |
-          for file in scripts/deploy-config-drift.mjs apps/demo/wrangler.deploy.json; do
-            [ -f "$file" ] || cp ".release-tools/$file" "$file"
+          for file in cloudflare.config.ts cloudflare-output/config.json cloudflare-output/workers/default/worker.config.json; do
+            test -f "$file" || { echo "::error::This release predates the reviewed cf configuration ($file). Use the matching release workflow."; exit 1; }
           done
-          node scripts/deploy-config-drift.mjs apps/demo/dist/server/wrangler.json apps/demo/wrangler.deploy.json
-
-      - run: rm apps/demo/dist/server/wrangler.json
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @cloudflare/nimbus-docs build
+      - name: Build and verify the production Worker
+        working-directory: apps/demo
+        run: |
+          pnpm exec cf build --mode production
+          node ../../scripts/deploy-config-drift.mjs .cloudflare/output/v1 cloudflare-output
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: released-demo-dist
-          path: apps/demo/dist
+          path: apps/demo/.cloudflare/output/v1
           if-no-files-found: error
           include-hidden-files: true
           overwrite: true
@@ -426,44 +406,25 @@ jobs:
           ref: ${{ needs.build-www.outputs.sha }}
           persist-credentials: false
 
-      # A redeploy can check out a release from before the demo had a checked-in
-      # deploy config; this run's own copies stand in for files it lacks.
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          path: .release-tools
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            scripts/deploy-config-drift.mjs
-            apps/demo/wrangler.deploy.json
-
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
 
-      - name: Install Wrangler
+      - name: Install deployment tools
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: released-demo-dist
-          path: apps/demo/dist
+          path: ${{ runner.temp }}/released-demo
 
-      # The checked-in config sits where the build's would, so `main` and
-      # `assets.directory` resolve inside the download. Everything else in the
-      # server output that isn't a module, a Wasm module or a source map goes
-      # first: a tsconfig.json or .env there would configure the deploy.
-      - name: Use the checked-in deploy config
+      - name: Verify downloaded output and rehearse deployment
         working-directory: apps/demo
         run: |
-          rm -rf .wrangler
-          find dist/server -mindepth 1 \( -type l -o -type f ! -name '*.mjs' ! -name '*.js' ! -name '*.wasm' ! -name '*.map' \) -delete
-          find dist/server -mindepth 1 -type d -empty -delete
-          config=wrangler.deploy.json
-          [ -f "$config" ] || config=../../.release-tools/apps/demo/wrangler.deploy.json
-          cp "$config" dist/server/wrangler.json
+          node ../../scripts/deploy-config-drift.mjs "$RUNNER_TEMP/released-demo" cloudflare-output .cloudflare/output/v1
+          pnpm exec cf deploy --prebuilt --dry-run
 
       - name: Deploy
         working-directory: apps/demo
@@ -532,7 +493,7 @@ jobs:
               fi
             done
           fi
-          pnpm exec wrangler deploy --config dist/server/wrangler.json --tsconfig "$PWD/tsconfig.json"
+          pnpm exec cf deploy --prebuilt
           curl --fail --show-error --silent --retry 5 --retry-delay 3 -o /dev/null https://demo.nimbus-docs.com/
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

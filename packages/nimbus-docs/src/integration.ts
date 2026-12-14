@@ -67,6 +67,7 @@ import {
   type MountWarning,
   type UnreadRoute,
 } from "./_internal/collection-routes.js";
+import { cloudflareProject } from "./_internal/cloudflare-project.js";
 import { cloudflareRequestSignalWarning, cloudflareTrailingSlashWarning } from "./_internal/cloudflare-trailing-slash.js";
 import { copyMarkdownImages } from "./_internal/markdown-images-copy.js";
 import { setMarkdownImageSlicePrefix } from "./_internal/markdown-images.js";
@@ -1689,7 +1690,7 @@ export function nimbus(
               warn: (message) => {
                 if (
                   adapterNameForBuild === "@astrojs/cloudflare" ||
-                  ["wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
+                  ["cloudflare.config.ts", "wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
                     fs.existsSync(path.join(projectRoot, file)),
                   )
                 )
@@ -3426,6 +3427,8 @@ export function nimbus(
         logger,
       }) => {
         if (building) {
+          const { warning } = cloudflareProject(projectRootForBuild);
+          if (warning) logger?.warn(warning);
           const trailingSlashWarning = cloudflareTrailingSlashWarning(projectRootForBuild, {
             output: buildOutput,
             trailingSlash: astroConfig.trailingSlash,
@@ -3481,7 +3484,9 @@ export function nimbus(
             throw new Error(`nimbus-docs: ${message}`);
           }
           if (baseline.fromVersion) {
+            const project = cloudflareProject(migrationRoot);
             const reviews = selectUpgradeEntries(baseline.fromVersion, baseline.targetVersion, {
+              wrangler: project.wrangler && !project.warning,
               api: (config.api?.length ?? 0) > 0,
             });
             const requiredReviews = reviews.filter((entry) => entry.mode !== "optional");

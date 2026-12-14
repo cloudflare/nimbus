@@ -1,3 +1,4 @@
+import { cloudflareProject } from "./cloudflare-project.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,6 +16,13 @@ export function cloudflareTrailingSlashWarning(
 ): string | null {
   if (config.output !== "static" || config.trailingSlash !== "always" || config.format !== "file") {
     return null;
+  }
+  const project = cloudflareProject(root);
+  if (project.warning) return null;
+  if (project.cf) {
+    const source = fs.readFileSync(path.join(root, "cloudflare.config.ts"), "utf8");
+    if (!source.includes('notFoundHandling: "404-page"') || source.includes("htmlHandling")) return null;
+    return 'With trailingSlash: "always" and build.format: "file", set worker.assets.htmlHandling to "force-trailing-slash" in cloudflare.config.ts to avoid redirects.';
   }
   const file = ["wrangler.jsonc", "wrangler.json"].find((name) => fs.existsSync(path.join(root, name)));
   if (!file) return null;
