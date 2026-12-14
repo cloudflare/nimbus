@@ -55,6 +55,7 @@ import {
   isPlainObject,
   itemsOf,
   orderedMediaEntries,
+  parameterDeprecated,
   primaryMediaEntry,
   typeLabel,
 } from "./schema-algebra.js";
@@ -591,7 +592,7 @@ function addParameter(
     type: typeLabel(schema),
     required: param.required ?? location === "path",
     description: asString(param.description) ?? asString(schema?.description),
-    deprecated: param.deprecated,
+    deprecated: parameterDeprecated(param),
     constraints: constraintsOf(schema),
     default: schema?.default,
     enum: schema?.enum,
