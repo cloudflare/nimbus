@@ -4,7 +4,7 @@
 // `src/content` does, in a build and in a running dev server.
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { build, dev } from "astro";
@@ -111,7 +111,10 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
         if (response.status === 200 && html.includes("Added callout")) break;
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      assert.match(html, /Added callout/, html.slice(0, 500));
+      if (!html.includes("Added callout")) {
+        const imports = await readFile(path.join(site.root, ".astro/content-modules.mjs"), "utf8");
+        assert.fail(`Missing callout. Deferred imports: ${imports}\n${html.slice(0, 500)}`);
+      }
       const aside = main(html).querySelector("aside");
       assert.equal(aside?.getAttribute("aria-label"), "Added callout", html.slice(0, 500));
       assert.equal(aside?.getAttribute("data-type"), "tip");

@@ -294,7 +294,7 @@ import {
   preparedMarkdownRootKey,
 } from "./_internal/prepared-markdown-registry.js";
 import { currentPageLoadScope } from "./_internal/page-load-scope.js";
-import { invalidateDevModules, invalidatePreparedModules, isDevContentFile } from "./_internal/dev-invalidation.js";
+import { invalidateDevModules, invalidatePreparedModules, isDevContentFile, refreshDevRunners } from "./_internal/dev-invalidation.js";
 import type {
   ApiSpecTransform,
   GeneratedMarkdownComponentTransform,
@@ -3791,19 +3791,13 @@ export function nimbus(
         // deferred MDX import map. Watch the generated map itself: the source
         // add event fires before Astro has written the new imports.
         const imports = path.join(projectRootForBuild, ".astro", "content-modules.mjs");
-        server.watcher.add(imports);
+        let previousImports = fs.existsSync(imports) ? fs.readFileSync(imports, "utf8") : "";
         const refreshImports = (file: string) => {
-          if (file !== imports) return;
-          const ids = [imports.split(path.sep).join("/"), "\0astro:content-module-imports"];
-          invalidateDevModules(server, ids);
-          for (const environment of Object.values(server.environments)) {
-            if (!("runner" in environment)) continue;
-            const { evaluatedModules } = environment.runner as import("vite/module-runner").ModuleRunner;
-            for (const id of ids) {
-              const module = evaluatedModules.getModuleById(id);
-              if (module) evaluatedModules.invalidateModule(module);
-            }
-          }
+          if (file !== imports || !fs.existsSync(file)) return;
+          const current = fs.readFileSync(file, "utf8");
+          if (current === previousImports) return;
+          previousImports = current;
+          refreshDevRunners(server);
         };
         server.watcher.on("add", refreshImports);
         server.watcher.on("change", refreshImports);
