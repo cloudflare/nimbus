@@ -379,11 +379,16 @@ export function apiOperationsMarkdown(targets: readonly CoordinateTarget[], base
 
 const STRING = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
 const STRING_LIST = new RegExp(String.raw`^\[\s*(?:(?:${STRING})\s*(?:,\s*(?:${STRING})\s*)*,?\s*)?\]$`);
+const ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\}|(.))/g;
+const ESCAPED: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", 0: "\0" };
 
 export function stringList(source: string): string[] | undefined {
   const trimmed = source.trim();
   if (!STRING_LIST.test(trimmed)) return undefined;
   return [...trimmed.matchAll(new RegExp(STRING, "g"))].map(([literal]) =>
-    JSON.parse(literal.startsWith("'") ? `"${literal.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"` : literal),
+    literal.slice(1, -1).replace(ESCAPE, (_escape, hex?: string, unit?: string, point?: string, char = "") => {
+      const code = hex ?? unit ?? point;
+      return code ? String.fromCodePoint(Number.parseInt(code, 16)) : (ESCAPED[char] ?? char);
+    }),
   );
 }

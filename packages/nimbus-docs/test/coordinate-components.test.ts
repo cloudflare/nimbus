@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiOperationPage, JsonValue } from "../src/_internal/api/api-view-types.js";
-import { apiExampleMarkdown, exampleResponse, exampleSamples, fieldRows } from "../src/_internal/api/coordinate-components.js";
+import { apiExampleMarkdown, exampleResponse, exampleSamples, fieldRows, stringList } from "../src/_internal/api/coordinate-components.js";
 
 const forecast: JsonValue = {
   location: { name: "Oslo", country: "NO" },
@@ -134,4 +134,10 @@ test("a whole response keeps every field", () => {
 
 test("no response is shown when a guide turns it off", () => {
   assert.equal(exampleResponse(operation(forecast), false), undefined);
+});
+
+test("a list of strings reads each one as JavaScript does", () => {
+  const source = String.raw`['a\"b', "it\'s", 'say "hi"', "\x41B\u{43}", 'a\\', "tab\tend", '\u{1F600}', "\q"]`;
+  assert.deepEqual(stringList(source), ['a"b', "it's", 'say "hi"', "ABC", "a\\", "tab\tend", "😀", "q"]);
+  assert.equal(stringList('["a", b]'), undefined);
 });
