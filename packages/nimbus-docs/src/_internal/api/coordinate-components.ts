@@ -229,6 +229,17 @@ export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue 
   return kept;
 }
 
+function* jsonPaths(value: JsonValue, prefix = ""): Generator<string> {
+  if (Array.isArray(value)) {
+    for (const item of value) yield* jsonPaths(item, prefix);
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      yield prefix + key;
+      yield* jsonPaths(child as JsonValue, `${prefix}${key}.`);
+    }
+  }
+}
+
 export interface ExampleResponse {
   status: string;
   lang: "json" | "text";
@@ -251,6 +262,12 @@ export function exampleResponse(operation: ApiOperationPage, pick: readonly stri
   const lang = isJson(example) ? "json" : "text";
   if (!pick) return { status: response.status, lang, source: exampleSource(example), highlightedHtml: example.highlightedHtml };
   if (!isJson(example)) throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example is ${example.mediaType}, so it has no fields to pick.`);
+  const known = new Set(jsonPaths(example.value));
+  for (const path of pick) {
+    if (known.has(path)) continue;
+    const near = suggest(path, known);
+    throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example has no "${path}".${near ? ` Did you mean "${near}"?` : ""}`);
+  }
   return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick)) };
 }
 

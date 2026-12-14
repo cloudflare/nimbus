@@ -92,6 +92,13 @@ Each page's Markdown, for readers and agents, renders the same content as text:
 - `ApiFields`: a Markdown table.
 - `ApiOperations`: a list of links.
 
+## When the spec changes
+
+A component follows the spec, so a changed type, description or default shows up on the next build.
+
+- **Removed or renamed:** a guide that names an operation, field, response path or sample the spec no longer has fails the build.
+- **Deprecated:** a deprecated field reads "deprecated" in its table row, and a deprecated operation's name is struck through.
+
 ## Mistakes fail the build
 
-An unknown coordinate, field or sample name fails the build, and says what exists. Each component is a block: put it on its own line, not inside a sentence or table.
+An unknown coordinate, field, response path or sample name fails the build, and says what exists. Each component is a block: put it on its own line, not inside a sentence or table.

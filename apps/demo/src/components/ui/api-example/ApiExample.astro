@@ -42,7 +42,7 @@ const responseHtml = response && (await highlightedResponse(response));
       <span class="nb-cr-titlewrap">
         <ApiMethodChip method={operation.method} size="md" />
         <a href={operationHref(operation, import.meta.env.BASE_URL)} target="_blank" rel="noopener" class="nb-cr-title group inline-flex items-center gap-1 no-underline">
-          <span class="truncate">{operation.title}</span>
+          <span class:list={["truncate", operation.deprecated && "text-muted-foreground line-through"]}>{operation.title}</span>
           <Icon name="ph:arrow-up-right" class="size-3 shrink-0 text-muted-foreground" />
         </a>
       </span>
