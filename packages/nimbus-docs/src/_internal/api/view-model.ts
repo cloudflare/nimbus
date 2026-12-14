@@ -371,7 +371,10 @@ function variantLink(view: ModelView, v: VariantRef): ApiVariant {
   if (v.title) out.title = v.title;
   const enumValues = jsonArrayOrOmit(v.enum);
   if (enumValues) out.enum = enumValues;
-  if (v.description) out.description = v.description;
+  if (v.description) {
+    out.description = v.description;
+    out.descriptionHtml = renderMarkdown(v.description);
+  }
   if (resolved && view.hasPage(resolved)) out.href = view.href(resolved);
   return out;
 }
@@ -601,6 +604,11 @@ function authView(view: ModelView, auth: OperationFacts["auth"]): ApiAuthView[][
       if (headerName) out.headerName = headerName;
       if (scheme?.bearerFormat) out.bearerFormat = scheme.bearerFormat;
       if (scheme?.type === "http" && typeof scheme.scheme === "string") out.httpScheme = scheme.scheme.toLowerCase();
+      if (scheme?.displayName) out.label = scheme.displayName;
+      if (scheme?.description) {
+        out.description = scheme.description;
+        out.descriptionHtml = renderMarkdown(scheme.description);
+      }
       return out;
     }),
   );
