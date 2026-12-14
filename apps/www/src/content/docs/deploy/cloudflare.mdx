@@ -27,7 +27,7 @@ Wrangler remains supported. Keep your existing config, adapter, scripts and CI w
 
 Start on a clean branch in the site package with dependencies installed. Record the current Worker version, domains, bindings, routes, environments, scripts and CI commands. Use your existing package manager throughout. The examples use npm.
 
-1. Check Node and the peer requirements of your installed adapters. On the stock Astro 7.4.8 starter, run `npm install --save-exact astro@7.5.1` first and commit that change separately. If another adapter blocks this upgrade, use the manual path below.
+1. Check Node and the peer requirements of your installed adapters. On the stock Astro 7.4.8 starter, run `npm install --save-exact astro@7.5.1` first and commit that change separately. If another adapter blocks this upgrade, follow the [manual setup steps](#check-the-dependencies).
 2. Preview the conversion. With multiple configs, append `--wrangler-config <path>` to **both** commands. Review required follow-ups and repeat the preview after any prerequisite changes. A successful preview cannot guarantee a successful install.
 
 ```sh
@@ -40,7 +40,16 @@ npx cf@1.1.0 migrate --dry-run
 npx cf@1.1.0 migrate
 ```
 
-4. Review the diff, untracked files, dependencies and lockfile. Follow [Cloudflare's migration steps](https://developers.cloudflare.com/cf/wrangler/migrate/) and [configuration reference](https://developers.cloudflare.com/cf/wrangler/reference/). Preserve your name, date, custom domains, environments, routes, bindings, secret references, redirects and build hooks. Check the scripts and dependencies even after a successful migration. The converter can leave `wrangler deploy` in place or skip the Astro adapter. If the adapter is missing or still on version 14, run the [manual setup commands](#finish-either-migration) before editing the Astro config. If the converter creates a `wrangler.config.ts` helper, check whether `cloudflare.config.ts` imports it before removing any files.
+4. Review the diff, untracked files, dependencies and lockfile. Follow [Cloudflare's migration steps](https://developers.cloudflare.com/cf/wrangler/migrate/) and [configuration reference](https://developers.cloudflare.com/cf/wrangler/reference/). Preserve your name, date, custom domains, environments, routes, bindings, secret references, redirects and build hooks. Check the scripts and dependencies even after a successful migration. The converter can leave `wrangler deploy` in place or skip the Astro adapter. If the converter creates a `wrangler.config.ts` helper, check whether `cloudflare.config.ts` imports it before removing any files.
+
+### Check the dependencies
+
+If the converter skipped the Astro adapter, left version 14 in place or could not preserve your Astro setup, keep the Wrangler files and install these versions together. Check for an existing Cloudflare Vite plugin to avoid registering it twice. Then follow the static or server example and finish the migration.
+
+```sh
+npm install --save-exact astro@7.5.1 @astrojs/cloudflare@15.0.0
+npm install -D --save-exact cf@1.1.0
+```
 
 ### Static site
 
@@ -112,13 +121,6 @@ npm run preview:cf
 
 Compare HTML, Markdown, redirects and a missing page against your last deployment. On a server, check a request-rendered page too. After a successful preview and verified release, remove only obsolete Wrangler files and dependencies.
 
-**Manual setup.** If the converter cannot preserve your Astro setup, keep the Wrangler files and install the matching versions together. Check for an existing Cloudflare Vite plugin to avoid registering it twice. Apply the matching example and verification steps above.
-
-```sh
-npm install --save-exact astro@7.5.1 @astrojs/cloudflare@15.0.0
-npm install -D --save-exact cf@1.1.0
-```
-
 **Recovery.** A failed install can leave a partial conversion. Inspect the diff before retrying. Resolve the reported items manually or restore only the conversion changes from your checkpoint, including new files and the lockfile. Reinstall from the restored lockfile. If you already published, restore the previous CI commands and roll back the Worker separately. Reverting Git leaves remote settings unchanged.
 
 ## Use your own domain
@@ -131,7 +133,7 @@ In the Cloudflare dashboard, add a custom domain to the Worker. Then set `site` 
 
 <PackageManagers pkg="@cloudflare/nimbus-docs" type="exec" args="add adapter-cloudflare" />
 
-The scripts stay the same: `deploy` builds and publishes the Worker. To start a new site with a server, pass `--adapter cloudflare` to the scaffolder.
+On a stock site, the command updates the route files and sets every collection to render on request. It preserves an explicit Nimbus rendering policy. Review the diff before deploying. The scripts stay the same and `deploy` builds and publishes the Worker. To start a new site with a server, pass `--adapter cloudflare` to the scaffolder.
 
 ## Deploy from CI
 
