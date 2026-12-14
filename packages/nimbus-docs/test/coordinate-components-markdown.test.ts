@@ -106,8 +106,20 @@ test("spec text cannot start a heading or break a table row", async () => {
 
 test("an escaped pipe stays escaped, and each value stays distinct", async () => {
   const mode = rows(await markdown('<ApiFields coordinate="api:getForecast.query" fields={["mode"]} />'))[0]!;
-  assert.ok(mode.endsWith(" | Fast\\|slow, already escaped. One of `a  b`, `a b`, `a\\|b`, a\\\\\\|b. |"), mode);
+  assert.ok(mode.endsWith(' | Fast\\|slow, already escaped. One of `a  b`, `a b`, `a\\|b`, `"a\\\\\\u007cb"`. |'), mode);
   assert.equal(mode.split(/(?<!\\)\|/).length, 5);
+});
+
+test("values that hold an escaped pipe keep their boundaries and spacing", () => {
+  const row = (values: unknown[], fallback?: unknown) => {
+    const field = { name: "id", coordinate: "op.query.id", type: "string", children: [], childCount: 0, enum: values, default: fallback };
+    const operation = { title: "Op", coordinate: "op", href: "/api/op/", parameters: [{ location: "query", fields: [field] }], body: [], responses: [] };
+    return rows(apiFieldsMarkdown({ operation: operation as unknown as ApiOperationPage, coordinate: "op.query" }, undefined, "/"))[0]!;
+  };
+  assert.notEqual(row(["a\\|b, c\\|d"]), row(["a\\|b", "c\\|d"]));
+  assert.notEqual(row(["a  b\\|c"]), row(["a b\\|c"]));
+  assert.match(row(["x"], "a  b\\|c"), /Default `"a  b\\\\\\u007cc"`\./);
+  assert.equal(row(["a\\|b", "c\\|d"]).split(/(?<!\\)\|/).length, 5);
 });
 
 test("a long run of backslashes in a description renders quickly", async () => {

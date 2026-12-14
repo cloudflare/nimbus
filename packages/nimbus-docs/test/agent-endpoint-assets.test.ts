@@ -38,6 +38,7 @@ import {
   removeAgentEndpointAssets,
   stageAgentEndpointAssets,
 } from "../src/_internal/agent-endpoint-assets.ts";
+import { buildCoordinateSources } from "../src/_internal/api/citation-index.ts";
 import { collectionUrlsKey } from "../src/_internal/collection-mount.ts";
 import { renderApiPageMarkdown } from "../src/_internal/api/markdown.ts";
 import { fromMarkdown } from "mdast-util-from-markdown";
@@ -2051,4 +2052,31 @@ test("nested sections: an API mounted at the root lists each operation in its ta
   );
   const body = (await readLlmsEndpointPayload(projectRoot, { scope: "section", surface: "index", section: "tags/user-management" })).body;
   assert.match(body, /\[User management\][\s\S]*\[Create user\]\(https:\/\/example\.test\/users\/create\/index\.md\)[\s\S]*\[List users\]/);
+});
+
+test("a coordinate component's failure names the page that used it", async () => {
+  const projectRoot = await root();
+  commit(projectRoot, "docs", [
+    {
+      id: "guide",
+      filePath: "src/content/docs/guide.mdx",
+      body: '<ApiFields coordinate="api:getForecast.query" fields={["latitud"]} />',
+      data: { title: "Guide" },
+    },
+  ]);
+  const options = {
+    root: projectRoot,
+    base: "/docs",
+    site: "https://example.test",
+    title: "Test",
+    coordinateSources: buildCoordinateSources(
+      [{ collection: "api", spec: path.resolve(import.meta.dirname, "fixtures/api/guide-components/v2.yaml") }],
+      import.meta.dirname,
+    ),
+  };
+  configure(projectRoot, options);
+  await assert.rejects(
+    bakeAgentEndpointAssets(options),
+    /getForecast\.query has no field "latitud"\. Did you mean "latitude"\? Used in src\/content\/docs\/guide\.mdx\.$/,
+  );
 });

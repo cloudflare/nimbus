@@ -325,7 +325,8 @@ function fence(lang: string, body: string): string {
 }
 
 const cell = (text: string) => text.replace(/\\+\|?|\|/g, (run) => (run.endsWith("|") && run.length % 2 === 1 ? `${run.slice(0, -1)}\\|` : run));
-const cellCode = (value: string) => (/\\\|/.test(value) ? plainText(value) : inlineCode(value));
+const cellJson = (json: string) => inlineCode(/\\\|/.test(json) ? json.replace(/\|/g, "\\u007c") : json);
+const cellCode = (value: string) => (/\\\|/.test(value) ? cellJson(JSON.stringify(value)) : inlineCode(value));
 const lineStart = (text: string) => text.replace(/^(?:[-+]|\d+[.)])(?=\s|$)/, (marker) => `${marker.slice(0, -1)}\\${marker.slice(-1)}`);
 const request = (operation: ApiOperationPage) => inlineCode(`${operation.method.toUpperCase()} ${operation.path}`);
 const operationLink = (operation: ApiOperationPage, base: string) =>
@@ -363,8 +364,9 @@ function fieldRowMarkdown(target: CoordinateTarget, row: FieldRow, base: string)
   const { field, path } = row;
   const href = fieldHref(target.operation, row, base);
   const notes = [inlineText(field.description ?? "")];
-  if (field.enum) notes.push(`One of ${field.enum.map((value) => cellCode(enumValue(value))).join(", ")}.`);
-  if (field.default !== undefined) notes.push(`Default ${cellCode(JSON.stringify(field.default))}.`);
+  const value = (item: unknown) => (typeof item === "string" ? cellCode(item) : cellJson(JSON.stringify(item)));
+  if (field.enum) notes.push(`One of ${field.enum.map(value).join(", ")}.`);
+  if (field.default !== undefined) notes.push(`Default ${cellJson(JSON.stringify(field.default))}.`);
   for (const more of omittedNotes(target.operation, row, base)) notes.push(`${link(more.text, more.href)}.`);
   const type = [cellCode(fieldType(field)), field.required && "required", field.deprecated && "deprecated"].filter(Boolean).join(", ");
   return `| ${cell(`[${cellCode(path)}](${safeHref(href)})`)} | ${cell(type)} | ${cell(notes.filter(Boolean).join(" "))} |`;
