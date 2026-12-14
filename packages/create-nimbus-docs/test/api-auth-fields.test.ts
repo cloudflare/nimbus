@@ -56,3 +56,23 @@ test("a scheme with no example or scopes has no description", async () => {
   assert.equal(key!.type, "API key in query");
   assert.equal(key!.descriptionHtml, undefined);
 });
+
+test("a scheme with a display name and description shows both, anchored by its key", async () => {
+  const [token] = await fields(
+    {
+      api_token: {
+        type: "http",
+        scheme: "bearer",
+        "x-displayName": "API Token",
+        description: "The preferred way. [Create one](https://example.com/tokens).",
+      },
+    },
+    [{ api_token: [] }],
+  );
+  assert.equal(token!.name, "API Token");
+  assert.match(token!.anchor ?? "", /api_token/);
+  assert.deepEqual(codes(token!.descriptionHtml), ["Authorization: Bearer <token>"]);
+  const link = JSDOM.fragment(token!.descriptionHtml ?? "").querySelector("a");
+  assert.equal(link?.getAttribute("href"), "https://example.com/tokens");
+  assert.equal(link?.textContent, "Create one");
+});

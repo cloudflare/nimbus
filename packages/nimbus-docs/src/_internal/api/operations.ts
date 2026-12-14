@@ -55,6 +55,7 @@ import {
   isPlainObject,
   itemsOf,
   orderedMediaEntries,
+  parameterDeprecated,
   primaryMediaEntry,
   typeLabel,
 } from "./schema-algebra.js";
@@ -591,12 +592,13 @@ function addParameter(
     type: typeLabel(schema),
     required: param.required ?? location === "path",
     description: asString(param.description) ?? asString(schema?.description),
-    deprecated: param.deprecated,
+    deprecated: parameterDeprecated(param),
     constraints: constraintsOf(schema),
     default: schema?.default,
     enum: schema?.enum,
     example: parameterExample(param),
   };
+  if (param.name.includes(".")) facts.name = param.name;
   const rawSchema = ctx.resolver.rawParameterSchema(rawOp?.parameters, rawSharedParams, param.name, location);
   const union = schema
     ? ctx.resolver.unionPreferRaw(rawSchema, schema, itemsOf(schema), coord)
