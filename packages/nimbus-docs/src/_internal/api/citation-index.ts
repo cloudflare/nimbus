@@ -177,9 +177,33 @@ function coordinateSource(model: ApiModel): CoordinateSource {
   };
 }
 
-export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string): CoordinateSources {
+export function buildCoordinateSources(
+  api: ApiSpec[] | undefined,
+  root: string,
+  prepared?: (target: ResolvedApiVersion) => Promise<CoordinateSource | undefined>,
+): CoordinateSources {
   const sources = new Map<string, Promise<CoordinateSource>>();
   let targets: ResolvedApiVersion[] | undefined;
+  const parsed = async (target: ResolvedApiVersion) =>
+    coordinateSource(
+      await buildApiModel(
+        await resolveSpecSource(
+          {
+            collection: target.namespace,
+            spec: target.spec,
+            label: target.label,
+            mountPath: target.mountPath,
+            ...targetUrlFields(target),
+            requireOperationId: target.requireOperationId,
+            schemaPages: target.schemaPages,
+            routes: target.routes,
+            samples: target.samples,
+            extensions: target.extensions,
+          },
+          root,
+        ),
+      ),
+    );
   return async (collection, version) => {
     targets ??= resolveAllApiCollections(api, projectMountContext(root));
     const target = targets.find(
@@ -188,23 +212,7 @@ export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string)
     if (!target) return undefined;
     let source = sources.get(target.versionKey);
     if (!source) {
-      source = resolveSpecSource(
-        {
-          collection: target.namespace,
-          spec: target.spec,
-          label: target.label,
-          mountPath: target.mountPath,
-          ...targetUrlFields(target),
-          requireOperationId: target.requireOperationId,
-          schemaPages: target.schemaPages,
-          routes: target.routes,
-          samples: target.samples,
-          extensions: target.extensions,
-        },
-        root,
-      )
-        .then(buildApiModel)
-        .then(coordinateSource);
+      source = (async () => (await prepared?.(target)) ?? parsed(target))();
       sources.set(target.versionKey, source);
     }
     return source;

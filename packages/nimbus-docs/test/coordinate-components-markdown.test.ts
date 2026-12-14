@@ -44,6 +44,17 @@ test("fields render as a table from the default version, under the site's base",
   assert.match(units!, /\| `string`, deprecated \| One of `metric`, `imperial`\. Default `"metric"`\. \|$/);
 });
 
+test("a prepared version is read as prepared, without its spec", async () => {
+  const prepared: CoordinateSource = { coordinates: new Set(["op"]), operation: async () => undefined };
+  const read = buildCoordinateSources(
+    [{ collection: "big", spec: "./missing.yaml" }, api[0]!],
+    root,
+    async (target) => (target.namespace === "big" ? prepared : undefined),
+  );
+  assert.equal(await read("big", undefined), prepared);
+  assert.ok((await read("api", undefined))!.coordinates.has("getForecast"));
+});
+
 test("a named version's fields come from that version", async () => {
   const out = await markdown('<ApiFields coordinate="api@v1:getForecast.query" />');
   assert.equal(rows(out).length, 1);

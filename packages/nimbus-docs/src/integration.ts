@@ -1697,7 +1697,24 @@ export function nimbus(
               versions: config.versions,
               ...(mcpServerForBuild ? { mcpUrl: mcpServerForBuild.endpointUrl } : {}),
               citationIndex,
-              coordinateSources: buildCoordinateSources(config.api, projectRoot),
+              coordinateSources: buildCoordinateSources(config.api, projectRoot, async (target) => {
+                if (!pageAssetsBuild.getApiPageAssetManifest(projectRoot)[target.namespace]?.[target.version ?? ""]) return undefined;
+                const index = await pageAssetsBuild.readApiAssetIndexForBuild(projectRoot, target.namespace, target.version);
+                const { resolveApiAssetLinks } = await import("./_internal/api/page-assets-links.js");
+                return {
+                  coordinates: new Set(index.byId.keys()),
+                  async operation(coordinate) {
+                    const row = index.byId.get(coordinate);
+                    if (!row) return undefined;
+                    const page = resolveApiAssetLinks(
+                      await pageAssetsBuild.readApiAssetPageForBuild(projectRoot, row),
+                      target,
+                      index,
+                    ) as import("./api/index.js").ApiPageProps;
+                    return page.kind === "operation" ? page : undefined;
+                  },
+                };
+              }),
               componentMap: options.markdown?.componentMap,
               partialResolver,
               fullDocument: servesFullDocument ?? true,
