@@ -168,19 +168,6 @@ class UnpublishedCitationMap extends Map<string, string> {
   }
 }
 
-/**
- * Build the citation index, the published index and each published version's
- * document, for every declared collection and version. Reuses `buildApiModel`'s
- * content-addressed cache, so a spec parsed here is not re-parsed by the render
- * path.
- *
- * A prepared version that isn't the default is read on demand: its document is
- * read when a citation first names it and one is kept at a time, so a build
- * never holds every old version. It is published from the file preparation
- * wrote, by name and hash, without being read at all.
- */
-/** The configured APIs for coordinate components at build time, each version's
- *  model built when a page first names it. */
 export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string): CoordinateSources {
   const sources = new Map<string, Promise<CoordinateSource>>();
   let targets: ResolvedApiVersion[] | undefined;
@@ -215,6 +202,17 @@ export function buildCoordinateSources(api: ApiSpec[] | undefined, root: string)
   };
 }
 
+/**
+ * Build the citation index, the published index and each published version's
+ * document, for every declared collection and version. Reuses `buildApiModel`'s
+ * content-addressed cache, so a spec parsed here is not re-parsed by the render
+ * path.
+ *
+ * A prepared version that isn't the default is read on demand: its document is
+ * read when a citation first names it and one is kept at a time, so a build
+ * never holds every old version. It is published from the file preparation
+ * wrote, by name and hash, without being read at all.
+ */
 export async function buildCitationIndex(
   api: ApiSpec[] | undefined,
   root: string,

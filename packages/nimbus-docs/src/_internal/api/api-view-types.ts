@@ -331,7 +331,6 @@ export interface ApiVariant {
    * Absent when the variant carries `union`.
    */
   fields?: ApiFieldView[];
-  /** Set only when `fields` hit `FIELD_INLINE_CEILING` (see `ApiParamGroup`). */
   fieldsTruncated?: { total: number };
   /** The variant's own union, when the branch is itself a `oneOf`/`anyOf`.
    *  Inline branches nest as deep as the spec goes; a named union opens one

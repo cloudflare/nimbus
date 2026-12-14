@@ -1,12 +1,3 @@
-/**
- * Components that show part of the API reference inside a page, each named by
- * a coordinate: an operation (`api:getDailyForecast`, `api@v1:getForecast`),
- * or a field list on its page (`api:getDailyForecast.query`,
- * `api:getDailyForecast.response.200.days`). The page renders them from the
- * operation; the page's Markdown spells them out in full from the same
- * operation, so an agent reads what a person sees, with nothing scrolled away.
- */
-
 import type {
   ApiCodeSampleView,
   ApiExampleView,
@@ -26,9 +17,6 @@ export type CoordinateComponent = (typeof COORDINATE_COMPONENTS)[number];
 export const isCoordinateComponent = (name: string | null): name is CoordinateComponent =>
   (COORDINATE_COMPONENTS as readonly (string | null)[]).includes(name);
 
-// ── Resolving ───────────────────────────────────────────────────────────────
-
-/** One API version's pages, as coordinate components resolve against them. */
 export interface CoordinateSource {
   coordinates: ReadonlySet<string>;
   operation(coordinate: string): Promise<ApiOperationPage | undefined>;
@@ -36,10 +24,8 @@ export interface CoordinateSource {
 
 export type CoordinateSources = (collection: string, version: string | undefined) => Promise<CoordinateSource | undefined>;
 
-/** What a component coordinate names: an operation, and a coordinate on its page. */
 export interface CoordinateTarget {
   operation: ApiOperationPage;
-  /** The operation's own coordinate, or one of a field list on its page. */
   coordinate: string;
 }
 
@@ -53,8 +39,6 @@ export async function resolveComponentCoordinate(value: string, sources: Coordin
   if (!source) {
     throw new Error(`nimbus-docs: "${value}" names no API: there is no collection "${collection}"${version ? ` with version "${version}"` : ""}.`);
   }
-  // A page coordinate is opaque and may hold dots, so the page is the longest
-  // prefix that is one; what follows is a coordinate on that page.
   for (let end = coordinate.length; end > 0; end = coordinate.lastIndexOf(".", end - 1)) {
     const page = coordinate.slice(0, end);
     if (!source.coordinates.has(page)) continue;
@@ -68,7 +52,6 @@ export async function resolveComponentCoordinate(value: string, sources: Coordin
   throw new Error(`nimbus-docs: "${value}" names no operation.${near ? ` Did you mean "${collection}${version ? `@${version}` : ""}:${near}"?` : ""}`);
 }
 
-/** The operation a target names, for a component that shows an operation, not a field list. */
 export function operationOf({ operation, coordinate }: CoordinateTarget): ApiOperationPage {
   if (coordinate !== operation.coordinate) {
     throw new Error(`nimbus-docs: "${coordinate}" names fields of ${operation.title}; name the operation itself, "${operation.coordinate}".`);
@@ -76,21 +59,15 @@ export function operationOf({ operation, coordinate }: CoordinateTarget): ApiOpe
   return operation;
 }
 
-/** What each coordinate names, by coordinate as written. */
 export async function loadComponentTargets(values: readonly string[], sources: CoordinateSources): Promise<Map<string, CoordinateTarget>> {
   const targets = await Promise.all(values.map((value) => resolveComponentCoordinate(value, sources)));
   return new Map(values.map((value, i) => [value, targets[i]!]));
 }
 
-// ── Fields ──────────────────────────────────────────────────────────────────
-
-/** A field list on an operation's page: a parameter group, the request body,
- *  a response, or an object field's children. */
 interface FieldList {
   coordinate: string;
   fields: ApiFieldView[];
   union?: ApiUnionView;
-  /** How many fields the reference has, where it lists fewer. */
   total?: number;
 }
 
@@ -104,25 +81,16 @@ function* fieldLists(operation: ApiOperationPage): Generator<FieldList> {
   }
 }
 
-/** A table row: a field, its name relative to the list, and the schema page
- *  that describes it when it's a union branch's. */
 export interface FieldRow {
   field: ApiFieldView;
   path: string;
-  /** How deep the field is below the list: its rows follow it, deeper. */
   depth: number;
   owner?: string;
-  /** The union options the field belongs to, outermost first: it is there
-   *  only when the value takes each of them. */
   options: FieldOption[];
-  /** How many of the field's own fields the reference leaves out. */
   omitted?: number;
-  /** On a union branch's last row: the fields left out of each branch that
-   *  ends there, innermost first. */
   branchOmitted?: { count: number; label: string; href?: string }[];
 }
 
-/** A union option: its name, and the discriminator value that selects it. */
 export interface FieldOption {
   label: string;
   when?: { property: string; value: string };
@@ -135,7 +103,6 @@ interface RowContext {
   options: FieldOption[];
 }
 
-/** Every field under a list, depth first. */
 function rowsOf(fields: ApiFieldView[], union: ApiUnionView | undefined, at: RowContext): FieldRow[] {
   const rows: FieldRow[] = [];
   for (const field of fields) {
@@ -144,7 +111,6 @@ function rowsOf(fields: ApiFieldView[], union: ApiUnionView | undefined, at: Row
     if (field.truncated) row.omitted = field.childCount - field.children.length;
     rows.push(row, ...rowsOf(field.children, field.union, { ...at, prefix: `${path}.`, depth: at.depth + 1 }));
   }
-  // A union's options follow its own fields: mapped options first, as the explorer lists them.
   const entries = union ? [...(union.mapping ?? []), ...union.variants.map((variant) => ({ variant, value: undefined }))] : [];
   for (const { variant, value } of entries) {
     const label = variant.title ?? variant.label;
@@ -165,7 +131,6 @@ function rowsOf(fields: ApiFieldView[], union: ApiUnionView | undefined, at: Row
 
 const ROOT: RowContext = { prefix: "", depth: 0, options: [] };
 
-/** The field list a target names. */
 export function fieldList({ operation, coordinate }: CoordinateTarget): FieldList {
   const lists = [...fieldLists(operation)];
   const list = lists.find((candidate) => candidate.coordinate === coordinate);
@@ -179,9 +144,6 @@ export function fieldList({ operation, coordinate }: CoordinateTarget): FieldLis
   throw new Error(`nimbus-docs: ${operation.title} has no fields at "${coordinate}". It has: ${lists.map((l) => l.coordinate).join(", ")}.`);
 }
 
-/** A list's fields and everything beneath them, in reading order; with
- *  `names`, only those fields and what is beneath them. A name is a field's
- *  coordinate below the list, else its dotted path. */
 export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[] {
   const rows = rowsOf(list.fields, list.union, ROOT);
   if (!names) return rows;
@@ -191,7 +153,6 @@ export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[
     if (indexes) indexes.push(i);
     else groups.set(row.options, [i]);
   });
-  // A name picks its field in every union option that has it, with the rows beneath.
   const picked = new Map<number, number>();
   names.forEach((name, order) => {
     const starts = [...groups.values()].flatMap((indexes) => {
@@ -209,25 +170,19 @@ export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[
       }
     }
   });
-  // Each option's rows stay together, in the order named.
   const group = new Map([...groups.keys()].map((options, i) => [options, i]));
   return [...picked]
     .sort(([a, x], [b, y]) => group.get(rows[a]!.options)! - group.get(rows[b]!.options)! || x - y || a - b)
     .map(([i]) => rows[i]!);
 }
 
-/** Where an operation is described. */
 export const operationHref = (operation: ApiOperationPage, base: string) => withBase(operation.href, base);
 
-/** Where a row's field is described: its anchor on the operation's page, else
- *  the schema page that owns it, else the operation's page. */
 export function fieldHref(operation: ApiOperationPage, { field, owner }: FieldRow, base: string): string {
   if (field.anchor) return withBase(`${operation.href}#${field.anchor}`, base);
   return withBase(owner ?? field.link?.href ?? field.typeRef?.href ?? operation.href, base);
 }
 
-/** Rows in runs that share their union options: the list's own fields, then
- *  each option's, so a table can name an option once. */
 export function optionGroups(rows: readonly FieldRow[]): { options: FieldOption[]; rows: FieldRow[] }[] {
   const groups: { options: FieldOption[]; rows: FieldRow[] }[] = [];
   for (const row of rows) {
@@ -238,19 +193,16 @@ export function optionGroups(rows: readonly FieldRow[]): { options: FieldOption[
   return groups;
 }
 
-/** A field's type as the reference reads it: `string or null`. */
 export function fieldType(field: ApiFieldView): string {
   return field.nullable && !/\bnull\b/.test(field.type) ? `${field.type} or null` : field.type;
 }
 
-/** An enum value: a string bare, as the reference shows it; anything else as JSON. */
 export function enumValue(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 const moreFields = (count: number) => `${count} more field${count === 1 ? "" : "s"}`;
 
-/** A row's notes of the fields the reference leaves out after it, and where they are. */
 export function omittedNotes(operation: ApiOperationPage, row: FieldRow, base: string): { text: string; href: string }[] {
   const notes = [];
   if (row.omitted) notes.push({ text: moreFields(row.omitted), href: fieldHref(operation, row, base) });
@@ -263,9 +215,6 @@ export function omittedNotes(operation: ApiOperationPage, row: FieldRow, base: s
   return notes;
 }
 
-// ── Examples ────────────────────────────────────────────────────────────────
-
-/** Only the named paths of a JSON value; in an array, of each item. */
 export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue {
   if (Array.isArray(value)) return value.map((item) => pickJson(item, paths));
   if (value === null || typeof value !== "object") return value;
@@ -280,8 +229,6 @@ export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue 
   return kept;
 }
 
-/** A response example as a component shows it. `highlightedHtml` is the
- *  reference's own, present when the example is shown whole. */
 export interface ExampleResponse {
   status: string;
   lang: "json" | "text";
@@ -295,8 +242,6 @@ function exampleSource(example: ApiExampleView, value = example.value): string {
   return typeof value === "string" && !isJson(example) ? value : JSON.stringify(value, null, 2);
 }
 
-/** The response an example shows: the first success with an example, whole or
- *  only the named paths of it, or none (`false`). */
 export function exampleResponse(operation: ApiOperationPage, pick: readonly string[] | false | undefined): ExampleResponse | undefined {
   if (pick === false) return undefined;
   const withExample = operation.responses.filter((response) => response.example);
@@ -309,8 +254,6 @@ export function exampleResponse(operation: ApiOperationPage, pick: readonly stri
   return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick)) };
 }
 
-/** The samples an example shows: every one, or the named ones in the order
- *  named. A name is a sample's id (`python-2`), language or label. */
 export function exampleSamples(operation: ApiOperationPage, names: readonly string[] | undefined): ApiCodeSampleView[] {
   if (!names) return operation.samples;
   return names.map((name) => {
@@ -325,10 +268,7 @@ export function exampleSamples(operation: ApiOperationPage, names: readonly stri
   });
 }
 
-/** A sample's fence language, as the reference highlights it. */
 export const sampleLang = (lang: string) => (lang === "curl" ? "bash" : lang);
-
-// ── Markdown ────────────────────────────────────────────────────────────────
 
 const longestRun = (text: string) => (text.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
 
@@ -349,7 +289,6 @@ const request = (operation: ApiOperationPage) => inline(`${operation.method.toUp
 const operationLink = (operation: ApiOperationPage, base: string) =>
   `[${label(operation.title)}](${operationHref(operation, base)}) ${request(operation)}${operation.deprecated ? " (deprecated)" : ""}`;
 
-/** `<ApiExample>`: the operation, every sample, and the response. */
 export function apiExampleMarkdown(
   target: CoordinateTarget,
   { samples, response: pick }: { samples?: readonly string[]; response?: readonly string[] | false },
@@ -363,9 +302,6 @@ export function apiExampleMarkdown(
   return out.join("\n\n");
 }
 
-/** `<ApiFields>`: the table the page shows, with every allowed value. */
-/** `<ApiFields>`: a table per run of rows in the same union options, each
- *  after a line naming them. */
 export function apiFieldsMarkdown(target: CoordinateTarget, names: readonly string[] | undefined, base: string): string {
   const list = fieldList(target);
   const tables = optionGroups(fieldRows(list, names)).map(({ options, rows }) => {
@@ -390,18 +326,13 @@ function fieldRowMarkdown(target: CoordinateTarget, row: FieldRow, base: string)
   return `| ${cell(`[${inline(path)}](${href})`)} | ${cell(type)} | ${cell(notes.filter(Boolean).join(" "))} |`;
 }
 
-/** `<ApiOperations>`: one line per operation. */
 export function apiOperationsMarkdown(targets: readonly CoordinateTarget[], base: string): string {
   return targets.map((target) => `- ${operationLink(operationOf(target), base)}`).join("\n");
 }
 
-// ── Attributes ──────────────────────────────────────────────────────────────
-
 const STRING = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
 const STRING_LIST = new RegExp(String.raw`^\[\s*(?:(?:${STRING})\s*(?:,\s*(?:${STRING})\s*)*,?\s*)?\]$`);
 
-/** A list of string literals written as an attribute expression
- *  (`["a", 'b']`), or `undefined` when the expression is anything else. */
 export function stringList(source: string): string[] | undefined {
   const trimmed = source.trim();
   if (!STRING_LIST.test(trimmed)) return undefined;

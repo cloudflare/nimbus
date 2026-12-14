@@ -275,7 +275,6 @@ export function getApiPageIndex(model: ApiModel): ApiPageIndexEntry[] {
   return indexPages(unwrap(model));
 }
 
-/** One API version's pages, as coordinate components resolve against them. */
 export function coordinateSource(model: ApiModel): CoordinateSource {
   return {
     coordinates: new Set(pageSlugs(unwrap(model)).map((page) => page.coordinate)),

@@ -208,7 +208,6 @@ async function withPublishedMarkdownHref<T extends { markdownHref?: string }>(pa
   return rest as T;
 }
 
-/** What a body's coordinate components name, read only when it has one. */
 async function coordinateTargetsOf(body: string | undefined) {
   const coordinates = body ? componentCoordinates(body) : [];
   if (coordinates.length === 0) return undefined;
@@ -1996,15 +1995,11 @@ export async function getApiRoot(
   return page.kind === "api" ? page : null;
 }
 
-/** The site's APIs as coordinate components read them: each version's
- *  prepared pages, the same data its API pages render. */
 type CoordinateSource = import("./_internal/api/coordinate-components.js").CoordinateSource;
 type CoordinateSources = import("./_internal/api/coordinate-components.js").CoordinateSources;
 type CoordinateTarget = import("./_internal/api/coordinate-components.js").CoordinateTarget;
 type ApiOperationPage = import("./api/index.js").ApiOperationPage;
 
-/** One request's coordinate sources, so its components share each version's
- *  index and each operation's read. */
 const requestCoordinateSources = new WeakMap<Request, CoordinateSources>();
 
 function runtimeCoordinateSources(astro: RouteContext | undefined): CoordinateSources {
@@ -2036,8 +2031,6 @@ async function coordinateSourceOf(
   if (resolved === undefined) return undefined;
   const entries = new Map<string, Awaited<ReturnType<typeof getVisibleEntries>>[number]>();
   const { hasApiPageAssets, getApiAssetCoordinates } = await import("./_internal/api/page-assets-runtime.js");
-  // Asset-backed APIs list only their default version as entries; each
-  // version's own index names its pages.
   const coordinates = (await hasApiPageAssets(collection))
     ? new Set(await getApiAssetCoordinates(collection, resolved, astro?.request))
     : new Set(
@@ -2064,21 +2057,11 @@ async function coordinateSourceOf(
   };
 }
 
-/**
- * What a coordinate names, for a component that shows it: the operation, as
- * its API page renders it, and the field path below it. Throws, naming the
- * nearest coordinate, when it names nothing.
- *
- *   const target = await getApiCoordinate(Astro, "api:getDailyForecast.response.200.days");
- *   fieldRows(fieldList(target)); // each day's fields
- */
 export async function getApiCoordinate(astro: RouteContext, coordinate: string): Promise<CoordinateTarget> {
   const { resolveComponentCoordinate } = await import("./_internal/api/coordinate-components.js");
   return resolveComponentCoordinate(coordinate, runtimeCoordinateSources(astro));
 }
 
-/** An example response's highlighted HTML: the reference's own when it is
- *  shown whole, else the picked part, highlighted as the reference does. */
 export async function highlightedResponse(response: import("./_internal/api/coordinate-components.js").ExampleResponse): Promise<string> {
   if (response.highlightedHtml) return response.highlightedHtml;
   const { highlightJson } = await import("./_internal/api/json-highlight.js");
@@ -2357,7 +2340,6 @@ async function renderApiEntry(
   };
 }
 
-/** An API page's prepared entry, or its projection where entries are thin. */
 async function readPreparedApiEntry(
   collection: string,
   version: string | null,
@@ -2385,7 +2367,6 @@ async function readPreparedApiEntry(
   );
 }
 
-/** One API page as its route renders it, without the sidebar. */
 async function readApiPage(
   astro: RouteContext | undefined,
   collection: string,
@@ -2395,8 +2376,6 @@ async function readApiPage(
 ) {
   const { hasApiPageAssets, getApiAssetPage } = await import("./_internal/api/page-assets-runtime.js");
   if (await hasApiPageAssets(collection)) {
-    // A request reads through the site's live collection and cache, as its API
-    // routes do; without one (a Markdown route), straight from the assets.
     return astro
       ? (await renderApiEntry(astro, collection, version, coordinate, resolvedEntry)).page
       : (await getApiAssetPage(collection, version, coordinate)).page;

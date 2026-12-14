@@ -220,7 +220,6 @@ export interface BakeAgentEndpointAssetsOptions {
   /** The remote MCP endpoint, when the site serves one; `llms.txt` names it. */
   mcpUrl?: string;
   citationIndex?: ReadonlyMap<string, string>;
-  /** The APIs coordinate components (`<ApiExample>`, …) read, for their Markdown. */
   coordinateSources?: CoordinateSources;
   componentMap?: Record<string, GeneratedMarkdownComponentTransform>;
   partialResolver?: GeneratedMarkdownPartialResolver;
@@ -1746,8 +1745,6 @@ export async function bakeAgentEndpointAssets(
     }
     const pageKey = `${entry.collection}\0${entry.id}`;
     const cached = reusable?.get(pageKey);
-    // A page that shows the API reference changes when the spec does, so its
-    // Markdown is made again rather than reused.
     const reused =
       cached?.body === entry.body && cached.filePath === entry.filePath && !usesCoordinateComponents(cached.expanded)
         ? cached

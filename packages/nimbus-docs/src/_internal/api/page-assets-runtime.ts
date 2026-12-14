@@ -133,8 +133,6 @@ function assetEntry(
   } as CollectionEntry<string>;
 }
 
-/** Default-only enumeration for discovery. Individual historical lookups remain available. */
-/** Every page coordinate of one version, or `undefined` when there's no such version. */
 export async function getApiAssetCoordinates(
   collection: string,
   version: string | null,
@@ -144,6 +142,7 @@ export async function getApiAssetCoordinates(
   return target ? [...(await readApiAssetIndex(target, request)).byId.keys()] : undefined;
 }
 
+/** Default-only enumeration for discovery. Individual historical lookups remain available. */
 export async function getApiAssetEntries(
   collection: string,
   request?: Request,

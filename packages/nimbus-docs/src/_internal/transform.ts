@@ -63,11 +63,6 @@ export interface RenderEntryAsMarkdownOptions {
   citationIndex?: CitationIndex;
   /** Active Astro base path for build-time component renderers. */
   base?: string;
-  /**
-   * What each coordinate component (`<ApiExample>`, `<ApiFields>`,
-   * `<ApiOperations>`) names, by coordinate as written: `loadComponentTargets`.
-   * Required when the body uses one.
-   */
   coordinateTargets?: ReadonlyMap<string, CoordinateTarget>;
 }
 
@@ -516,7 +511,6 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
   }
 }
 
-/** A coordinate component's attributes, as its page reads them. */
 function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
   const attrs = attributesOf(node);
   const list = (name: string) => {
@@ -551,13 +545,8 @@ function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
 
 const COORDINATE_COMPONENT_TAG = new RegExp(`<(?:${COORDINATE_COMPONENTS.join("|")})\\b`);
 
-/** Whether a body may use a coordinate component: a test that never misses one. */
 export const usesCoordinateComponents = (body: string) => COORDINATE_COMPONENT_TAG.test(body);
 
-/**
- * The coordinates a body's coordinate components name, as written, for
- * `loadComponentTargets`. Read from the same tree the Markdown renders from.
- */
 export function componentCoordinates(body: string): string[] {
   if (!usesCoordinateComponents(body)) return [];
   const found = new Set<string>();
@@ -569,7 +558,6 @@ export function componentCoordinates(body: string): string[] {
   return [...found];
 }
 
-/** A coordinate component, spelled out from the operation it names. */
 function coordinateComponent(node: JsxElement & { name: CoordinateComponent }, ctx: Context): string {
   const props = coordinateProps(node);
   const targets = props.coordinates.map((value) => {
