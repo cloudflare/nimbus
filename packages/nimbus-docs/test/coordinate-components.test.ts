@@ -113,6 +113,11 @@ test("a field missing from a list the reference shortens is not called absent", 
   assert.throws(() => fieldRows(list([field("payload", { truncated: true, childCount: 1001 })]), ["days"]), shortened);
 });
 
+test("a JSON media type is recognised whatever its case", () => {
+  const response = exampleResponse(operation({ id: 1, name: "a" }, "Application/Problem+JSON"), ["id"]);
+  assert.deepEqual(JSON.parse(response!.source), { id: 1 });
+});
+
 test("a whole response keeps every field", () => {
   assert.deepEqual(JSON.parse(exampleResponse(operation(forecast), undefined)!.source), forecast);
 });

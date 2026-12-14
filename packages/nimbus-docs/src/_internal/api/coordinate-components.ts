@@ -259,7 +259,7 @@ export interface ExampleResponse {
   highlightedHtml?: string;
 }
 
-const isJson = (example: ApiExampleView) => /[/+]json\b/.test(example.mediaType);
+const isJson = (example: ApiExampleView) => /[/+]json\b/i.test(example.mediaType);
 
 function exampleSource(example: ApiExampleView, value = example.value): string {
   return typeof value === "string" && !isJson(example) ? value : JSON.stringify(value, null, 2);
