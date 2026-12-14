@@ -12,7 +12,7 @@ paths:
       tags: [Forecasts]
       x-codeSamples:
         - lang: python
-          label: "Python\n\n# Injected"
+          label: "- Python\n\n# Injected"
           source: print(1)
       parameters:
         - name: latitude
@@ -28,6 +28,12 @@ paths:
             type: string
             enum: [metric, imperial]
             default: metric
+        - name: mode
+          in: query
+          description: 'Fast\|slow, already escaped.'
+          schema:
+            type: string
+            enum: ["a  b", "a b"]
       responses:
         "200":
           description: OK

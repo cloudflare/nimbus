@@ -38,7 +38,7 @@ const rows = (out: string) => out.split("\n").filter((line) => line.startsWith("
 test("fields render as a table from the default version, under the site's base", async () => {
   const out = await markdown('<ApiFields coordinate="api:getForecast.query" />');
   const [latitude, units] = rows(out);
-  assert.equal(rows(out).length, 2);
+  assert.equal(rows(out).length, 3);
   assert.match(latitude!, /^\| \[`latitude`\]\(\/docs\/[^)]*#[^)]*latitude\) \| `number`, required \| /);
   assert.match(units!, /\| `string`, deprecated \| One of `metric`, `imperial`\. Default `"metric"`\. \|$/);
 });
@@ -96,13 +96,21 @@ test("spec text cannot start a heading or break a table row", async () => {
   const out = await markdown(
     '<ApiExample coordinate="api:getForecast" response={false} />\n\n<ApiFields coordinate="api:getForecast.query" />',
   );
-  assert.doesNotMatch(out, /^#/m);
+  assert.doesNotMatch(out, /^(#|- )/m);
+  assert.match(out, /^\\- Python \\# Injected:$/m);
   assert.match(out, /Latitude \\\| in degrees\. # Not a heading \|$/m);
-  assert.equal(rows(out).length, 2);
+  assert.equal(rows(out).length, 3);
+  for (const row of rows(out)) assert.equal(row.split(/(?<!\\)\|/).length, 5, row);
+});
+
+test("an escaped pipe stays escaped, and whitespace inside a value is kept", async () => {
+  const mode = rows(await markdown('<ApiFields coordinate="api:getForecast.query" fields={["mode"]} />'))[0]!;
+  assert.match(mode, / \| Fast\\\|slow, already escaped\. One of `a  b`, `a b`\. \|$/);
 });
 
 test("props must be written out, as expressions", async () => {
-  await assert.rejects(markdown('<ApiExample coordinate="api:ping" {...{ response: false }} />'), /takes each prop written out, not spread/);
+  await assert.rejects(markdown('<ApiExample coordinate="api:ping" {...{ response: false }} />'), /takes each prop once, written out, not spread/);
+  await assert.rejects(markdown('<ApiExample coordinate="api:ping" response={false} response="false" />'), /takes each prop once/);
   await assert.rejects(markdown('<ApiExample coordinate="api:ping" response="false" />'), /takes response as a list of strings/);
   await assert.rejects(markdown('<ApiFields coordinate="api:getForecast.query" fields="latitude" />'), /takes fields as a list of strings/);
   await assert.rejects(markdown("<ApiFields />"), /needs a coordinate/);

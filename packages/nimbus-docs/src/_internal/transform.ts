@@ -512,8 +512,9 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
 }
 
 function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
-  if (node.attributes.some((attribute) => attribute.type !== "mdxJsxAttribute")) {
-    throw new Error(`nimbus-docs: <${node.name}> takes each prop written out, not spread.`);
+  const names = node.attributes.map((attribute) => (attribute.type === "mdxJsxAttribute" ? attribute.name : undefined));
+  if (names.includes(undefined) || new Set(names).size < names.length) {
+    throw new Error(`nimbus-docs: <${node.name}> takes each prop once, written out, not spread.`);
   }
   const expression = (name: string) => {
     const attribute = node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);

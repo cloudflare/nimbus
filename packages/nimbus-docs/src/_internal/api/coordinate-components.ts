@@ -7,7 +7,7 @@ import type {
   JsonValue,
 } from "./api-view-types.js";
 import { parseCitation, CITATION_SENTINEL } from "./citations.js";
-import { inlineCode, inlineText, link, plainText, safeHref } from "./markdown.js";
+import { inlineCode, inlineText, link, plainText, safeHref } from "./markdown-inline.js";
 import { suggest } from "../levenshtein.js";
 import { withBase } from "../url.js";
 
@@ -324,7 +324,8 @@ function fence(lang: string, body: string): string {
   return `${marks}${lang.replace(/[\s`]+/g, "")}\n${body}\n${marks}`;
 }
 
-const cell = (text: string) => inlineText(text).replace(/\|/g, "\\|");
+const cell = (text: string) => text.replace(/(\\*)\|/g, (pipe, slashes: string) => (slashes.length % 2 ? pipe : `${slashes}\\|`));
+const lineStart = (text: string) => text.replace(/^(?:[-+]|\d+[.)])(?=\s|$)/, (marker) => `${marker.slice(0, -1)}\\${marker.slice(-1)}`);
 const request = (operation: ApiOperationPage) => inlineCode(`${operation.method.toUpperCase()} ${operation.path}`);
 const operationLink = (operation: ApiOperationPage, base: string) =>
   `${link(operation.title, operationHref(operation, base))} ${request(operation)}${operation.deprecated ? " (deprecated)" : ""}`;
@@ -336,7 +337,7 @@ export function apiExampleMarkdown(
 ): string {
   const operation = operationOf(target);
   const out = [operationLink(operation, base)];
-  for (const sample of exampleSamples(operation, samples)) out.push(`${plainText(sample.label)}:`, fence(sampleLang(sample.lang), sample.source));
+  for (const sample of exampleSamples(operation, samples)) out.push(`${lineStart(plainText(sample.label))}:`, fence(sampleLang(sample.lang), sample.source));
   const response = exampleResponse(operation, pick);
   if (response) out.push(`Response ${inlineCode(response.status)}:`, fence(response.lang, response.source));
   return out.join("\n\n");
@@ -360,7 +361,7 @@ export function apiFieldsMarkdown(target: CoordinateTarget, names: readonly stri
 function fieldRowMarkdown(target: CoordinateTarget, row: FieldRow, base: string): string {
   const { field, path } = row;
   const href = fieldHref(target.operation, row, base);
-  const notes = [field.description ?? ""];
+  const notes = [inlineText(field.description ?? "")];
   if (field.enum) notes.push(`One of ${field.enum.map((value) => inlineCode(enumValue(value))).join(", ")}.`);
   if (field.default !== undefined) notes.push(`Default ${inlineCode(JSON.stringify(field.default))}.`);
   for (const more of omittedNotes(target.operation, row, base)) notes.push(`${link(more.text, more.href)}.`);
