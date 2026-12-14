@@ -17,6 +17,7 @@ const { field, depth = 0, showExample = false } = Astro.props;
 const AUTO_OPEN_DEPTH = 1;
 const expandable = isExpandable(field);
 const startOpen = AUTO_OPEN_DEPTH >= depth;
+const contents = expandable ? contentsLabel(field.childCount, field.union) : "";
 const toks = typeTokens(field);
 const constraints = constraintPairs(field.constraints);
 const allowed = allowedValues(field.enum);
@@ -74,9 +75,10 @@ const linkSvg = `<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a
           <div class="fl-sig-tail">
             {field.required && <div class="fl-required">required</div>}
             {expandable && (
-              <button type="button" class="fl-count" data-fl-toggle data-pagefind-ignore aria-expanded={startOpen ? "true" : "false"}>
-                <span class="fl-count-brace" aria-hidden="true">{"{"}</span><span class="fl-count-text">{contentsLabel(field.childCount, field.union)}</span><span class="fl-count-brace" aria-hidden="true">{"}"}</span>
-              </button>
+              /* Holds the toggle's place; the toggle is the <summary> below. */
+              <span class="fl-count-spacer" aria-hidden="true" data-pagefind-ignore>
+                <span class="fl-count-brace">{"{"}</span><span class="fl-count-text">{contents}</span><span class="fl-count-brace">{"}"}</span>
+              </span>
             )}
           </div>
         )}
@@ -100,8 +102,9 @@ const linkSvg = `<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a
 
       {expandable && (
         <details class="fl-expandable" open={startOpen}>
-          {/* Toggled by the { n properties } button on the signature line. */}
-          <summary class="fl-expand-trigger"></summary>
+          <summary class="fl-count" aria-label={`${field.name}, ${contents}`} data-pagefind-ignore>
+            <span class="fl-count-brace">{"{"}</span><span class="fl-count-text">{contents}</span><span class="fl-count-brace">{"}"}</span>
+          </summary>
           {/* Fields beside a union come first; the options add to them. */}
           {(field.children.length > 0 || field.truncated) && (
             <ul class="fl-list fl-children">

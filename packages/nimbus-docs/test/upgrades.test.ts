@@ -44,6 +44,7 @@ test("only universally skippable entries are optional", () => {
       "api-code-sample-before-paint",
       "api-code-sample-ids",
       "api-collections-from-config",
+      "api-field-toggles",
       "api-home",
       "api-page-layout",
       "api-page-polish",
@@ -92,6 +93,7 @@ test("only universally skippable entries are optional", () => {
       "starter-component-fixes",
       "starter-defects",
       "theme-switch-no-fade",
+      "union-option-description-html",
       "version-switcher-collections",
     ],
   );
