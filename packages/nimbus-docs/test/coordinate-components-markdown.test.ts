@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildCoordinateSources } from "../src/_internal/api/citation-index.ts";
 import {
+  apiFieldsMarkdown,
   loadComponentTargets,
   resolveComponentCoordinate,
   type CoordinateSource,
@@ -103,9 +104,18 @@ test("spec text cannot start a heading or break a table row", async () => {
   for (const row of rows(out)) assert.equal(row.split(/(?<!\\)\|/).length, 5, row);
 });
 
-test("an escaped pipe stays escaped, and whitespace inside a value is kept", async () => {
+test("an escaped pipe stays escaped, and each value stays distinct", async () => {
   const mode = rows(await markdown('<ApiFields coordinate="api:getForecast.query" fields={["mode"]} />'))[0]!;
-  assert.match(mode, / \| Fast\\\|slow, already escaped\. One of `a  b`, `a b`\. \|$/);
+  assert.ok(mode.endsWith(" | Fast\\|slow, already escaped. One of `a  b`, `a b`, `a\\|b`, a\\\\\\|b. |"), mode);
+  assert.equal(mode.split(/(?<!\\)\|/).length, 5);
+});
+
+test("a long run of backslashes in a description renders quickly", async () => {
+  const field = { name: "id", coordinate: "op.query.id", type: "string", children: [], childCount: 0, description: "\\".repeat(200_000) };
+  const operation = { title: "Op", coordinate: "op", href: "/api/op/", parameters: [{ location: "query", fields: [field] }], body: [], responses: [] };
+  const started = performance.now();
+  apiFieldsMarkdown({ operation: operation as unknown as ApiOperationPage, coordinate: "op.query" }, undefined, "/");
+  assert.ok(performance.now() - started < 1000);
 });
 
 test("props must be written out, as expressions", async () => {

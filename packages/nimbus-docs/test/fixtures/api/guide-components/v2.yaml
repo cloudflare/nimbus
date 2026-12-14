@@ -33,7 +33,7 @@ paths:
           description: 'Fast\|slow, already escaped.'
           schema:
             type: string
-            enum: ["a  b", "a b"]
+            enum: ["a  b", "a b", "a|b", 'a\|b']
       responses:
         "200":
           description: OK
