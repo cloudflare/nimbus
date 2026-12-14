@@ -371,7 +371,10 @@ function variantLink(view: ModelView, v: VariantRef): ApiVariant {
   if (v.title) out.title = v.title;
   const enumValues = jsonArrayOrOmit(v.enum);
   if (enumValues) out.enum = enumValues;
-  if (v.description) out.description = v.description;
+  if (v.description) {
+    out.description = v.description;
+    out.descriptionHtml = renderMarkdown(v.description);
+  }
   if (resolved && view.hasPage(resolved)) out.href = view.href(resolved);
   return out;
 }
@@ -507,7 +510,7 @@ function fieldView(
 
   const out: ApiFieldView = {
     coordinate: node.id,
-    name: leafName(node.id),
+    name: f.name ?? leafName(node.id),
     type: f.type,
     required: f.required,
     anchor: coordinateAnchor(node.id),
