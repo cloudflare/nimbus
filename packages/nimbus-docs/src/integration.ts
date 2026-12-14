@@ -3787,6 +3787,27 @@ export function nimbus(
           res.end(fs.readFileSync(file));
         });
 
+        // Astro 7.5 refreshes its data store but a runner can keep the old
+        // deferred MDX import map. Watch the generated map itself: the source
+        // add event fires before Astro has written the new imports.
+        const imports = path.join(projectRootForBuild, ".astro", "content-modules.mjs");
+        server.watcher.add(imports);
+        const refreshImports = (file: string) => {
+          if (file !== imports) return;
+          const ids = [imports.split(path.sep).join("/"), "\0astro:content-module-imports"];
+          invalidateDevModules(server, ids);
+          for (const environment of Object.values(server.environments)) {
+            if (!("runner" in environment)) continue;
+            const { evaluatedModules } = environment.runner as import("vite/module-runner").ModuleRunner;
+            for (const id of ids) {
+              const module = evaluatedModules.getModuleById(id);
+              if (module) evaluatedModules.invalidateModule(module);
+            }
+          }
+        };
+        server.watcher.on("add", refreshImports);
+        server.watcher.on("change", refreshImports);
+
         // Nav caches (`getSidebar`/`getBreadcrumbs`/`getSidebarSections`) are
         // kept in dev too — rebuilding the full tree per request is too slow on
         // large sites. Clear them when a content file changes so nav edits

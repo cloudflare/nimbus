@@ -96,7 +96,7 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
   const site = await paritySite({ components: true, integration: { admonitions: {} } });
   try {
     await writePages(site);
-    const server = await dev({ ...site.config, logLevel: "info", server: { port: 0, host: "127.0.0.1" } });
+    const server = await dev({ ...site.config, logLevel: "warn", server: { port: 0, host: "127.0.0.1" } });
     try {
       const address = server.address;
       const base = `http://127.0.0.1:${address.port}`;

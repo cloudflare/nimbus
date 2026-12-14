@@ -40,7 +40,7 @@ npx cf@1.1.0 migrate --dry-run
 npx cf@1.1.0 migrate
 ```
 
-4. Review the diff, untracked files, dependencies and lockfile. Follow [Cloudflare's migration steps](https://developers.cloudflare.com/cf/wrangler/migrate/) and [configuration reference](https://developers.cloudflare.com/cf/wrangler/reference/). Preserve your name, date, custom domains, environments, routes, bindings, secret references, redirects and build hooks. Check the scripts even after a successful migration. The converter can leave `wrangler deploy` in place.
+4. Review the diff, untracked files, dependencies and lockfile. Follow [Cloudflare's migration steps](https://developers.cloudflare.com/cf/wrangler/migrate/) and [configuration reference](https://developers.cloudflare.com/cf/wrangler/reference/). Preserve your name, date, custom domains, environments, routes, bindings, secret references, redirects and build hooks. Check the scripts and dependencies even after a successful migration. The converter can leave `wrangler deploy` in place or skip the Astro adapter. If the adapter is missing or still on version 14, run the [manual setup commands](#finish-either-migration) before editing the Astro config. If the converter creates a `wrangler.config.ts` helper, check whether `cloudflare.config.ts` imports it before removing any files.
 
 ### Static site
 
