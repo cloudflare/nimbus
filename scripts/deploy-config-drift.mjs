@@ -38,7 +38,13 @@ export function validateOutput(source, reviewed, destination) {
   const root = json(join(reviewed, settings[0]));
   assert.deepEqual(root.buildContext, { isPreview: false, mode: "production" });
   const { manifest } = json(join(reviewed, settings[1]));
-  assert.deepEqual(manifest, { type: "partial", mainModule: "entry.mjs", modules: {} });
+  assert.equal(manifest.type, "partial");
+  assert.equal(manifest.mainModule, "entry.mjs");
+  // The syntax highlighter on www also emits an explicit Wasm module.
+  // Settings above pin its path and type. No unlisted Wasm is deployable.
+  const wasm = files.filter((file) => file.startsWith(`${worker}/bundle/`) && file.endsWith(".wasm"));
+  assert.deepEqual(Object.keys(manifest.modules).sort(), wasm.map((file) => file.slice(`${worker}/bundle/`.length)).sort());
+  for (const module of Object.values(manifest.modules)) assert.deepEqual(module, { type: "wasm" });
   assert.ok(files.includes(`${worker}/bundle/${manifest.mainModule}`), "Missing Worker entry");
   assert.ok(files.some((file) => file.startsWith(`${worker}/assets/`)), "Missing assets");
   if (!destination) return;

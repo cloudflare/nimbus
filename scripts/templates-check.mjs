@@ -678,7 +678,7 @@ if (LANE === "static") {
     writeFileSync(configPath, config.replace('output: "static",', `output: "static",\n  ${options}`));
     run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
   };
-  const read = (file) => new JSDOM(readFileSync(join(assets, file), "utf8")).window.document;
+  const read = (file) => new JSDOM(readFileSync(join(assets, "docs", file), "utf8")).window.document;
   const hrefs = (document, selector) => [...document.querySelectorAll(selector)].map((node) => node.getAttribute("href"));
 
   buildWith(`base: "/docs", trailingSlash: "never", build: { format: "file" },`);

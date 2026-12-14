@@ -1702,6 +1702,7 @@ async function execute() {
       SCAFFOLDER,
       "consumer",
       "--yes",
+      "--deploy", "other",
       "--skip-install",
       "--no-git",
       "--content",
@@ -1724,6 +1725,9 @@ async function execute() {
   const consumerPackage = JSON.parse(
     await readFile(consumerPackagePath, "utf8"),
   );
+  // Keep this frozen consumer on the last Wrangler starter baseline.
+  consumerPackage.dependencies.astro = "7.4.8";
+  consumerPackage.devDependencies.wrangler = "^4.95.0";
   let nimbusDependencyField;
   for (const field of ["dependencies", "devDependencies"]) {
     if (consumerPackage[field]?.["@cloudflare/nimbus-docs"]) {

@@ -7,6 +7,21 @@
   "assets": {
     "notFoundHandling": "none"
   },
+  "observability": {
+    "enabled": false,
+    "headSamplingRate": 1,
+    "logs": {
+      "enabled": true,
+      "headSamplingRate": 1,
+      "invocationLogs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": false,
+      "headSamplingRate": 1,
+      "persist": true
+    }
+  },
   "previewUrls": false,
   "env": {
     "IMAGES": {
@@ -19,21 +34,10 @@
   "manifest": {
     "type": "partial",
     "mainModule": "entry.mjs",
-    "modules": {}
-  },
-  "observability": {
-    "enabled": false,
-    "headSamplingRate": 1,
-    "logs": {
-      "enabled": true,
-      "headSamplingRate": 1,
-      "persist": true,
-      "invocationLogs": true
-    },
-    "traces": {
-      "enabled": false,
-      "persist": true,
-      "headSamplingRate": 1
+    "modules": {
+      "_astro/onig.Du5pRr7Y.wasm": {
+        "type": "wasm"
+      }
     }
   }
 }

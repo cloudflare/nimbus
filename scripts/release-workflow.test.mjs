@@ -140,6 +140,11 @@ for (const app of ["demo", "www"]) {
     mkdirSync(join(worker, "assets"));
     writeFileSync(join(worker, "assets/.headers"), "headers");
     writeFileSync(join(bundle, "entry.mjs"), "");
+    const { manifest } = JSON.parse(readFileSync(join(worker, "worker.config.json")));
+    for (const file of Object.keys(manifest.modules)) {
+      mkdirSync(join(bundle, posix.dirname(file)), { recursive: true });
+      writeFileSync(join(bundle, file), "");
+    }
     writeFileSync(join(bundle, "a.mjs"), "");
     const check = () => validateOutput(source, reviewed.pathname);
     check();
@@ -167,6 +172,11 @@ for (const app of ["demo", "www"]) {
       writeFileSync(join(source, file), "");
       assert.throws(check);
       rmSync(join(source, file));
+    }
+    for (const file of Object.keys(manifest.modules)) {
+      rmSync(join(bundle, file));
+      assert.throws(check);
+      writeFileSync(join(bundle, file), "");
     }
     rmSync(join(bundle, "entry.mjs"));
     assert.throws(check);
