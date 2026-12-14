@@ -2055,28 +2055,28 @@ test("nested sections: an API mounted at the root lists each operation in its ta
 });
 
 test("a coordinate component's failure names the page that used it", async () => {
-  const projectRoot = await root();
-  commit(projectRoot, "docs", [
-    {
-      id: "guide",
-      filePath: "src/content/docs/guide.mdx",
-      body: '<ApiFields coordinate="api:getForecast.query" fields={["latitud"]} />',
-      data: { title: "Guide" },
-    },
-  ]);
-  const options = {
-    root: projectRoot,
-    base: "/docs",
-    site: "https://example.test",
-    title: "Test",
-    coordinateSources: buildCoordinateSources(
-      [{ collection: "api", spec: path.resolve(import.meta.dirname, "fixtures/api/guide-components/v2.yaml") }],
-      import.meta.dirname,
-    ),
+  const failure = async (body: string) => {
+    const projectRoot = await root();
+    commit(projectRoot, "docs", [{ id: "guide", filePath: "src/content/docs/guide.mdx", body, data: { title: "Guide" } }]);
+    const options = {
+      root: projectRoot,
+      base: "/docs",
+      site: "https://example.test",
+      title: "Test",
+      coordinateSources: buildCoordinateSources(
+        [{ collection: "api", spec: path.resolve(import.meta.dirname, "fixtures/api/guide-components/v2.yaml") }],
+        import.meta.dirname,
+      ),
+    };
+    configure(projectRoot, options);
+    return bakeAgentEndpointAssets(options);
   };
-  configure(projectRoot, options);
   await assert.rejects(
-    bakeAgentEndpointAssets(options),
+    failure('<ApiFields coordinate="api:getForecast.query" fields={["latitud"]} />'),
     /getForecast\.query has no field "latitud"\. Did you mean "latitude"\? Used in src\/content\/docs\/guide\.mdx\.$/,
+  );
+  await assert.rejects(
+    failure('<ApiFields coordinate="api:getForecast.query" fields="latitude" />'),
+    /Used in src\/content\/docs\/guide\.mdx\.$/,
   );
 });

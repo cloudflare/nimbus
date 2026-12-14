@@ -326,7 +326,8 @@ function fence(lang: string, body: string): string {
 
 const cell = (text: string) => text.replace(/\\+\|?|\|/g, (run) => (run.endsWith("|") && run.length % 2 === 1 ? `${run.slice(0, -1)}\\|` : run));
 const cellJson = (json: string) => inlineCode(/\\\|/.test(json) ? json.replace(/\|/g, "\\u007c") : json);
-const cellCode = (value: string) => (/\\\|/.test(value) ? cellJson(JSON.stringify(value)) : inlineCode(value));
+const cellCode = (value: string) =>
+  value === "" || value.startsWith('"') || /\\\|/.test(value) ? cellJson(JSON.stringify(value)) : inlineCode(value);
 const lineStart = (text: string) => text.replace(/^(?:[-+]|\d+[.)])(?=\s|$)/, (marker) => `${marker.slice(0, -1)}\\${marker.slice(-1)}`);
 const request = (operation: ApiOperationPage) => inlineCode(`${operation.method.toUpperCase()} ${operation.path}`);
 const operationLink = (operation: ApiOperationPage, base: string) =>

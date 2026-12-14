@@ -120,6 +120,9 @@ test("values that hold an escaped pipe keep their boundaries and spacing", () =>
   assert.notEqual(row(["a  b\\|c"]), row(["a b\\|c"]));
   assert.match(row(["x"], "a  b\\|c"), /Default `"a  b\\\\\\u007cc"`\./);
   assert.equal(row(["a\\|b", "c\\|d"]).split(/(?<!\\)\|/).length, 5);
+  assert.match(row(["", "asc"]), /One of `""`, `asc`\./);
+  const [plain, quoted] = /One of (.+), (`.+`)\. \|$/.exec(row(["a\\|b", '"a\\\\\\u007cb"']))!.slice(1);
+  assert.notEqual(plain, quoted);
 });
 
 test("a long run of backslashes in a description renders quickly", async () => {

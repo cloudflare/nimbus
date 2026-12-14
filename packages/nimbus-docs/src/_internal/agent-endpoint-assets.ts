@@ -1756,13 +1756,11 @@ export async function bakeAgentEndpointAssets(
         getPartial,
         resolvePartialId: options.partialResolver?.resolve,
       }));
-    const coordinates = reused ? [] : componentCoordinates(expanded, entry.filePath);
-    const sources = options.coordinateSources;
-    if (coordinates.length > 0 && !sources) {
-      throw new Error(`nimbus-docs: "${entry.collection}:${entry.id}" uses coordinate components, but no API was loaded to render them.`);
-    }
-    const render = async () =>
-      absoluteMarkdownLinks(
+    const render = async () => {
+      const coordinates = componentCoordinates(expanded, entry.filePath);
+      const sources = options.coordinateSources;
+      if (coordinates.length > 0 && !sources) throw new Error("nimbus-docs: no API was loaded to render coordinate components.");
+      return absoluteMarkdownLinks(
         renderEntryAsMarkdown(
           { body: expanded, filePath: entry.filePath },
           {
@@ -1775,10 +1773,11 @@ export async function bakeAgentEndpointAssets(
         ),
         options.site,
       );
+    };
     const markdown =
       reused?.markdown ??
       (await render().catch((error: unknown) => {
-        if (coordinates.length === 0 || !(error instanceof Error)) throw error;
+        if (!usesCoordinateComponents(expanded) || !(error instanceof Error)) throw error;
         throw new Error(`${error.message} Used in ${entry.filePath ?? `${entry.collection}:${entry.id}`}.`, { cause: error });
       }));
     rendered?.pages.set(pageKey, {
