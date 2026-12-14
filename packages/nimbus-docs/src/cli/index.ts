@@ -786,6 +786,7 @@ async function runAdapterInstall(
 
 /** Refusals a coding agent can finish with the recipe; the rest stay errors. */
 const AGENT_FINISHES = new Set<AdapterInstallErrorCode>([
+  "manual-cloudflare-config",
   "missing-marker",
   "no-output",
   "dirty-output",

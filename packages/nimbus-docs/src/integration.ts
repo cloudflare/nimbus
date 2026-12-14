@@ -1268,7 +1268,14 @@ export function nimbus(
         const projectRoot = fileURLToPath(astroConfig.root);
         // Collection URLs come from route files; resolved first, since every
         // URL built below depends on them.
-        if (command === "dev") addWatchFile(collectionRoutesSentinel(projectRoot));
+        if (command === "dev") {
+          // Start watching an existing file. A first write into a newly
+          // created directory can be missed during Vite's initial scan.
+          const sentinel = collectionRoutesSentinel(projectRoot);
+          fs.mkdirSync(path.dirname(sentinel), { recursive: true });
+          if (!fs.existsSync(sentinel)) fs.writeFileSync(sentinel, "", { flag: "wx" });
+          addWatchFile(sentinel);
+        }
         const routeScan = findCollectionRoutes(srcDir, projectRoot);
         unreadRoutesForBuild = routeScan.unread;
         const mountDecision = decideMounts(routeScan.found);
@@ -3217,9 +3224,9 @@ export function nimbus(
               }) as import("./_internal/virtual-config.js").VitePluginLike,
               {
                 name: "nimbus-docs:page-assets-staging",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   // A slice stages only the families and nav lists of the
                   // API collections it holds: the others were prepared for
                   // citations at config:setup, but their collections are
@@ -3269,9 +3276,9 @@ export function nimbus(
               {
                 name: "nimbus-docs:agent-endpoint-assets",
                 enforce: "pre",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   if (!outputOptions.dir) return;
                   const outputRoot = path.resolve(
                     projectRoot,

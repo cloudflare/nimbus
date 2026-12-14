@@ -215,6 +215,7 @@ test("adapter-cloudflare applies in a coding agent session, as from a shell", ()
 test("in an agent session, a config the CLI can't edit gets the reason, then the recipe", () => {
   for (const [label, files] of [
     ["no output marker", { "astro.config.ts": `export default { output: "static" };\n`, "package.json": INSTALLED }],
+    ["custom cf", { "astro.config.ts": MARKED, "cloudflare.config.ts": "export default custom();", "package.json": JSON.stringify({ dependencies: { astro: "7.5.1" } }) }],
     ["symlinked config", { "real.config.ts": MARKED, "package.json": INSTALLED }],
   ] as const) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-adapter-cli-"));

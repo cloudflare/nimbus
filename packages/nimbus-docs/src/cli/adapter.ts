@@ -117,6 +117,7 @@ export interface DeclinedBuildScripts {
 }
 
 export type AdapterInstallErrorCode =
+  | "manual-cloudflare-config"
   | "non-astro-project"
   | "monorepo-root"
   | "cjs-config"
@@ -294,10 +295,15 @@ export async function installAdapter(
     };
   }
 
-  const refuse = (message: string): AdapterInstallOutcome => ({
-    status: "error", code: "existing-adapter", message,
+  const refuse = (message: string, code: AdapterInstallErrorCode = "existing-adapter"): AdapterInstallOutcome => ({
+    status: "error", code, message,
   });
   if (adapter === "cloudflare" && project.warning) return refuse(project.warning);
+  const mode = cf ? { cf: "server" as const } : {};
+  const preflight = applyAdapterToConfig(config.source, adapter, mode);
+  if (preflight.status === "error") {
+    return { status: "error", code: preflight.code, message: preflight.message };
+  }
   const provider = join(cwd, CF_CONFIG);
   const deps = { ...(pkg?.devDependencies as Record<string, string>), ...(pkg?.dependencies as Record<string, string>) };
   const scripts = (pkg?.scripts ?? {}) as Record<string, string>;
@@ -308,46 +314,44 @@ export async function installAdapter(
     if (error) return refuse(error);
     const manual = `Merge the server example manually. Preserve your Worker settings and use nodejs_compat with assets.notFoundHandling "none". ${CF_GUIDE}`;
     if (project.cf) {
-      if (!lstatSync(provider).isFile()) return refuse(manual);
+      if (!lstatSync(provider).isFile()) return refuse(manual, "manual-cloudflare-config");
       original = readFileSync(provider, "utf8");
       // Only the exact generated file is ours to replace. Even comments
       // indicate local changes. Never import a project's config here.
       const name = /name: "([^"]+)"/.exec(original)?.[1];
       const date = /compatibilityDate: "([^"]+)"/.exec(original)?.[1];
-      if (!name || !date || !isValidWorkerName(name) || !isValidCompatibilityDate(date)) return refuse(manual);
+      if (!name || !date || !isValidWorkerName(name) || !isValidCompatibilityDate(date)) return refuse(manual, "manual-cloudflare-config");
       server = cfConfig(name, true, date);
-      if (original !== server && original !== cfConfig(name, false, date)) return refuse(manual);
-      if (!config.source.includes('adapter: ' + recipe.adapterExpression + ',') ||
-          !config.source.includes('session: false,')) return refuse(manual);
+      if (original !== server && original !== cfConfig(name, false, date)) return refuse(manual, "manual-cloudflare-config");
+      // A failed final Astro write can leave the generated server config
+      // and scripts in place. Only resume an unwired site with that footprint.
+      const resume = original === server && !config.source.includes(recipe.pkg) &&
+        Object.entries(CF_SCRIPTS).every(([key, value]) => scripts[key] === value);
+      if (!resume && (!config.source.includes('adapter: ' + recipe.adapterExpression + ',') ||
+          !config.source.includes('session: false,'))) return refuse(manual, "manual-cloudflare-config");
     } else {
-      if (deps[recipe.pkg] || config.source.includes(recipe.pkg) || deps.wrangler ||
+      // A declared dependency alone can be the first successful install
+      // of a previous attempt. installMissingDeps validates its major.
+      if (config.source.includes(recipe.pkg) || deps.wrangler ||
           Object.entries(CF_SCRIPTS).some(([key, value]) =>
             scripts[key] && scripts[key] !== value && !(key === "build" && scripts[key] === "astro build"))) {
-        return refuse(manual);
+        return refuse(manual, "manual-cloudflare-config");
       }
       server = cfConfig(sanitizeWorkerName(basename(cwd)), true);
     }
-    if (deps.cf && !isSupportedDeclaredRange(cwd, "cf", deps.cf, "^1.1.0")) return refuse(manual);
-    if (!isSupportedDeclaredRange(cwd, "astro", deps.astro ?? "", "^7.5.0")) {
+    const cli = deps.cf && resolveCatalogRange(cwd, "cf", deps.cf);
+    if (deps.cf && (!cli || !isSupportedDeclaredRange(cwd, "cf", cli, "^1.1.0"))) return refuse(manual);
+    const astro = resolveCatalogRange(cwd, "astro", deps.astro ?? "");
+    if (!astro || !isSupportedDeclaredRange(cwd, "astro", astro, "^7.5.0")) {
       return refuse(`Update Astro to ${CF_PINS.astro} before adding the Cloudflare adapter. ${CF_GUIDE}`);
     }
   }
-  const mode = cf ? { cf: "server" as const } : {};
   let priorAdapter: string | undefined;
   try {
     priorAdapter = readNimbusJson(cwd)?.serverOutput?.adapter;
   } catch {
   }
   const warnings = detectRedirectConflicts(cwd);
-
-  // Fail-fast: prove the edit is possible on the current config BEFORE we
-  // install anything, so an already-unfixable config (missing marker, foreign
-  // adapter, dirty output) doesn't leave an installed-but-unused package behind.
-  // A mutation *during* install is re-checked against fresh bytes below.
-  const preflight = applyAdapterToConfig(config.source, adapter, mode);
-  if (preflight.status === "error") {
-    return { status: "error", code: preflight.code, message: preflight.message };
-  }
 
   // Deps first, config second: a failed install leaves the config untouched
   // (still byte-identical static), never a `server` config missing its adapter.
@@ -399,24 +403,31 @@ export async function installAdapter(
     return { status: "error", code: edit.code, message: edit.message };
   }
 
-  if (cf && server) {
-    const current = cloudflareProject(cwd);
-    if (current.wrangler || current.cf !== project.cf || fresh.source !== config.source ||
-        (current.cf && (!lstatSync(provider).isFile() || readFileSync(provider, "utf8") !== original))) {
-      return refuse("Cloudflare or Astro configuration changed during installation. Inspect the diff and retry.");
-    }
-    if (!project.cf) {
-      const updated = readPackageJson(cwd);
-      if (!updated || JSON.stringify(updated.scripts ?? {}) !== JSON.stringify(scripts)) {
-        return refuse("Package scripts changed during installation. Inspect the diff and retry.");
+  try {
+    if (cf && server) {
+      const current = cloudflareProject(cwd);
+      if (current.wrangler || current.cf !== project.cf || fresh.source !== config.source ||
+          (current.cf && (!lstatSync(provider).isFile() || readFileSync(provider, "utf8") !== original))) {
+        return refuse("Cloudflare or Astro configuration changed during installation. Inspect the diff and retry.");
       }
-      updated.scripts = { ...scripts, ...CF_SCRIPTS };
-      writeFileAtomic(join(cwd, "package.json"), JSON.stringify(updated, null, 2) + "\n");
-      const ignore = join(cwd, ".gitignore");
-      const previous = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
-      if (!previous.split(/\r?\n/).includes(".cloudflare/")) writeFileAtomic(ignore, previous + "\n.cloudflare/\n");
+      if (!project.cf) {
+        const updated = readPackageJson(cwd);
+        if (!updated || JSON.stringify(updated.scripts ?? {}) !== JSON.stringify(scripts)) {
+          return refuse("Package scripts changed during installation. Inspect the diff and retry.");
+        }
+        updated.scripts = { ...scripts, ...CF_SCRIPTS };
+        writeFileAtomic(join(cwd, "package.json"), JSON.stringify(updated, null, 2) + "\n");
+        const ignore = join(cwd, ".gitignore");
+        const previous = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
+        if (!previous.split(/\r?\n/).includes(".cloudflare/")) writeFileAtomic(ignore, previous + "\n.cloudflare/\n");
+      }
+      if (original !== server) {
+        writeFileAtomic(provider, server, original === undefined ? { overwrite: false } : { expectedContent: original });
+      }
     }
-    if (original !== server) writeFileAtomic(provider, server);
+  } catch (err) {
+    return { status: "error", code: "write-failed",
+      message: `Could not finish Cloudflare setup. Inspect package.json, .gitignore and ${provider} before retrying. ${(err as Error).message}` };
   }
 
   if (edit.status === "noop") {
@@ -437,14 +448,14 @@ export async function installAdapter(
   }
 
   try {
-    writeFileAtomic(fresh.path, edit.source);
+    writeFileAtomic(fresh.path, edit.source, { expectedContent: fresh.source });
   } catch (err) {
     return {
       status: "error",
       code: "write-failed",
       message:
         `Installed ${adapter} but couldn't write ${fresh.path}: ` +
-        `${(err as Error).message}. Your site still builds as static; ` +
+        `${(err as Error).message}. Check the provider settings and scripts before retrying. To finish manually, ` +
         `flip \`output\` to "server" and add \`adapter: ${recipe.adapterExpression}\` ` +
         `by hand, or fix the permissions and re-run.`,
     };
@@ -481,6 +492,9 @@ function detectAdapterSwitch(
 ): string[] {
   const wranglerConfigs = findWranglerConfigs(cwd);
   const warnings: string[] = [];
+  if (next !== "cloudflare" && cloudflareProject(cwd).cf) {
+    warnings.push("Review cloudflare.config.ts and the cf scripts before deploying to the new host.");
+  }
   if (prior && prior !== next && ADAPTER_IDS.includes(prior as AdapterId)) {
     const priorRecipe = ADAPTER_RECIPES[prior as AdapterId];
     const staleDeps = [priorRecipe.pkg, ...priorRecipe.extraDeps.map(depName)];

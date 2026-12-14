@@ -63,3 +63,38 @@ test("a static cf starter opts in once and refuses custom or ambiguous config", 
   assert.equal(readFileSync(astro, "utf8"), updated);
   assert.equal(readFileSync(provider, "utf8"), cfConfig("example", true, "2026-10-09"));
 });
+
+test("a failed cf install and interrupted Astro write can be retried", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "nimbus-retry-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const astro = join(cwd, "astro.config.ts");
+  const pkg = join(cwd, "package.json");
+  const source = readFileSync(new URL("../../nimbus-starter-source/astro.config.ts", import.meta.url), "utf8");
+  writeFileSync(astro, source);
+  writeFileSync(pkg, JSON.stringify({ dependencies: { astro: "7.5.1" }, devDependencies: {} }));
+  const installed: string[] = [];
+  let offline = true;
+  const run = () => installAdapter("cloudflare", {
+    cwd,
+    installDeps: async (specs, _cwd, dev) => {
+      if (dev && offline) return { ok: false };
+      const data = JSON.parse(readFileSync(pkg, "utf8"));
+      for (const spec of specs) {
+        installed.push(spec);
+        const at = spec.lastIndexOf("@");
+        data[dev ? "devDependencies" : "dependencies"][spec.slice(0, at)] = spec.slice(at + 1);
+      }
+      writeFileSync(pkg, JSON.stringify(data));
+      return { ok: true };
+    },
+  });
+  assert.equal((await run()).status, "error");
+  assert.equal(readFileSync(astro, "utf8"), source);
+  offline = false;
+  assert.equal((await run()).status, "applied");
+  const wired = readFileSync(astro, "utf8");
+  writeFileSync(astro, source);
+  assert.equal((await run()).status, "applied");
+  assert.equal(readFileSync(astro, "utf8"), wired);
+  assert.deepEqual(installed, ["@astrojs/cloudflare@15.0.0", "cf@1.1.0"]);
+});
