@@ -94,11 +94,13 @@ Each page's Markdown, for readers and agents, renders the same content as text:
 
 ## When the spec changes
 
-A component follows the spec, so a changed type, description or default shows up on the next build.
+A component reads the spec as it is at build time, so a changed type, description or default shows up on the next build.
 
-- **Removed or renamed:** a guide that names an operation, field, response path or sample the spec no longer has fails the build.
+- **Removed or renamed:** a guide that names an operation, field or sample the spec no longer has fails the build.
+- **Response paths:** `response` paths are checked against the response's example, not its schema.
 - **Deprecated:** a deprecated field reads "deprecated" in its table row, and a deprecated operation's name is struck through.
+- **Versions:** a coordinate without a version follows the default version. `api@v1:getForecast` pins one.
 
 ## Mistakes fail the build
 
-An unknown coordinate, field, response path or sample name fails the build, and says what exists. Each component is a block: put it on its own line, not inside a sentence or table.
+An unknown coordinate, field, response path or sample name fails the build. The error suggests the nearest name, or lists what exists. Each component is a block: put it on its own line, not inside a sentence or table.

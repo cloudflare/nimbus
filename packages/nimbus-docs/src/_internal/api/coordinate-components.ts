@@ -144,6 +144,16 @@ export function fieldList({ operation, coordinate }: CoordinateTarget): FieldLis
   throw new Error(`nimbus-docs: ${operation.title} has no fields at "${coordinate}". It has: ${lists.map((l) => l.coordinate).join(", ")}.`);
 }
 
+const LISTED = 12;
+
+function nearest(name: string, known: Iterable<string>): string {
+  const near = suggest(name, known);
+  if (near) return ` Did you mean "${near}"?`;
+  const all = [...new Set(known)];
+  if (all.length === 0) return "";
+  return ` It has: ${all.slice(0, LISTED).join(", ")}${all.length > LISTED ? ", and more" : ""}.`;
+}
+
 export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[] {
   const rows = rowsOf(list.fields, list.union, ROOT);
   if (!names) return rows;
@@ -160,8 +170,8 @@ export function fieldRows(list: FieldList, names?: readonly string[]): FieldRow[
       return byCoordinate.length > 0 ? byCoordinate : indexes.filter((i) => rows[i]!.path === name);
     });
     if (starts.length === 0) {
-      const near = suggest(name, rows.map(({ path }) => path));
-      throw new Error(`nimbus-docs: ${list.coordinate} has no field "${name}".${near ? ` Did you mean "${near}"?` : ""}`);
+      const listed = list.total === undefined ? "" : ` The reference lists ${list.fields.length} of its ${list.total} fields.`;
+      throw new Error(`nimbus-docs: ${list.coordinate} has no field "${name}".${listed}${nearest(name, rows.map(({ path }) => path))}`);
     }
     for (const start of starts) {
       const { depth } = rows[start]!;
@@ -218,10 +228,10 @@ export function omittedNotes(operation: ApiOperationPage, row: FieldRow, base: s
 export function pickJson(value: JsonValue, paths: readonly string[]): JsonValue {
   if (Array.isArray(value)) return value.map((item) => pickJson(item, paths));
   if (value === null || typeof value !== "object") return value;
-  const kept: Record<string, JsonValue> = {};
+  const kept: Record<string, JsonValue> = Object.create(null);
   for (const [key, child] of Object.entries(value)) {
     if (paths.includes(key)) kept[key] = child as JsonValue;
-    else {
+    else if (child !== null && typeof child === "object") {
       const inner = paths.filter((path) => path.startsWith(`${key}.`)).map((path) => path.slice(key.length + 1));
       if (inner.length > 0) kept[key] = pickJson(child as JsonValue, inner);
     }
@@ -257,16 +267,17 @@ export function exampleResponse(operation: ApiOperationPage, pick: readonly stri
   if (pick === false) return undefined;
   const withExample = operation.responses.filter((response) => response.example);
   const response = withExample.find((candidate) => candidate.statusClass === "success") ?? withExample[0];
-  if (!response?.example) return undefined;
+  if (!response?.example) {
+    if (pick) throw new Error(`nimbus-docs: ${operation.title} has no response example to pick fields from.`);
+    return undefined;
+  }
   const { example } = response;
   const lang = isJson(example) ? "json" : "text";
   if (!pick) return { status: response.status, lang, source: exampleSource(example), highlightedHtml: example.highlightedHtml };
   if (!isJson(example)) throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example is ${example.mediaType}, so it has no fields to pick.`);
   const known = new Set(jsonPaths(example.value));
   for (const path of pick) {
-    if (known.has(path)) continue;
-    const near = suggest(path, known);
-    throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example has no "${path}".${near ? ` Did you mean "${near}"?` : ""}`);
+    if (!known.has(path)) throw new Error(`nimbus-docs: ${operation.title}'s ${response.status} example has no "${path}".${nearest(path, known)}`);
   }
   return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick)) };
 }
