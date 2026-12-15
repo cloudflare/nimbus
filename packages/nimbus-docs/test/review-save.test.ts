@@ -7,7 +7,7 @@ import { applyOps, type ApplyOp } from "../src/_internal/review/apply.ts";
 import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
-import { insertComponent, insertItem } from "../src/_internal/review/structure.ts";
+import { insertComponent, insertItem, removeComponent } from "../src/_internal/review/structure.ts";
 import { scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
@@ -260,6 +260,69 @@ describe("review structure", () => {
       (result as { text: string }).text,
       '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n  <Step title="New step">\n    Describe this step.\n  </Step>\n</Steps>\n',
     );
+  });
+
+  const STEPS = '<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n  <Step title="Two">\n    Second body.\n  </Step>\n</Steps>';
+
+  it("removes the item a position is in and keeps its siblings", () => {
+    const text = `Intro.\n\n${STEPS}\n\nAfter.\n`;
+    const { file } = open("remove-item.mdx", text);
+    const at = text.indexOf("Second body.");
+    const result = removeComponent(file, { start: at, end: at, within: "item" });
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n</Steps>\n\nAfter.\n');
+  });
+
+  it("removes the whole component with its last item", () => {
+    const text = 'Intro.\n\n<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n\nAfter.\n';
+    const { file } = open("remove-last-item.mdx", text);
+    const at = text.indexOf("Body.");
+    const result = removeComponent(file, { start: at, end: at, within: "item" });
+    assert.equal((result as { text: string }).text, "Intro.\n\nAfter.\n");
+  });
+
+  it("removes an emptied item from a position between its tags", () => {
+    const text = '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n  <Step title="Two">\n  </Step>\n</Steps>\n';
+    const { file } = open("remove-empty-item.mdx", text);
+    const at = text.indexOf('<Step title="Two">') + '<Step title="Two">'.length + 1;
+    const result = removeComponent(file, { start: at, end: at, within: "item" });
+    assert.equal((result as { text: string }).text, '<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n');
+  });
+
+  it("removes the component around a position, from an item or from its own content", () => {
+    const steps = `Intro.\n\n${STEPS}\n`;
+    const first = open("remove-parent.mdx", steps);
+    const inItem = steps.indexOf("First body.");
+    assert.equal((removeComponent(first.file, { start: inItem, end: inItem, within: "component" }) as { text: string }).text, "Intro.\n");
+
+    const nested = '<Aside type="note">\n  Outer.\n\n  <Aside type="tip">\n    Inner.\n  </Aside>\n</Aside>\n\nAfter.\n';
+    const second = open("remove-nested.mdx", nested);
+    const inInner = nested.indexOf("Inner.");
+    assert.equal((removeComponent(second.file, { start: inInner, end: inInner, within: "component" }) as { text: string }).text, '<Aside type="note">\n  Outer.\n</Aside>\n\nAfter.\n');
+    assert.equal((removeComponent(second.file, { start: inInner, end: inInner, within: "component", up: 1 }) as { text: string }).text, "After.\n");
+  });
+
+  it("removes a component with no content of its own, counted from a neighbouring block", () => {
+    const text = 'Intro.\n\n<PackageManagers pkg="a" />\n\n<PackageManagers pkg="b" />\n\nAfter.\n';
+    const { file, tree } = open("remove-counted.mdx", text);
+    const [introStart, introEnd] = range(tree.children![0]!);
+    const [afterStart, afterEnd] = range(tree.children!.at(-1)!);
+    assert.equal(
+      (removeComponent(file, { start: introStart, end: introEnd, side: "after", skip: 1 }) as { text: string }).text,
+      'Intro.\n\n<PackageManagers pkg="a" />\n\nAfter.\n',
+    );
+    assert.equal(
+      (removeComponent(file, { start: afterStart, end: afterEnd, side: "before", skip: 1 }) as { text: string }).text,
+      'Intro.\n\n<PackageManagers pkg="b" />\n\nAfter.\n',
+    );
+  });
+
+  it("refuses to remove anything that is not a component", () => {
+    const text = "Intro.\n\nMiddle.\n\nAfter.\n";
+    const { file, tree } = open("remove-plain.mdx", text);
+    const [start, end] = range(tree.children![0]!);
+    assert.equal(removeComponent(file, { start, end, side: "after", skip: 0 }).status, "stale");
+    assert.equal(removeComponent(file, { start, end: start, within: "item" }).status, "stale");
   });
 
   it("never inserts components into a .md page", () => {

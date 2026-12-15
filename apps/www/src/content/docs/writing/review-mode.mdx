@@ -20,10 +20,11 @@ Nothing reaches `astro build` or `astro preview`, and Nimbus never commits or st
 - **Text and formatting.** Type anywhere on the page. <kbd>⌘</kbd> <kbd>B</kbd>, <kbd>⌘</kbd> <kbd>I</kbd> and <kbd>⌘</kbd> <kbd>E</kbd> toggle bold, italic and code, and <kbd>⌘</kbd> <kbd>K</kbd> adds a link to the selected text. Put the cursor in a link to see its address, then click the address or press <kbd>⌘</kbd> <kbd>K</kbd> to change it. Clear the address to remove the link. Markdown shortcuts such as `## `, `- ` and ` ``` ` work as you type.
 - **Blocks.** Type `/` on an empty line for headings, lists, quotes, code, dividers and tables.
 - **Components.** The same menu inserts the Nimbus components your site registers in `src/components.ts`: callouts, steps, cards, tabs and install commands. Inside a step, card or tab, choose **New step**, **New card** or **New tab**, or press <kbd>Enter</kbd> on an empty last line.
+- **Removing components.** Inside a step, card or tab, choose **Delete step**, **Delete card** or **Delete tab**, or clear its text and press <kbd>Backspace</kbd>. **Delete block** removes the whole component. You can also press <kbd>Backspace</kbd> on the line after a component to select it, then <kbd>Backspace</kbd> again. <kbd>⌘</kbd> <kbd>Z</kbd> brings it back.
 - **Titles and labels.** Click the page title, a step, card or callout title, or a tab label to rename it. The sidebar and table of contents follow.
 - **Tables.** Hover a table for a **+** below it to add a row and one beside it to add a column.
 
-Components keep their place in review mode: edit the text inside them, not the component itself. Text a component computes, such as an install command, stays as it is.
+Components can't be moved in review mode. Text a component computes, such as an install command, stays as it is.
 
 ## What gets written
 

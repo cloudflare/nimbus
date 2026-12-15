@@ -245,10 +245,19 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     if (action === "component") {
       const file = reviewFileById(Number(body.file));
       if (!file) return send(res, 404, { status: "unknown" });
-      const { insertComponent, insertItem } = await import("./structure.js");
+      const { insertComponent, insertItem, removeComponent } = await import("./structure.js");
       const anchor = body.anchor as { start: number; end: number; side?: string; skip?: number } | null | undefined;
+      const count = (value: unknown) => Math.max(0, Math.floor(Number(value ?? 0)));
       const result =
-        body.op === "item"
+        body.op === "remove"
+          ? removeComponent(file, {
+              start: Number(body.start),
+              end: Number(body.end),
+              ...(body.within === "item" || body.within === "component"
+                ? { within: body.within, up: count(body.up) }
+                : { side: body.side === "before" ? ("before" as const) : ("after" as const), skip: count(body.skip) }),
+            })
+          : body.op === "item"
           ? insertItem(file, Number(body.start), Number(body.end))
           : insertComponent(
               file,

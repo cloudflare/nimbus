@@ -731,7 +731,10 @@ interface BusMember {
   busy(): boolean;
   view(): EditorView;
   ready(): Promise<void>;
+  inside(): Inside | null;
 }
+
+type Inside = { file: number; at: number; up: number };
 
 export interface Bus {
   members: Set<BusMember>;
@@ -998,7 +1001,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         await flush();
         const result = await post("revert", { undo: id });
         if (result.status !== "saved") {
-          toast("That insert can't be undone: the file changed since.");
+          toast("That change can't be undone: the file changed since.");
           return;
         }
         await bus.reloadAll();
@@ -1156,6 +1159,53 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (dispatch) newItem($from.before(1), $from.after(1));
     return true;
   };
+  const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
+  const removeSelected: Command = (state, dispatch) => {
+    const { selection } = state;
+    if (!(selection instanceof NodeSelection) || !isComponent(selection.node)) return false;
+    if (dispatch && rendered(selection.node)) void removeStructure(() => locateComponent(selection.from));
+    return true;
+  };
+  const removeEmptyRegion: Command = (state, dispatch) => {
+    if (!inItem || !state.selection.empty || state.doc.childCount !== 1 || !isEmptyParagraph(state.doc.firstChild!)) return false;
+    if (!dispatch) return true;
+    if (pendingTimer() && !saving) undo(state, dispatch);
+    void removeStructure(() => around("item"));
+    return true;
+  };
+  const rendered = (node: PMNode) => node.type === N.container || !INVISIBLE.has(loaded.islands.get(node.attrs.html)?.tagName ?? "");
+  const islandBeside = ($pos: ResolvedPos, direction: 1 | -1) => {
+    const depth = $pos.depth - 1;
+    const holder = $pos.node(depth);
+    let at = direction < 0 ? $pos.before() : $pos.after();
+    for (let index = $pos.index(depth) + direction; index >= 0 && index < holder.childCount; index += direction) {
+      const sibling = holder.child(index);
+      if (sibling.type !== N.island) break;
+      if (direction < 0) at -= sibling.nodeSize;
+      if (rendered(sibling)) return at;
+      if (direction > 0) at += sibling.nodeSize;
+    }
+    return -1;
+  };
+  const selectComponent: Command = (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || $from.parentOffset !== 0) return false;
+    const depth = $from.depth - 1;
+    const holder = $from.node(depth);
+    const emptied = holder.type === N.container && holder.childCount === 1 && !$from.parent.content.size;
+    const at = emptied ? $from.before(depth) : islandBeside($from, -1);
+    if (at < 0) return false;
+    dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, at)).scrollIntoView());
+    return true;
+  };
+  const selectNextComponent: Command = (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    if (!empty || !$from.parent.isTextblock || $from.parentOffset !== $from.parent.content.size) return false;
+    const at = islandBeside($from, 1);
+    if (at < 0) return false;
+    dispatch?.(state.tr.setSelection(NodeSelection.create(state.doc, at)).scrollIntoView());
+    return true;
+  };
   const plugins = () => [
     keepComponents((typed) => {
       if (Date.now() - blockedAt > 3000) toast("That selection covers a part of the page review mode can't remove, so it was kept.");
@@ -1191,8 +1241,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }),
       Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), inList),
       "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), inList),
-      Backspace: chainCommands(keepCovered, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
-      Delete: chainCommands(keepCovered, deleteIntoAtom),
+      Backspace: chainCommands(removeSelected, removeEmptyRegion, selectComponent, keepCovered, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
+      Delete: chainCommands(removeSelected, selectNextComponent, keepCovered, deleteIntoAtom),
       "Shift-ArrowUp": extendInCell(false),
       "Shift-ArrowDown": extendInCell(true),
       "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
@@ -1440,6 +1490,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         syncSources(file, [], outside);
         syncSources(file, fileOps, saved);
         for (const results of [outside, saved]) {
+          moveInside(file, results);
           fields.shift(file, results);
           for (const other of bus.members) if (other !== member) other.shift(file, results);
         }
@@ -1541,11 +1592,30 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   let readyNow: Promise<void> = Promise.resolve();
 
+  let inside: Inside | null = null;
+  let inItem = false;
+  const findInside = () => {
+    inside = null;
+    view.state.doc.descendants((node, pos) => {
+      const source = inside ? null : parseSrc(node.attrs.src ?? null);
+      if (source) inside = { file: source.file, at: source.start, up: view.state.doc.resolve(pos).depth };
+      return !inside && node.type === N.container;
+    });
+  };
+  const moveInside = (file: number, results: SaveResult[]) => {
+    if (!inside || inside.file !== file) return;
+    const { at } = inside;
+    const from = results.find((result) => result.start <= at && result.end > at)?.start ?? at;
+    inside = { ...inside, at: from + results.filter((result) => result.end <= from).reduce((sum, result) => sum + result.delta, 0) };
+  };
+
   const member: BusMember = {
     shift: (file, results) => {
       applyShift(file, results);
+      moveInside(file, results);
       fields.shift(file, results);
     },
+    inside: () => inside,
     flush: async () => {
       await flush();
       await fields.flush();
@@ -1555,6 +1625,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     ready: () => readyNow,
   };
   bus.members.add(member);
+  findInside();
 
   async function reload(html: string, since?: number): Promise<boolean> {
     const fresh = new DOMParser().parseFromString(html, "text/html");
@@ -1597,6 +1668,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
+    findInside();
     document.dispatchEvent(new Event("nimbus:remount"));
     void fields.attach();
     options.onSaved?.();
@@ -1811,6 +1883,76 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }
   }
 
+  type Removal = { file: number; start: number; end: number } & ({ within: "item" | "component"; up: number } | { side: "after" | "before"; skip: number });
+
+  const around = (within: "item" | "component"): Removal | null => (inside ? { file: inside.file, start: inside.at, end: inside.at, within, up: inside.up } : null);
+
+  const locateComponent = (pos: number): Removal | null => {
+    const { doc } = view.state;
+    const node = doc.nodeAt(pos);
+    const dom = view.nodeDOM(pos) as Element | null;
+    if (!node || !dom) return null;
+    for (const other of bus.members) {
+      const within = other !== member && dom.contains(other.view().dom) ? other.inside() : null;
+      if (within) return { file: within.file, start: within.at, end: within.at, within: "component", up: within.up };
+    }
+    const own: Removal[] = [];
+    node.descendants((child, offset) => {
+      const source = own.length ? null : parseSrc(child.attrs.src ?? null);
+      if (source) own.push({ file: source.file, start: source.start, end: source.start, within: "component", up: doc.resolve(pos + 1 + offset).depth - doc.resolve(pos).depth - 1 });
+      return !own.length && child.type === N.container;
+    });
+    if (own[0]) return own[0];
+    const $pos = doc.resolve(pos);
+    const parent = $pos.parent;
+    for (const side of ["after", "before"] as const) {
+      let skip = 0;
+      for (let index = $pos.index() + (side === "after" ? -1 : 1); index >= 0 && index < parent.childCount; index += side === "after" ? -1 : 1) {
+        const sibling = parent.child(index);
+        const source = parseSrc(sibling.attrs.src ?? null);
+        if (source) return { ...source, side, skip };
+        if (!isComponent(sibling)) break;
+        if (rendered(sibling)) skip++;
+      }
+    }
+    return null;
+  };
+
+  async function removeStructure(locate: () => Removal | null) {
+    if (held !== null) return;
+    setHeld([]);
+    try {
+      await flush();
+      const target = locate();
+      const views = [...bus.members]
+        .map((other) => other.view())
+        .filter((other) => other.dom.contains(view.dom))
+        .sort((a, b) => (a.dom.contains(b.dom) ? 1 : -1))
+        .map((other) => ({ view: other, near: other === view ? view.state.selection.from : other.posAtDOM(view.dom, 0) }));
+      const result = target ? await post("component", { op: "remove", ...target }) : null;
+      if (result?.status !== "saved") {
+        toast(result?.status === "stale" ? "This page changed on disk. Showing the latest." : "That couldn't be removed here.");
+        if (result) await bus.reloadAll();
+        return;
+      }
+      if (typeof result.undo === "string") bus.inserts.push(result.undo);
+      await bus.reloadAll();
+      const kept = views.find((entry) => !entry.view.isDestroyed && entry.view.dom.isConnected);
+      if (!kept) return;
+      const { doc } = kept.view.state;
+      kept.view.dispatch(kept.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(kept.near, doc.content.size)), -1)));
+      kept.view.focus();
+    } finally {
+      const items = held!;
+      if (!items.length) setHeld(null);
+      else
+        setTimeout(() => {
+          setHeld(null);
+          replay(items);
+        }, 30);
+    }
+  }
+
   const ready = (async () => {
     const first = fileIds()[0];
     if (first === undefined) return;
@@ -1834,17 +1976,47 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         const found = await post("itemOf", { file, start, end });
         const item = found.item as { item: string; label: string } | null;
         if (item) {
+          inItem = true;
           newItem = (from, to) => void insertStructure(from, to, (anchor) => ({ op: "item", start: anchor.start, end: anchor.end }), (found.placeholder as string | null) ?? null);
-          extra.unshift({
-            kind: "item",
-            glyph: "+",
-            label: `New ${item.label.toLowerCase()}`,
-            keywords: `new add ${item.label.toLowerCase()} item another`,
-            run: (_view, from, to) => newItem?.(from, to),
-          });
+          extra.unshift(
+            {
+              kind: "item",
+              glyph: "+",
+              label: `New ${item.label.toLowerCase()}`,
+              keywords: `new add ${item.label.toLowerCase()} item another`,
+              run: (_view, from, to) => newItem?.(from, to),
+            },
+            {
+              kind: "item-remove",
+              glyph: "−",
+              label: `Delete ${item.label.toLowerCase()}`,
+              keywords: `delete remove ${item.label.toLowerCase()} item`,
+              run: (target, from, to) => {
+                target.dispatch(target.state.tr.delete(from, to));
+                void removeStructure(() => around("item"));
+              },
+            },
+          );
         }
       }
     }
+    const containerAt = (state: EditorState) => {
+      const { $from } = state.selection;
+      for (let depth = $from.depth - 1; depth > 0; depth--) if ($from.node(depth).type === N.container) return $from.before(depth);
+      return -1;
+    };
+    extra.push({
+      kind: "block-remove",
+      glyph: "×",
+      label: "Delete block",
+      keywords: "delete remove block callout steps cards tabs",
+      when: (target) => inItem || containerAt(target.state) >= 0,
+      run: (target, from, to) => {
+        target.dispatch(target.state.tr.delete(from, to));
+        const at = containerAt(target.state);
+        void removeStructure(() => (at >= 0 ? locateComponent(at) : around("component")));
+      },
+    });
     menu.extend(extra);
   })();
   readyNow = ready;
@@ -2242,7 +2414,7 @@ const fetchPage = () =>
 const INVISIBLE = new Set(["SCRIPT", "STYLE", "LINK", "TEMPLATE"]);
 
 
-type BlockChoice = { kind: string; glyph: string; label: string; keywords: string; run: (view: EditorView, from: number, to: number) => void };
+type BlockChoice = { kind: string; glyph: string; label: string; keywords: string; when?: (view: EditorView) => boolean; run: (view: EditorView, from: number, to: number) => void };
 
 const SYNTAX: Record<string, string> = { h1: "#", h2: "##", h3: "###", bullet: "-", numbered: "1.", quote: ">", code: "```", divider: "---", table: "| |" };
 
@@ -2406,7 +2578,7 @@ function createMenu(onBlocked: (message: string) => void) {
         const text = view.state.doc.textBetween(from, Math.max(from, $from.pos), "\n");
         if (!text.startsWith("/") || $from.pos <= from || /\s{2}|\n/.test(text)) return close();
         const words = text.slice(1).toLowerCase().replace(/ /g, " ").split(/\s+/).filter(Boolean);
-        const visible = CHOICES.filter((choice) => words.every((word) => `${choice.keywords} ${choice.label.toLowerCase()}`.includes(word)));
+        const visible = CHOICES.filter((choice) => choice.when?.(view) !== false && words.every((word) => `${choice.keywords} ${choice.label.toLowerCase()}`.includes(word)));
         if (!visible.length) return close();
         open = { from, index: Math.min(open.index, visible.length - 1), visible };
         render(view);
@@ -2415,7 +2587,7 @@ function createMenu(onBlocked: (message: string) => void) {
       if (!tr.docChanged) return;
       const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 2), $from.parentOffset, "\n");
       if (before.endsWith("/") && (before.length === 1 || /\s/.test(before[0]!))) {
-        open = { from: $from.pos - 1, index: 0, visible: CHOICES };
+        open = { from: $from.pos - 1, index: 0, visible: CHOICES.filter((choice) => choice.when?.(view) !== false) };
         render(view);
       }
     },

@@ -127,6 +127,71 @@ export function itemOf(file: ReviewFile, start: number, end: number): { item: st
   return { item: found.node.name, label: COMPONENTS[found.node.name]?.label ?? found.node.name };
 }
 
+function enclosing(tree: Node, start: number, end: number): Found[] {
+  const chain: Found[] = [];
+  const search = (parent: Node, path: number[]) => {
+    const children = (parent.children as Node[] | undefined) ?? [];
+    const index = children.findIndex((child) => startOf(child) >= 0 && startOf(child) <= start && endOf(child) >= end);
+    if (index < 0) return;
+    const child = children[index]!;
+    if (child.type === "mdxJsxFlowElement") chain.push({ node: child, parent, index, path });
+    search(child, [...path, index]);
+  };
+  search(tree, []);
+  return chain;
+}
+
+const shape = (node: Node | undefined) => ((node?.children as Node[] | undefined) ?? []).map((child) => `${child.type}:${child.name ?? ""}`);
+
+function cut(text: string, start: number, end: number): string {
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  if (!/^[ \t>]*$/.test(text.slice(lineStart, start))) return text.slice(0, start) + text.slice(end);
+  const before = text.slice(0, lineStart);
+  let after = text.slice(end).replace(/^[ \t]*(\r?\n|$)/, "");
+  const blankBefore = /(^|\n)[ \t>]*\r?\n$/.test(before);
+  const lastChild = !after.trim() || /^[ \t>]*<\//.test(after);
+  if (lastChild) return (blankBefore ? before.replace(/[ \t>]*\r?\n$/, "") : before) + after;
+  if (blankBefore || !before.trim()) after = after.replace(/^[ \t>]*\r?\n/, "");
+  return before + after;
+}
+
+export type RemoveTarget = { start: number; end: number } & ({ within: "item" | "component"; up?: number } | { side: "after" | "before"; skip: number });
+
+export function removeComponent(file: ReviewFile, target: RemoveTarget): StructureResult {
+  if (!file.path.endsWith(".mdx")) return { status: "refused" };
+  const tree = parseLike(file, file.text) as Node | undefined;
+  if (!tree) return { status: "refused" };
+  let found: Found | undefined;
+  if ("within" in target) {
+    const chain = enclosing(tree, target.start, target.end);
+    const at = chain.length - 1 - (target.up ?? 0);
+    const inner = chain[at];
+    const outer = chain[at - 1];
+    const isItem = Boolean(inner?.node.name && outer && ITEM_PARENTS[inner.node.name] === outer.node.name);
+    if (target.within === "component") found = isItem ? outer : inner;
+    else if (isItem) found = shape(outer!.node).filter((entry) => entry === `mdxJsxFlowElement:${inner!.node.name}`).length > 1 ? inner : outer;
+  } else {
+    const anchor = findExact(tree, target.start, target.end);
+    if (!anchor) return { status: "stale" };
+    const siblings = (anchor.parent.children as Node[] | undefined) ?? [];
+    const step = target.side === "after" ? 1 : -1;
+    const index = anchor.index + step * (1 + target.skip);
+    const between = siblings.slice(Math.min(anchor.index, index) + 1, Math.max(anchor.index, index));
+    if (siblings[index] && between.every((node) => SKIPPABLE.has(node.type))) found = { node: siblings[index]!, parent: anchor.parent, index, path: anchor.path };
+  }
+  if (!found || found.node.type !== "mdxJsxFlowElement" || startOf(found.node) < 0) return { status: "stale" };
+  const text = cut(file.text, startOf(found.node), endOf(found.node));
+  const expected = shape(found.parent).filter((_, index) => index !== found.index);
+  try {
+    const after = parseLike(file, text) as Node | undefined;
+    const parent = after && (found.path.length ? childAt(after, found.path) : after);
+    if (!parent || shape(parent).join("|") !== expected.join("|")) return { status: "refused", reason: "verify" };
+  } catch {
+    return { status: "refused", reason: "verify" };
+  }
+  return { status: "saved", text };
+}
+
 export function insertItem(file: ReviewFile, start: number, end: number): StructureResult {
   const tree = parseLike(file, file.text) as Node | undefined;
   const found = tree && findItem(tree, start, end);
