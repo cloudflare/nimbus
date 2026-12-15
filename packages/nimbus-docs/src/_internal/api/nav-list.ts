@@ -17,18 +17,19 @@ export function apiNavList(
   operationPaths: Record<string, string>,
 ): { filename: string; body: string } {
   const rows: NavListRow[] = [];
-  const visit = (item: ApiNavItem) => {
+  const visit = (item: ApiNavItem, ancestors: string[]) => {
     const path = operationPaths[item.coordinate];
     if (item.href)
       rows.push({
         title: item.label,
         ...(item.method ? { method: item.method } : {}),
         ...(path ? { path } : {}),
+        ...(ancestors.length ? { group: ancestors.join(" › ") } : {}),
         url: item.href,
       });
-    item.children.forEach(visit);
+    item.children.forEach((child) => visit(child, [...ancestors, item.label]));
   };
-  nav.items.forEach(visit);
+  nav.items.forEach((item) => visit(item, []));
   const body = JSON.stringify(rows);
   return { filename: `nav-${pageAssetDigest(body)}.json`, body };
 }
