@@ -60,7 +60,8 @@ function indent(template: string, prefix: string, eol: string): string {
     .join(eol);
 }
 
-export type StructureResult = { status: "saved"; text: string; anchor?: { start: number; end: number }; sibling?: boolean } | { status: "refused" | "stale"; reason?: string };
+type Range = { start: number; end: number };
+export type StructureResult = { status: "saved"; text: string; anchor?: Range; added?: Range; sibling?: boolean } | { status: "refused" | "stale"; reason?: string };
 
 function verify(file: ReviewFile, text: string, path: number[], index: number, name: string, before: number): boolean {
   try {
@@ -87,6 +88,7 @@ export function insertComponent(file: ReviewFile, name: string, anchor: { start:
   let index: number;
   let before: number;
   let moved = anchor ? { start: anchor.start, end: anchor.end } : undefined;
+  let at: number;
   if (anchor) {
     const found = findExact(tree, anchor.start, anchor.end);
     if (!found) return { status: "stale" };
@@ -97,6 +99,7 @@ export function insertComponent(file: ReviewFile, name: string, anchor: { start:
       text = `${file.text.slice(0, anchor.start)}${inserted}${file.text.slice(anchor.start)}`;
       moved = { start: anchor.start + inserted.length, end: anchor.end + inserted.length };
       index = found.index;
+      at = anchor.start;
     } else {
       const siblings = (found.parent.children as Node[] | undefined) ?? [];
       let last = found.index;
@@ -107,6 +110,7 @@ export function insertComponent(file: ReviewFile, name: string, anchor: { start:
       const insertion = `${eol}${blank}${eol}${prefix}${indent(entry.template, prefix, eol)}${tight ? `${eol}${blank}` : ""}`;
       text = file.text.slice(0, end) + insertion + tail;
       index = last + 1;
+      at = end + eol.length * 2 + blank.length + prefix.length;
     }
     path = found.path;
     before = ((found.parent.children as Node[] | undefined) ?? []).length;
@@ -116,8 +120,10 @@ export function insertComponent(file: ReviewFile, name: string, anchor: { start:
     path = [];
     before = ((tree.children as Node[] | undefined) ?? []).length;
     index = before;
+    at = body.length + eol.length * 2;
   }
-  return verify(file, text, path, index, name, before) ? { status: "saved", text, anchor: moved } : { status: "refused", reason: "verify" };
+  const added = { start: at, end: at + indent(entry.template, linePrefix(text, at), eol).length };
+  return verify(file, text, path, index, name, before) ? { status: "saved", text, anchor: moved, added } : { status: "refused", reason: "verify" };
 }
 
 export function itemOf(file: ReviewFile, start: number, end: number): { item: string; label: string } | null {
@@ -202,7 +208,9 @@ export function insertItem(file: ReviewFile, start: number, end: number): Struct
   const itemStart = startOf(found.node);
   const itemEnd = endOf(found.node);
   const prefix = linePrefix(file.text, itemStart);
-  const text = `${file.text.slice(0, itemEnd)}${eol}${prefix}${indent(entry.template, prefix, eol)}${file.text.slice(itemEnd)}`;
+  const block = indent(entry.template, prefix, eol);
+  const text = `${file.text.slice(0, itemEnd)}${eol}${prefix}${block}${file.text.slice(itemEnd)}`;
   const before = ((found.parent.children as Node[] | undefined) ?? []).length;
-  return verify(file, text, [...found.path], found.index + 1, found.node.name!, before) ? { status: "saved", text } : { status: "refused", reason: "verify" };
+  const at = itemEnd + eol.length + prefix.length;
+  return verify(file, text, [...found.path], found.index + 1, found.node.name!, before) ? { status: "saved", text, added: { start: at, end: at + block.length } } : { status: "refused", reason: "verify" };
 }

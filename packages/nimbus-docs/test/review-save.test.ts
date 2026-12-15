@@ -287,6 +287,27 @@ describe("review structure", () => {
     );
   });
 
+  it("reports where the new component or item landed", () => {
+    const added = (result: unknown) => {
+      const { text, added } = result as { text: string; added: { start: number; end: number } };
+      return text.slice(added.start, added.end);
+    };
+    const aside = '<Aside type="note">\n  Write the note here.\n</Aside>';
+    const page = open("where.mdx", "Intro.\n\nAfter.\n");
+    const [start, end] = range(page.tree.children![0]!);
+    assert.equal(added(insertComponent(page.file, "Aside", { start, end })), aside);
+    assert.equal(added(insertComponent(page.file, "Aside", { start, end, side: "before" })), aside);
+    assert.equal(added(insertComponent(page.file, "Aside", null)), aside);
+
+    const same = '  <Step title="New step">\n    Describe this step.\n  </Step>\n';
+    const text = `<Steps>\n${same}${same}${same}</Steps>\n`;
+    const steps = open("same.mdx", text);
+    const second = text.indexOf("Describe", text.indexOf("Describe") + 1);
+    const result = insertItem(steps.file, second, second) as { text: string; added: { start: number; end: number } };
+    assert.equal(added(result), same.trim());
+    assert.equal(result.added.start, `<Steps>\n${same}${same}  `.length);
+  });
+
   const STEPS = '<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n  <Step title="Two">\n    Second body.\n  </Step>\n</Steps>';
 
   it("removes the item a position is in and keeps its siblings", () => {

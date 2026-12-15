@@ -239,7 +239,8 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const { itemOf } = await import("./structure.js");
       const { COMPONENTS } = await import("./registry.js");
       const found = itemOf(file, Number(body.start), Number(body.end));
-      return send(res, 200, { status: "ok", item: found, placeholder: found ? (COMPONENTS[found.item]?.placeholder ?? null) : null });
+      const entry = found ? COMPONENTS[found.item] : undefined;
+      return send(res, 200, { status: "ok", item: found, placeholder: entry?.placeholder ?? null, title: entry?.template?.match(/^<\w+ \w+="([^"]*)"/)?.[1] ?? null });
     }
 
     if (action === "component") {
@@ -271,7 +272,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const undo = randomBytes(8).toString("hex");
       inserts.set(undo, { file: file.id, before: file.text, after: result.text });
       if (inserts.size > 20) inserts.delete(inserts.keys().next().value!);
-      return send(res, 200, { status: "saved", undo, anchor: result.anchor, sibling: result.sibling, rev: rememberText(result.text) });
+      return send(res, 200, { status: "saved", undo, anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {

@@ -88,12 +88,18 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     fields = [];
   }
 
+  async function fetchEntries(ids: number[] = files()): Promise<PropEntry[] | null> {
+    const wanted = [...new Set(ids)];
+    if (region || !wanted.length) return null;
+    return ((await post("props", { files: wanted })).entries as PropEntry[] | undefined) ?? [];
+  }
+
   async function attach() {
-    if (region) return;
-    const ids = [...new Set(files())];
-    if (!ids.length) return;
-    const result = await post("props", { files: ids });
-    const entries = (result.entries as PropEntry[] | undefined) ?? [];
+    mount(await fetchEntries());
+  }
+
+  function mount(entries: PropEntry[] | null) {
+    if (!entries) return;
     detach();
     const editorRoot = root();
     const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
@@ -354,6 +360,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
 
   return {
     attach,
+    fetchEntries,
+    mount,
     detach,
     shift,
     flush: () => Promise.all(fields.map(save)),

@@ -241,7 +241,7 @@ export function reviewClient(
       if (editor !== current || current.busy()) return;
       current.syncHeadingIds(headings.map((heading) => heading.id || null));
       if (document.activeElement?.hasAttribute("data-nbr-prop")) {
-        scheduleRefresh();
+        document.addEventListener("focusout", scheduleRefresh, { once: true });
         return;
       }
       const before = lastRender;
