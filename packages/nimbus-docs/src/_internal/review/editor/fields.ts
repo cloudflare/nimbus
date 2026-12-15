@@ -295,7 +295,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       }
       if (event.key === "Enter" || event.key === "Escape") {
         event.preventDefault();
-        if (event.key === "Escape" || !next(field)) element.blur();
+        if (event.key === "Escape") void save(field);
+        else if (!next(field)) element.blur();
         return;
       }
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) event.preventDefault();

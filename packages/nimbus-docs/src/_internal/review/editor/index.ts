@@ -1379,9 +1379,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       "Shift-ArrowRight": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.end(),
       ArrowDown: chainCommands(tableVertical(1), enterTable(1), vertical(true)),
       ArrowUp: chainCommands(tableVertical(-1), enterTable(-1), vertical(false)),
-      Escape: () => {
+      Escape: (state, dispatch) => {
         void flush();
-        (view.dom as HTMLElement).blur();
+        if (!state.selection.empty && !(state.selection instanceof NodeSelection)) dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, state.selection.head)));
         return true;
       },
     }),
