@@ -358,8 +358,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       return;
     }
     if (typeof result.rev === "string") bases.set(entry.file, result.rev);
-    if (typeof result.undo === "string") bus.inserts.push(result.undo);
-    for (const id of (result.dropped as string[] | undefined) ?? []) if (bus.inserts.includes(id)) bus.inserts.splice(bus.inserts.indexOf(id), 1);
+    bus.record(result);
     const moved: Shift = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
     for (const member of bus.members) member.shift(entry.file, [moved]);
     field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };

@@ -8,7 +8,7 @@ import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
 import { insertComponent, insertItem, removeComponent } from "../src/_internal/review/structure.ts";
-import { journal, scriptValue } from "../src/_internal/review/server.ts";
+import { joinJournal, journal, scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
 
@@ -435,6 +435,24 @@ describe("review undo", () => {
     assert.deepEqual(journal(900, "d", "b", true), { dropped: [renamed.undo, again.undo] });
     assert.equal(typeof journal(900, "b", "z", true).undo, "string");
     assert.ok(added.undo);
+  });
+
+  it("keeps one step for a typed change that is partly taken back", () => {
+    const typed = journal(901, "a", "abc");
+    assert.deepEqual(journal(901, "abc", "ab", typed.undo), {});
+    assert.deepEqual(journal(901, "ab", "a", typed.undo), { dropped: [typed.undo] });
+  });
+
+  it("records a new step when the rewound step is not the latest one", () => {
+    const typed = journal(902, "a", "b");
+    journal(902, "b", "c");
+    assert.equal(typeof journal(902, "c", "x", typed.undo).undo, "string");
+  });
+
+  it("folds a cleared placeholder into the step that follows it", () => {
+    const cleared = journal(903, "starter", "");
+    assert.deepEqual(joinJournal(903, ""), { before: "starter", dropped: [cleared.undo] });
+    assert.deepEqual(joinJournal(903, ""), { before: "" });
   });
 });
 

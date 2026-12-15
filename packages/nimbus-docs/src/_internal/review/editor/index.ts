@@ -3,7 +3,7 @@ import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { history, redo, undo, undoDepth } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { addColumnAfter, addRowAfter, CellSelection, TableMap, tableEditing } from "prosemirror-tables";
@@ -730,6 +730,7 @@ interface BusMember {
   flush(): Promise<void>;
   busy(): boolean;
   view(): EditorView;
+  undo(): boolean;
   ready(): Promise<void>;
   inside(): Inside | null;
 }
@@ -741,6 +742,8 @@ export interface Bus {
   members: Set<BusMember>;
   reloadAll: () => Promise<void>;
   inserts: string[];
+  texts: Map<string, EditorView>;
+  record: (result: Record<string, unknown>, owner?: EditorView) => void;
   edits: number;
   last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
@@ -942,7 +945,23 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   const codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
   let loaded = loadDocument(root, codeUnits);
   root.replaceChildren();
-  const bus: Bus = options.bus ?? { members: new Set(), reloadAll: async () => {}, inserts: [], edits: 0 };
+  const bus: Bus = options.bus ?? {
+    members: new Set(),
+    reloadAll: async () => {},
+    inserts: [],
+    texts: new Map(),
+    edits: 0,
+    record: (result, owner) => {
+      for (const id of (result.dropped as string[] | undefined) ?? []) {
+        const at = bus.inserts.indexOf(id);
+        if (at !== -1) bus.inserts.splice(at, 1);
+        bus.texts.delete(id);
+      }
+      if (typeof result.undo !== "string") return;
+      bus.inserts.push(result.undo);
+      if (owner) bus.texts.set(result.undo, owner);
+    },
+  };
   const spawn = (holder: HTMLElement) => startEditor({ root: holder, post, toast, onSaved: options.onSaved, onMerged: options.onMerged, units: codeUnits, bus, region: true });
 
   const baselines = new Map<string, Baseline>();
@@ -975,6 +994,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   let saving: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let rewind: string | true | null = null;
   let lastFailure = "";
 
   const toolbar = createToolbar();
@@ -1012,13 +1032,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
 
   const undoInsert: Command = (_state, dispatch) => {
-    const id = bus.inserts.at(-1);
-    if (!id) return false;
+    if (!bus.inserts.length) return false;
     if (dispatch) {
-      bus.inserts.pop();
       const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
       undoing = undoing.catch(() => {}).then(async () => {
         await Promise.all([...bus.members].map((member) => member.flush()));
+        const id = bus.inserts.pop();
+        if (!id) return;
+        bus.texts.delete(id);
         const result = await post("revert", { undo: id });
         if (result.status !== "saved") {
           toast("That change can't be undone: the file changed since.");
@@ -1029,6 +1050,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       });
     }
     return true;
+  };
+
+  const undoAny: Command = (state, dispatch) => {
+    const top = bus.inserts.at(-1);
+    const unsaved = pendingTimer() || Boolean(saving);
+    const mine = top !== undefined && bus.texts.get(top) === view;
+    if (!undoDepth(state) || !(unsaved || mine || top === undefined)) return undoInsert(state, dispatch);
+    if (dispatch && !unsaved && mine) rewind = top;
+    return undo(state, dispatch);
   };
 
   const leaveTopLevel = (index: number) => {
@@ -1168,7 +1198,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const stops = found ? stopsIn(found.host) : [];
       const body = stops[stops.indexOf(title) + 1];
       const target = (body && [...bus.members].map((member) => member.view()).find((other) => other.dom === body)) ?? view;
-      return undo(target.state, target.dispatch) || undoInsert(target.state, target.dispatch);
+      const member = [...bus.members].find((other) => other.view() === target);
+      return member ? member.undo() : undoAny(view.state, view.dispatch);
     };
     bus.titleOf = (body) => {
       const found = hostOf(body);
@@ -1360,7 +1391,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       },
     }),
     keymap({
-      "Mod-z": chainCommands(undo, undoInsert, () => true),
+      "Mod-z": chainCommands(undoAny, () => true),
       "Shift-Mod-z": chainCommands(redo, () => true),
       "Mod-y": chainCommands(redo, () => true),
       "Mod-b": toggleAll(M.strong!),
@@ -1455,6 +1486,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         const state = view.state.apply(tr);
         view.updateState(state);
         if (tr.docChanged && !tr.getMeta("nbr-sync")) {
+          const undone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === false;
+          rewind = undone ? (rewind ?? true) : null;
           bus.edits++;
           bus.last = view;
           schedule();
@@ -1604,6 +1637,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
     }
     lastFailure = "";
+    const rewound = rewind;
+    rewind = null;
     if (!ops.length) return;
     saving = (async () => {
       const byFile = new Map<number, Op[]>();
@@ -1613,7 +1648,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           file,
           rev: bases.get(file),
           ops: fileOps.map(({ replace, anchor, before, after }) => ({ replace, anchor, before, after })),
+          rewind: rewound ?? undefined,
         });
+        bus.record(result, view);
         if (result.status === "saved" && typeof result.rev === "string") bases.set(file, result.rev);
         if (result.status !== "saved") {
           if (result.status === "stale") {
@@ -1800,6 +1837,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     },
     busy: () => Boolean(saving) || pendingTimer() || fields.busy(),
     view: () => view,
+    undo: () => undoAny(view.state, view.dispatch),
     ready: () => Promise.all([readyNow, attached]).then(() => {}),
   };
   bus.members.add(member);
@@ -1837,11 +1875,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         index = childIndex;
       }
     });
+    if (index === -1 && doc.childCount === view.state.doc.childCount && doc.maybeChild(oldIndex)?.isTextblock) index = oldIndex;
     const found = index !== -1;
     if (!found) index = Math.max(0, Math.min(oldIndex, doc.childCount) - 1);
     let pos = 0;
     for (let child = 0; child < Math.min(index, doc.childCount); child++) pos += doc.child(child).nodeSize;
-    const target = found ? Math.min(pos + Math.max(0, offset), doc.content.size) : Math.min(pos + doc.child(index).nodeSize - 1, doc.content.size);
+    const end = pos + doc.child(index).nodeSize - 1;
+    const target = Math.min(found ? Math.min(pos + Math.max(0, offset), end) : end, doc.content.size);
     const selection = Selection.near(doc.resolve(target), found ? 1 : -1);
     const page = document.documentElement;
     page.setAttribute("data-nbr-still", "");
@@ -2070,7 +2110,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         await bus.reloadAll();
         return;
       }
-      if (typeof result.undo === "string") bus.inserts.push(result.undo);
+      bus.record(result);
       await bus.reloadAll();
       const moved = result.anchor as { start: number; end: number } | undefined;
       const added = result.added as { start: number; end: number } | undefined;
@@ -2166,7 +2206,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         if (result) await bus.reloadAll();
         return false;
       }
-      if (typeof result.undo === "string") bus.inserts.push(result.undo);
+      bus.record(result);
       await bus.reloadAll();
       if (result.sibling && (await refocus(mark))) return true;
       focusNear();
@@ -2258,8 +2298,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
     if (target?.isContentEditable || target?.closest?.("input, textarea, select")) return;
     event.preventDefault();
-    const edited = [...bus.members].map((other) => other.view()).find((other) => other === bus.last) ?? view;
-    chainCommands(undo, undoInsert)(edited.state, edited.dispatch);
+    ([...bus.members].find((other) => other.view() === bus.last) ?? member).undo();
   };
   if (!options.region) document.addEventListener("keydown", undoOutside);
 
@@ -2268,6 +2307,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       document.removeEventListener("keydown", undoOutside);
       clearTimeout(timer);
       bus.members.delete(member);
+      for (const [id, owner] of bus.texts) if (owner === view) bus.texts.delete(id);
       fields.detach();
       toolbar.destroy();
       tableBar?.destroy();

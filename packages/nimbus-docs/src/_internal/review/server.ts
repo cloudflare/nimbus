@@ -45,11 +45,12 @@ export function scriptValue(value: unknown): string {
 const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
 
 const inserts = new Map<string, { file: number; before: string; after: string }>();
-const lastEdit = new Map<number, { before: string; after: string }>();
 
-export function journal(file: number, before: string, after: string, rewind = false): { undo?: string; dropped?: string[] } {
+const journalOf = (file: number) => [...inserts].filter(([, entry]) => entry.file === file);
+
+export function journal(file: number, before: string, after: string, rewind: boolean | string = false): { undo?: string; dropped?: string[] } {
   if (rewind) {
-    const entries = [...inserts].filter(([, entry]) => entry.file === file);
+    const entries = journalOf(file);
     let at = entries.length - 1;
     while (at >= 0 && entries[at]![1].before !== after) at--;
     if (at >= 0) {
@@ -57,11 +58,23 @@ export function journal(file: number, before: string, after: string, rewind = fa
       for (const id of dropped) inserts.delete(id);
       return { dropped };
     }
+    const top = entries.at(-1);
+    if (top && top[0] === rewind && top[1].after === before) {
+      top[1].after = after;
+      return {};
+    }
   }
   const undo = randomBytes(8).toString("hex");
   inserts.set(undo, { file, before, after });
-  if (inserts.size > 50) inserts.delete(inserts.keys().next().value!);
+  if (inserts.size > 200) inserts.delete(inserts.keys().next().value!);
   return { undo };
+}
+
+export function joinJournal(file: number, text: string): { before: string; dropped?: string[] } {
+  const top = journalOf(file).at(-1);
+  if (!top || top[1].after !== text) return { before: text };
+  inserts.delete(top[0]);
+  return { before: top[1].before, dropped: [top[0]] };
 }
 
 let contentChangedAt = 0;
@@ -287,8 +300,8 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
             );
       if (result.status !== "saved") return send(res, 409, result);
       writeSource(file.path, result.text);
-      const joined = body.joins === true ? lastEdit.get(file.id) : undefined;
-      return send(res, 200, { status: "saved", ...journal(file.id, joined?.after === file.text ? joined.before : file.text, result.text), anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
+      const joined = body.joins === true ? joinJournal(file.id, file.text) : { before: file.text };
+      return send(res, 200, { status: "saved", dropped: joined.dropped, ...journal(file.id, joined.before, result.text), anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {
@@ -336,11 +349,9 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? [], typeof body.rev === "string" ? body.rev : undefined);
       if (result.status !== "saved") return send(res, 409, result);
       const current = reviewFileById(Number(body.file))?.text;
-      if (result.text !== current) {
-        if (current !== undefined) lastEdit.set(Number(body.file), { before: current, after: result.text });
-        writeSource(result.path, result.text);
-      }
-      return send(res, 200, { status: "saved", ops: result.ops, outside: result.outside, partial: result.partial, rev: rememberText(result.text) });
+      if (result.text !== current) writeSource(result.path, result.text);
+      const noted = current === undefined || result.text === current ? {} : journal(Number(body.file), current, result.text, typeof body.rewind === "string" || body.rewind === true ? body.rewind : false);
+      return send(res, 200, { status: "saved", ...noted, ops: result.ops, outside: result.outside, partial: result.partial, rev: rememberText(result.text) });
     }
 
     return send(res, 404, { status: "unknown" });
