@@ -286,9 +286,10 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
 
     if (action === "props") {
       const { propsFor } = await import("./props.js");
+      const { ITEM_PARENTS } = await import("./registry.js");
       const entries = ((body.files as number[] | undefined) ?? []).flatMap((id) => {
         const file = reviewFileById(Number(id));
-        return file ? propsFor(file) : [];
+        return file ? propsFor(file).map((entry) => ({ ...entry, item: Boolean(entry.component && ITEM_PARENTS[entry.component]) })) : [];
       });
       return send(res, 200, { status: "ok", entries });
     }

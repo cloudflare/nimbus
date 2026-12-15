@@ -1588,7 +1588,17 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     pendingSrc.clear();
   }
 
-  const fields = createFields({ post, toast, onSaved: options.onSaved, region: options.region, bus, bases, files: fileIds, root: () => view.dom as HTMLElement });
+  const fields = createFields({
+    post,
+    toast,
+    onSaved: options.onSaved,
+    region: options.region,
+    bus,
+    bases,
+    files: fileIds,
+    root: () => view.dom as HTMLElement,
+    removeItem: (at, element) => removeStructure(() => ({ ...at(), within: "item", up: 0 }), element),
+  });
 
   let readyNow: Promise<void> = Promise.resolve();
 
@@ -1918,8 +1928,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return null;
   };
 
-  async function removeStructure(locate: () => Removal | null) {
-    if (held !== null) return;
+  async function removeStructure(locate: () => Removal | null, beside?: Node): Promise<boolean> {
+    if (held !== null) return false;
     setHeld([]);
     try {
       await flush();
@@ -1928,20 +1938,21 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         .map((other) => other.view())
         .filter((other) => other.dom.contains(view.dom))
         .sort((a, b) => (a.dom.contains(b.dom) ? 1 : -1))
-        .map((other) => ({ view: other, near: other === view ? view.state.selection.from : other.posAtDOM(view.dom, 0) }));
+        .map((other) => ({ view: other, near: other === view && !beside ? view.state.selection.from : other.posAtDOM(beside ?? view.dom, 0) }));
       const result = target ? await post("component", { op: "remove", ...target }) : null;
       if (result?.status !== "saved") {
         toast(result?.status === "stale" ? "This page changed on disk. Showing the latest." : "That couldn't be removed here.");
         if (result) await bus.reloadAll();
-        return;
+        return false;
       }
       if (typeof result.undo === "string") bus.inserts.push(result.undo);
       await bus.reloadAll();
       const kept = views.find((entry) => !entry.view.isDestroyed && entry.view.dom.isConnected);
-      if (!kept) return;
+      if (!kept) return true;
       const { doc } = kept.view.state;
       kept.view.dispatch(kept.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(kept.near, doc.content.size)), -1)));
       kept.view.focus();
+      return true;
     } finally {
       const items = held!;
       if (!items.length) setHeld(null);

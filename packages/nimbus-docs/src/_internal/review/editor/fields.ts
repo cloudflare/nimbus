@@ -10,6 +10,7 @@ interface PropEntry {
   raw: string;
   start: number;
   end: number;
+  item?: boolean;
 }
 
 interface PropField {
@@ -18,6 +19,7 @@ interface PropField {
   element: HTMLElement;
   timer?: ReturnType<typeof setTimeout>;
   saving?: Promise<void>;
+  removing?: boolean;
   cleanup: () => void;
 }
 
@@ -26,6 +28,7 @@ interface FieldsOptions extends Pick<EditorOptions, "post" | "toast" | "onSaved"
   bases: Map<number, string>;
   files: () => number[];
   root: () => HTMLElement;
+  removeItem: (at: () => { file: number; start: number; end: number }, element: HTMLElement) => Promise<boolean>;
 }
 
 const flatText = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
@@ -39,8 +42,19 @@ const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLEle
       accept(element),
   );
 
-export function createFields({ post, toast, onSaved, region, bus, bases, files, root }: FieldsOptions) {
+export function createFields({ post, toast, onSaved, region, bus, bases, files, root, removeItem }: FieldsOptions) {
   let fields: PropField[] = [];
+
+  const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && Boolean(field.entry.item) && !text;
+
+  async function drop(field: PropField) {
+    clearTimeout(field.timer);
+    field.removing = true;
+    const { file } = field.entry;
+    if (await removeItem(() => ({ file, start: field.entry.start, end: field.entry.end }), field.element)) return;
+    field.removing = false;
+    if (field.element.isConnected) field.element.textContent = field.entry.value;
+  }
 
   function shift(file: number, results: Shift[]) {
     for (const field of fields) {
@@ -169,7 +183,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       };
       input.addEventListener("keydown", (keyEvent) => {
         keyEvent.stopPropagation();
-        if (keyEvent.key === "Enter" || keyEvent.key === "Escape") finish(true);
+        if (removes(keyEvent, field, input.value)) {
+          keyEvent.preventDefault();
+          finish(false);
+          void drop(field);
+        } else if (keyEvent.key === "Enter" || keyEvent.key === "Escape") finish(true);
       });
       input.addEventListener("blur", () => finish(true));
     };
@@ -213,6 +231,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     };
     const onKey = (event: KeyboardEvent) => {
       event.stopPropagation();
+      if (removes(event, field, flatText(element.textContent))) {
+        event.preventDefault();
+        void drop(field);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
         event.preventDefault();
         const range = document.createRange();
@@ -262,9 +285,10 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
 
   async function write(field: PropField) {
     const value = flatText(field.element.textContent);
-    if (value === field.entry.value) return;
+    if (field.removing || value === field.entry.value) return;
     const { entry } = field;
     if (!value) {
+      if (document.activeElement === field.element) return;
       toast("A title can't be empty, so it was put back.");
       field.element.textContent = entry.value;
       return;

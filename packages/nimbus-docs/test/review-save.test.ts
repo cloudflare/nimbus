@@ -273,6 +273,14 @@ describe("review structure", () => {
     assert.equal((result as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n</Steps>\n\nAfter.\n');
   });
 
+  it("removes an item from a position in its opening tag", () => {
+    const text = `Intro.\n\n${STEPS}\n`;
+    const { file } = open("remove-by-title.mdx", text);
+    const start = text.indexOf('"Two"');
+    const result = removeComponent(file, { start, end: start + 5, within: "item" });
+    assert.equal((result as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n</Steps>\n');
+  });
+
   it("removes the whole component with its last item", () => {
     const text = 'Intro.\n\n<Steps>\n  <Step title="One">\n    Body.\n  </Step>\n</Steps>\n\nAfter.\n';
     const { file } = open("remove-last-item.mdx", text);
