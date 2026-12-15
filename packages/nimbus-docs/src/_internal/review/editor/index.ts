@@ -1,4 +1,4 @@
-import type { Node as PMNode, MarkType, NodeType } from "prosemirror-model";
+import type { Node as PMNode, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
@@ -124,6 +124,8 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-add[hidden] { display: none; }
 .nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
+.nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.nbr-toolbar2[hidden], .nbr-toolbar2 [hidden], .nbr-menu2[hidden] { display: none; }
 .nbr-menu2 { flex-direction: column; min-width: 220px; max-height: 320px; overflow: auto; }
 .nbr-menu2 button[aria-selected="true"] { background: var(--nb-muted, #f2f2f2); }
 .nbr-prop-input { z-index: 2147483001; box-sizing: border-box; margin: 0; border: 0; outline: none; box-shadow: none; }
@@ -1899,6 +1901,25 @@ function stickyTop(): number {
   return bottom;
 }
 
+function linkAt($pos: ResolvedPos, sides: ("after" | "before")[]) {
+  const parent = $pos.parent;
+  for (const side of sides) {
+    const found = side === "after" ? parent.childAfter($pos.parentOffset) : parent.childBefore($pos.parentOffset);
+    const mark = found.node?.marks.find((candidate) => candidate.type === M.link);
+    if (!mark) continue;
+    let first = found.index;
+    let last = found.index;
+    while (first > 0 && mark.isInSet(parent.child(first - 1).marks)) first--;
+    while (last < parent.childCount - 1 && mark.isInSet(parent.child(last + 1).marks)) last++;
+    let from = $pos.start();
+    for (let index = 0; index < first; index++) from += parent.child(index).nodeSize;
+    let to = from;
+    for (let index = first; index <= last; index++) to += parent.child(index).nodeSize;
+    return { from, to, attrs: mark.attrs as { href: string; title: string | null; extra: string | null } };
+  }
+  return null;
+}
+
 function createToolbar() {
   const element = document.createElement("div");
   element.className = "nbr-toolbar2";
@@ -1938,13 +1959,19 @@ function createToolbar() {
   document.body.append(element);
 
   let linkRange: { from: number; to: number } | null = null;
+  let linkKept: { title?: string | null; extra?: string | null } = {};
   const SAFE = /^(https?:\/\/|mailto:|\/|#|\.{1,2}\/)/i;
 
   function link(view: EditorView) {
     current = view;
-    const { from, to, empty } = view.state.selection;
-    if (empty) return;
+    const { $from, $to, empty } = view.state.selection;
+    const start = linkAt($from, empty ? ["after", "before"] : ["after"]);
+    const end = empty ? start : linkAt($to, ["before"]);
+    if (empty && !start) return;
+    const from = start?.from ?? $from.pos;
+    const to = end?.to ?? $to.pos;
     linkRange = { from, to };
+    linkKept = start && end && start.from === end.from ? start.attrs : {};
     let existing = "";
     view.state.doc.nodesBetween(from, to, (node) => {
       const mark = node.marks.find((candidate) => candidate.type === M.link);
@@ -1960,18 +1987,52 @@ function createToolbar() {
   }
 
   function closeLink() {
+    if (input.hidden) return;
     input.hidden = true;
-    markButtons.forEach(({ button }) => (button.hidden = false));
     linkButton.hidden = false;
     linkRange = null;
+    if (current) show(current);
+  }
+
+  function show(view: EditorView) {
+    current = view;
+    if (!input.hidden) return;
+    const selection = view.state.selection;
+    const inLink = selection.empty ? linkAt(selection.$from, ["after", "before"]) : null;
+    if ((selection.empty && !inLink) || !view.hasFocus() || selection instanceof NodeSelection || selection.$from.parent.type === N.code_block) {
+      element.hidden = true;
+      return;
+    }
+    const from = inLink?.from ?? selection.from;
+    const to = inLink?.to ?? selection.to;
+    markButtons.forEach(({ button }) => (button.hidden = !!inLink));
+    linkButton.textContent = inLink ? inLink.attrs.href : "Link";
+    linkButton.title = inLink ? "Edit link (⌘K)" : "Link (⌘K)";
+    linkButton.classList.toggle("nbr-href", !!inLink);
+    const start = view.coordsAtPos(from);
+    const end = view.coordsAtPos(to);
+    element.hidden = false;
+    const width = element.offsetWidth;
+    const left = Math.max(8, Math.min((start.left + end.right) / 2 - width / 2, window.innerWidth - width - 8));
+    element.style.left = `${left + window.scrollX}px`;
+    const above = Math.min(start.top, end.top) - element.offsetHeight - 8;
+    const placed = above < stickyTop() ? Math.max(start.bottom, end.bottom) + 8 : above;
+    element.style.top = `${placed + window.scrollY}px`;
+    for (const { button, type } of markButtons) {
+      let active = false;
+      view.state.doc.nodesBetween(from, to, (node) => {
+        if (node.isText && type().isInSet(node.marks)) active = true;
+      });
+      button.setAttribute("aria-pressed", String(active));
+    }
   }
 
   input.addEventListener("keydown", (event) => {
     if (!current || !linkRange) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      closeLink();
       current.focus();
+      closeLink();
       return;
     }
     if (event.key !== "Enter") return;
@@ -1984,45 +2045,21 @@ function createToolbar() {
         : typed;
     const { from, to } = linkRange;
     const tr = current.state.tr.removeMark(from, to, M.link);
-    if (href && SAFE.test(href)) tr.addMark(from, to, M.link!.create({ href }));
+    if (href && SAFE.test(href)) tr.addMark(from, to, M.link!.create({ ...linkKept, href }));
     else if (href) {
       input.setCustomValidity("Use a web, relative or mailto link");
       input.reportValidity();
       return;
     }
     current.dispatch(tr);
-    closeLink();
     current.focus();
+    closeLink();
   });
   input.addEventListener("blur", () => setTimeout(closeLink, 100));
 
   return {
     link,
-    update(view: EditorView) {
-      current = view;
-      if (!input.hidden) return;
-      const { from, to, empty } = view.state.selection;
-      if (empty || !view.hasFocus() || view.state.selection instanceof NodeSelection || view.state.selection.$from.parent.type === N.code_block) {
-        element.hidden = true;
-        return;
-      }
-      const start = view.coordsAtPos(from);
-      const end = view.coordsAtPos(to);
-      element.hidden = false;
-      const width = element.offsetWidth;
-      const left = Math.max(8, Math.min((start.left + end.right) / 2 - width / 2, window.innerWidth - width - 8));
-      element.style.left = `${left + window.scrollX}px`;
-      const above = Math.min(start.top, end.top) - element.offsetHeight - 8;
-      const placed = above < stickyTop() ? Math.max(start.bottom, end.bottom) + 8 : above;
-      element.style.top = `${placed + window.scrollY}px`;
-      for (const { button, type } of markButtons) {
-        let active = false;
-        view.state.doc.nodesBetween(from, to, (node) => {
-          if (node.isText && type().isInSet(node.marks)) active = true;
-        });
-        button.setAttribute("aria-pressed", String(active));
-      }
-    },
+    update: show,
     destroy() {
       element.remove();
     },
