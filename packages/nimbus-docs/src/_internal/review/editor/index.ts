@@ -2304,6 +2304,7 @@ function createMenu(onBlocked: (message: string) => void) {
 
   const render = (view: EditorView) => {
     if (!open) return;
+    const scrolled = element.scrollTop;
     element.replaceChildren(
       ...open.visible.map((choice, index) => {
         const button = document.createElement("button");
@@ -2339,6 +2340,10 @@ function createMenu(onBlocked: (message: string) => void) {
     const top = downward ? coords.bottom + 6 : coords.top - height - 6;
     element.style.left = `${coords.left + window.scrollX}px`;
     element.style.top = `${top + window.scrollY}px`;
+    const selected = element.children[open.index] as HTMLElement;
+    const above = selected.offsetTop;
+    const below = above + selected.offsetHeight - element.clientHeight;
+    element.scrollTop = Math.max(below, Math.min(above, scrolled));
   };
 
   const close = () => {
