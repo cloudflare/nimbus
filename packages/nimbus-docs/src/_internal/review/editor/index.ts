@@ -1385,7 +1385,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         },
         blur: () => {
           schedule(0);
-          setTimeout(() => tableBar?.update());
+          setTimeout(() => {
+            tableBar?.update();
+            toolbar.update(view);
+          });
           return false;
         },
       },
@@ -2315,7 +2318,9 @@ function createToolbar() {
     if (!input.hidden) return;
     const selection = view.state.selection;
     const inLink = selection.empty ? linkAt(selection.$from, ["after", "before"]) : null;
-    if ((selection.empty && !inLink) || !view.hasFocus() || selection instanceof NodeSelection || selection.$from.parent.type === N.code_block) {
+    const { $from, $to } = selection;
+    const starter = $from.sameParent($to) && $from.pos === $from.start() && $to.pos === $from.end() && PLACEHOLDERS.has($from.parent.textContent);
+    if ((selection.empty && !inLink) || starter || !view.hasFocus() || selection instanceof NodeSelection || $from.parent.type === N.code_block) {
       element.hidden = true;
       return;
     }
