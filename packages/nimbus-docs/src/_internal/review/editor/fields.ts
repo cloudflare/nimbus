@@ -1,3 +1,4 @@
+import { Selection } from "prosemirror-state";
 import type { Shift } from "../apply.js";
 import type { Bus, EditorOptions } from "./index.js";
 
@@ -46,6 +47,23 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
   let fields: PropField[] = [];
 
   const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && Boolean(field.entry.item) && !text;
+
+  function next(field: PropField): boolean {
+    if (bus.step?.(field.element, true)) return true;
+    if (field.entry.kind !== "frontmatter") return false;
+    const description = field.entry.name === "title" ? fields.find((other) => other.entry.kind === "frontmatter" && other.entry.name === "description") : undefined;
+    if (description) {
+      description.element.focus();
+      window.getSelection()?.selectAllChildren(description.element);
+      window.getSelection()?.collapseToEnd();
+      return true;
+    }
+    const page = [...bus.members].map((member) => member.view()).find((view) => view.dom === root());
+    if (!page) return false;
+    page.focus();
+    page.dispatch(page.state.tr.setSelection(Selection.atStart(page.state.doc)).scrollIntoView());
+    return true;
+  }
 
   async function drop(field: PropField) {
     clearTimeout(field.timer);
@@ -246,7 +264,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       }
       if (event.key === "Enter" || event.key === "Escape") {
         event.preventDefault();
-        element.blur();
+        if (event.key === "Escape" || !next(field)) element.blur();
         return;
       }
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.shiftKey && bus.step?.(element, event.key === "ArrowDown")) event.preventDefault();
