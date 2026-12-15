@@ -117,6 +117,14 @@ export function insertBlocks(source: string, offset: number, anchorStart: number
   return [`${source.slice(0, offset)}${eol}${blank}${eol}${prefix}${body}${source.slice(offset)}`];
 }
 
+export function fillBlocks(source: string, element: number, close: number, nodes: PatchNode[], mdx: boolean): string[] {
+  const outer = linePrefix(source, element);
+  const prefix = `${outer}  `;
+  const eol = /\r\n/.test(source) ? "\r\n" : "\n";
+  const body = indent(matchDelimiters("", source)(serializeBlocks(nodes, mdx, sourceStyle(source))), prefix).replace(/\r?\n/g, eol);
+  return [`${source.slice(0, close).replace(/[ \t\r\n]*$/, "")}${eol}${prefix}${body}${eol}${outer}${source.slice(close)}`];
+}
+
 export function patchUnit(source: string, start: number, end: number, before: PatchNode[], after: PatchNode[], mdx: boolean): string[] {
   const splice = (from: number, to: number, text: string) => source.slice(0, from) + text + source.slice(to);
   const prefix = linePrefix(source, start);

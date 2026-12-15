@@ -904,6 +904,7 @@ interface Op {
   after: Md[];
   sent: PMNode[];
   anchorUid?: string;
+  key?: string;
 }
 
 const bases = new Map<number, string>();
@@ -1350,8 +1351,11 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (!base) return undefined;
       const current: PMNode[] = [];
       parent.forEach((child) => current.push(child));
+      const filled = current.some((child) => !isEmptyParagraph(child));
       const unchanged = current.map((child) => {
         const original = base.nodes.get(child.attrs.uid);
+        const source = original && parseSrc(original.attrs.src);
+        if (filled && source && source.start === source.end) return null;
         return original && sameUnit(original, child) ? child.attrs.uid : null;
       });
       const pairs = lcs(base.uids, unchanged);
@@ -1379,6 +1383,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             before: baseSegment.map(toMdast),
             after: currentSegment.map(toMdast),
             sent: currentSegment,
+            key,
           });
         } else {
           const left = bi >= 0 ? base.nodes.get(base.uids[bi]!) : undefined;
@@ -1531,6 +1536,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       let next: string | null | undefined;
       if (updated !== undefined) next = updated;
       else if (source && source.file === file && deleted.some((result) => source.start >= result.start && source.end <= result.end)) next = null;
+      else if (source && source.file === file && source.start === source.end && results.some((result) => result.start === source.start && result.end === source.start && result.ranges.length)) next = null;
       else if (source && source.file === file) {
         const shift = shiftFor(source.start);
         if (shift) next = `${file}:${source.start + shift}-${source.end + shift}`;
@@ -1540,6 +1546,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         pendingSrc.set(node.attrs.uid, next);
       }
       return node.type === N.container || node.type.name === "doc";
+    });
+    ops.forEach((op, index) => {
+      const slot = results.find((candidate) => candidate.op === index)?.slot;
+      if (slot === undefined || !op.key) return;
+      const stamp = (parent: PMNode, pos: number) => {
+        const only = parent.childCount === 1 ? parent.firstChild! : undefined;
+        if (only?.type !== N.paragraph || !only.attrs.uid) return;
+        tr.setNodeMarkup(pos, null, { ...only.attrs, src: `${file}:${slot}-${slot}` });
+        pendingSrc.set(only.attrs.uid, `${file}:${slot}-${slot}`);
+      };
+      if (op.key === "doc") stamp(view.state.doc, 0);
+      else
+        view.state.doc.descendants((node, pos) => {
+          if (node.type === N.container && node.attrs.html === op.key) stamp(node, pos + 1);
+          return node.type === N.container;
+        });
     });
     if (tr.docChanged || tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
   }

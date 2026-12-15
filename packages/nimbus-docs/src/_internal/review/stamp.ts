@@ -2,10 +2,12 @@ import { fileURLToPath } from "node:url";
 import { defineMdastPlugin } from "satteri";
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
 import { CODE_STAMP } from "./hooks.js";
+import { TEXT_HOLDERS } from "./registry.js";
 import { recordCompile, reviewState, takePreparation } from "./state.js";
 
 type Stampable = {
   type: string;
+  name?: string | null;
   depth?: number;
   ordered?: boolean | null;
   meta?: string | null;
@@ -55,7 +57,7 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
   return defineMdastPlugin({
     name: "nimbus-review-stamp",
     options: { position: true },
-    after(root: unknown, context: { setProperty(node: never, key: "data" | "meta", value: unknown): void }) {
+    after(root: unknown, context: { setProperty(node: never, key: "data" | "meta", value: unknown): void; appendChild(node: never, child: never): void }) {
       recordCompile(preparation.file, source, features);
       const provable = (node: Stampable): boolean => !UNPROVABLE.has(node.type) && (node.children ?? []).every(provable);
       const walk = (node: Stampable, ancestors: Stampable[]) => {
@@ -79,6 +81,14 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
               ...data,
               hProperties: { ...hProperties, "data-nbr": `${preparation.file.id}.${preparation.file.rev}.${range}` },
             });
+          }
+        }
+        if (node.type === "mdxJsxFlowElement" && !node.children?.length && TEXT_HOLDERS.has(node.name ?? "") && start !== undefined && end !== undefined) {
+          const close = source.slice(start, end).lastIndexOf("</");
+          const at = close > 0 ? preparation.map.toOriginal(start + close + preparation.shift, "start") : undefined;
+          if (at !== undefined) {
+            const stamp = `${preparation.file.id}.${preparation.file.rev}.${at + preparation.base}-${at + preparation.base}`;
+            context.appendChild(node as never, { type: "paragraph", children: [], data: { hProperties: { "data-nbr": stamp } } } as never);
           }
         }
         node.children?.forEach((child) => walk(child, [...ancestors, node]));

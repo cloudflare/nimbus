@@ -1,6 +1,7 @@
-import { insertBlocks, patchUnit, type PatchNode } from "./block-patch.js";
+import { fillBlocks, insertBlocks, patchUnit, type PatchNode } from "./block-patch.js";
 import { featuresOf, parseLike, type MdastNode } from "./lookup.js";
 import { diffHunks, type Hunk } from "./offset-map.js";
+import { TEXT_HOLDERS } from "./registry.js";
 import { reviewFileById, textAt } from "./state.js";
 
 export interface ApplyOp {
@@ -35,6 +36,7 @@ export interface Shift {
   delta: number;
   ranges: [number, number][];
   op?: number;
+  slot?: number;
 }
 
 export type ApplyResult =
@@ -156,6 +158,16 @@ interface Located {
   path: number[];
 }
 
+function emptyElement(tree: Node, at: number): { node: Node; path: number[] } | undefined {
+  const search = (node: Node, path: number[]): { node: Node; path: number[] } | undefined => {
+    const children = (node.children as Node[] | undefined) ?? [];
+    const index = children.findIndex((child) => (child.position?.start.offset ?? Infinity) <= at && (child.position?.end.offset ?? -1) >= at);
+    if (index === -1) return node.type === "mdxJsxFlowElement" && !children.length ? { node, path } : undefined;
+    return search(children[index]!, [...path, index]);
+  };
+  return search(tree, []);
+}
+
 function locate(tree: Node, ranges: [number, number][]): Located | undefined {
   const search = (node: Node, path: number[]): Located | undefined => {
     const children = (node.children as Node[] | undefined) ?? [];
@@ -267,10 +279,22 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     after: PatchNode[];
     unitBefore: PatchNode[];
     insert?: { at: number; anchorStart: number; nodes: PatchNode[] };
+    fill?: { element: number; close: number };
   };
   const planned: Planned[] = [];
   for (const op of ops) {
-    if (op.replace.length) {
+    const [slot] = op.replace.length === 1 ? op.replace : [];
+    if (slot && slot[0] === slot[1]) {
+      const at = hunks && previous !== undefined ? (hunks.some((hunk) => hunk.fromStart <= slot[0] && hunk.fromEnd >= slot[0]) ? undefined : slot[0] + hunks.filter((hunk) => hunk.fromEnd < slot[0]).reduce((sum, hunk) => sum + (hunk.toEnd - hunk.toStart) - (hunk.fromEnd - hunk.fromStart), 0)) : slot[0];
+      const empty = at === undefined ? undefined : emptyElement(tree, at);
+      if (!empty) return { status: "stale", reason: "content" };
+      const after = substitute(op.after, new Map());
+      if (!after?.length) return { status: "refused", reason: "island" };
+      const element = empty.node.position!.start.offset!;
+      const close = file.text.lastIndexOf("</", empty.node.position!.end.offset! - 1);
+      if (close <= element) return { status: "refused", reason: "empty" };
+      planned.push({ op, located: { parent: empty.node, index: 0, count: 0, path: empty.path }, start: close, end: close, before: [], after, unitBefore: [], fill: { element, close } });
+    } else if (op.replace.length) {
       const moved = rebase(op.replace, hunks, previous);
       if (!moved) return { status: "stale", reason: "content" };
       op.replace = moved;
@@ -345,7 +369,9 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     const expectedChildren = [...(parent.children as Node[])];
     expectedChildren.splice(plan.located.index, plan.located.count, ...(plan.after as Node[]));
     const expected = JSON.stringify(normalize(expectedChildren, definitions));
-    const candidates = plan.insert
+    const candidates = plan.fill
+      ? fillBlocks(text, plan.fill.element, plan.fill.close, plan.after, mdx)
+      : plan.insert
       ? insertBlocks(text, plan.insert.at, plan.insert.anchorStart, plan.insert.nodes, mdx)
       : patchUnit(text, plan.start, plan.end, plan.unitBefore, plan.after, mdx);
     let chosen: string | undefined;
@@ -391,12 +417,15 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     const { path, index } = placed(result);
     const parent = final && childAt(final, path);
     const children = ((parent?.children as Node[] | undefined) ?? []).slice(index, index + result.count);
+    const emptied = parent?.type === "mdxJsxFlowElement" && !(parent.children as Node[] | undefined)?.length && TEXT_HOLDERS.has(String(parent.name));
+    const slot = emptied ? text.lastIndexOf("</", parent.position!.end.offset! - 1) : -1;
     return {
       op: result.op,
       start: result.start,
       end: result.end,
       delta: result.delta,
       ranges: children.map((child) => [child.position!.start.offset!, child.position!.end.offset!] as [number, number]),
+      ...(slot > parent!.position!.start.offset! ? { slot } : {}),
     };
   });
   return { status: "saved", path: file.path, text, ops: out, outside, partial: failed > 0 };

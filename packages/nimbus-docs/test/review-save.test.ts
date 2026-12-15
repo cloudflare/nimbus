@@ -53,6 +53,31 @@ describe("review saves", () => {
     assert.equal((result as { text: string }).text, text.replace("Hello world.", "Hello there."));
   });
 
+  it("writes into a component that has no content yet", () => {
+    const text = 'Intro.\n\n<Steps>\n  <Step title="One">\n  </Step>\n  <Step title="Two"></Step>\n</Steps>\n';
+    const { file } = open("fill.mdx", text);
+    const fill = (at: number, after: unknown[]): ApplyOp => ({ file: file.id, replace: [[at, at]], before: [{ type: "paragraph", children: [] }] as ApplyOp["before"], after: after as ApplyOp["after"] });
+    const first = applyOps(file.id, [fill(text.indexOf("</Step>"), [paragraph("First body."), paragraph("More.")])]);
+    assert.equal(first.status, "saved");
+    const saved = first as { text: string; ops: { ranges: [number, number][] }[] };
+    assert.equal(saved.text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n\n    More.\n  </Step>\n  <Step title="Two"></Step>\n</Steps>\n');
+    assert.deepEqual(saved.ops[0]!.ranges.map(([start, end]) => saved.text.slice(start, end)), ["First body.", "More."]);
+
+    const second = open("fill-inline.mdx", text);
+    const inline = applyOps(second.file.id, [{ ...fill(text.lastIndexOf("</Step>"), [paragraph("Second body.")]), file: second.file.id }]);
+    assert.equal((inline as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n  </Step>\n  <Step title="Two">\n    Second body.\n  </Step>\n</Steps>\n');
+
+    const filled = open("fill-clear.mdx", saved.text);
+    const body = (filled.tree.children![1]!.children![0]! as MdastNode).children!;
+    const cleared = applyOps(filled.file.id, [{ file: filled.file.id, replace: body.map(range), before: [paragraph("First body."), paragraph("More.")] as ApplyOp["before"], after: [] }]);
+    const emptied = cleared as { text: string; ops: { slot?: number }[] };
+    assert.equal(emptied.text, text);
+    assert.equal(emptied.ops[0]!.slot, text.indexOf("</Step>"));
+
+    const third = open("fill-miss.mdx", "Intro.\n\nOutro.\n");
+    assert.equal(applyOps(third.file.id, [{ ...fill(3, [paragraph("Nope.")]), file: third.file.id }]).status, "stale");
+  });
+
   it("removes the last block without leaving a blank line at the end of the file", () => {
     const { file, tree } = open("last.md", "First.\n\nSecond.\n");
     const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [])]);

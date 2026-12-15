@@ -73,6 +73,12 @@ export const COMPONENTS: Record<string, ComponentEntry> = {
   },
 };
 
+export const TEXT_HOLDERS: ReadonlySet<string> = new Set(
+  Object.entries(COMPONENTS)
+    .filter(([, entry]) => entry.placeholder && !entry.item)
+    .map(([name]) => name),
+);
+
 export const ITEM_PARENTS: Record<string, string> = Object.fromEntries(
   Object.entries(COMPONENTS)
     .filter(([, entry]) => entry.item)
