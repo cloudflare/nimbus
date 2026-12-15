@@ -49,6 +49,11 @@ function linePrefix(source: string, start: number): string {
   return /^[ \t>]*$/.test(prefix) ? prefix : "";
 }
 
+function contentPrefix(source: string, start: number): string {
+  const lead = source.slice(source.lastIndexOf("\n", start - 1) + 1, start);
+  return /^\[\^[^\]\s]+\]:[ \t]+$/.test(lead) ? "    " : linePrefix(source, start);
+}
+
 function indent(text: string, prefix: string): string {
   if (!prefix) return text;
   const blank = prefix.replace(/[ \t]+$/, "");
@@ -109,8 +114,14 @@ function matchDelimiters(span: string, source: string): (text: string) => string
     });
 }
 
+export function fillDefinition(source: string, end: number, nodes: PatchNode[], mdx: boolean): string[] {
+  const eol = /\r\n/.test(source) ? "\r\n" : "\n";
+  const body = indent(serializeBlocks(nodes, mdx, sourceStyle(source)), "    ").replace(/\r?\n/g, eol);
+  return [`${source.slice(0, end)} ${body}${source.slice(end)}`];
+}
+
 export function insertBlocks(source: string, offset: number, anchorStart: number, nodes: PatchNode[], mdx: boolean): string[] {
-  const prefix = linePrefix(source, anchorStart);
+  const prefix = contentPrefix(source, anchorStart);
   const blank = prefix.replace(/[ \t]+$/, "");
   const eol = /\r\n/.test(source) ? "\r\n" : "\n";
   const body = indent(matchDelimiters("", source)(serializeBlocks(nodes, mdx, sourceStyle(source))), prefix).replace(/\r?\n/g, eol);
@@ -133,8 +144,11 @@ export function patchUnit(source: string, start: number, end: number, before: Pa
     const trailing = /^[ \t]*(?:\n[ \t>]*(?=\n))*\n?/.exec(source.slice(end))![0];
     const atEnd = !prefix && !source.slice(end).trim();
     const ending = /\r?\n$/.exec(source)?.[0] ?? "";
+    const gap = /(?<=\n)(?:[ \t>]*\r?\n)+$/.exec(source.slice(0, lineStart))?.[0] ?? "";
+    const last = Boolean(gap) && !/\n[ \t>]*\r?\n/.test(trailing) && Boolean(source.slice(end + trailing.length).trim());
     return [
       ...(atEnd ? [source.slice(0, lineStart).replace(/\s*$/, "") + ending] : []),
+      ...(last ? [source.slice(0, lineStart - gap.length) + source.slice(end + trailing.length)] : []),
       splice(lineStart, end + trailing.length, ""),
       splice(start, end, ""),
     ];
@@ -146,8 +160,9 @@ export function patchUnit(source: string, start: number, end: number, before: Pa
   const style = { ...sourceStyle(source), bullet: unitStyle.bullet, bulletOrdered, setext };
   const crlf = /\r\n/.test(source) ? (text: string) => text.replace(/\r?\n/g, "\r\n") : (text: string) => text;
   const delimiters = matchDelimiters(span, source);
-  const oldText = crlf(indent(delimiters(serializeBlocks(before, mdx, style)), prefix));
-  const newText = crlf(indent(delimiters(serializeBlocks(after, mdx, style)), prefix));
+  const inner = contentPrefix(source, start);
+  const oldText = crlf(indent(delimiters(serializeBlocks(before, mdx, style)), inner));
+  const newText = crlf(indent(delimiters(serializeBlocks(after, mdx, style)), inner));
   const patched = threeWay(span, oldText, newText);
   const aligned = patched === undefined ? undefined : matchSiblingIndent(span, patched);
   const escaped = patched === undefined ? undefined : escapeLineStarts(span, patched);

@@ -1,4 +1,4 @@
-import { fillBlocks, insertBlocks, patchUnit, type PatchNode } from "./block-patch.js";
+import { fillBlocks, fillDefinition, insertBlocks, patchUnit, type PatchNode } from "./block-patch.js";
 import { featuresOf, parseLike, type MdastNode } from "./lookup.js";
 import { diffHunks, type Hunk } from "./offset-map.js";
 import { TEXT_HOLDERS } from "./registry.js";
@@ -136,11 +136,13 @@ function placeholders(nodes: PatchNode[]): PatchNode[] {
   return out;
 }
 
-function substitute(nodes: PatchNode[], islands: Map<string, Node>): PatchNode[] | undefined {
+const seenIslands = new Map<number, Map<string, Node>>();
+
+function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<string, Node>): PatchNode[] | undefined {
   let missing = false;
   const map = (node: PatchNode): PatchNode => {
     if (node.type === "nbrIsland") {
-      const original = islands.get(String(node.key));
+      const original = islands.get(String(node.key)) ?? seen?.get(String(node.key));
       if (!original) missing = true;
       return (original ?? node) as PatchNode;
     }
@@ -162,7 +164,7 @@ function emptyElement(tree: Node, at: number): { node: Node; path: number[] } | 
   const search = (node: Node, path: number[]): { node: Node; path: number[] } | undefined => {
     const children = (node.children as Node[] | undefined) ?? [];
     const index = children.findIndex((child) => (child.position?.start.offset ?? Infinity) <= at && (child.position?.end.offset ?? -1) >= at);
-    if (index === -1) return node.type === "mdxJsxFlowElement" && !children.length ? { node, path } : undefined;
+    if (index === -1) return (node.type === "mdxJsxFlowElement" || node.type === "footnoteDefinition") && !children.length ? { node, path } : undefined;
     return search(children[index]!, [...path, index]);
   };
   return search(tree, []);
@@ -260,6 +262,8 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
   const tree = parseLike(file, file.text) as Node | undefined;
   if (!tree) return { status: "unverified" };
   const definitions = definitionsOf(tree);
+  const seen = seenIslands.get(fileId) ?? new Map<string, Node>();
+  seenIslands.set(fileId, seen);
   if (featuresOf(file)?.smartPunctuation !== false) {
     const plain = (nodes: PatchNode[]): PatchNode[] =>
       nodes.map((node) => ({
@@ -279,7 +283,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     after: PatchNode[];
     unitBefore: PatchNode[];
     insert?: { at: number; anchorStart: number; nodes: PatchNode[] };
-    fill?: { element: number; close: number };
+    fill?: { element: number; close: number; definition: boolean };
   };
   const planned: Planned[] = [];
   for (const op of ops) {
@@ -288,12 +292,13 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       const at = hunks && previous !== undefined ? (hunks.some((hunk) => hunk.fromStart <= slot[0] && hunk.fromEnd >= slot[0]) ? undefined : slot[0] + hunks.filter((hunk) => hunk.fromEnd < slot[0]).reduce((sum, hunk) => sum + (hunk.toEnd - hunk.toStart) - (hunk.fromEnd - hunk.fromStart), 0)) : slot[0];
       const empty = at === undefined ? undefined : emptyElement(tree, at);
       if (!empty) return { status: "stale", reason: "content" };
-      const after = substitute(op.after, new Map());
+      const after = substitute(op.after, new Map(), seen);
       if (!after?.length) return { status: "refused", reason: "island" };
       const element = empty.node.position!.start.offset!;
-      const close = file.text.lastIndexOf("</", empty.node.position!.end.offset! - 1);
+      const definition = empty.node.type === "footnoteDefinition";
+      const close = definition ? empty.node.position!.end.offset! : file.text.lastIndexOf("</", empty.node.position!.end.offset! - 1);
       if (close <= element) return { status: "refused", reason: "empty" };
-      planned.push({ op, located: { parent: empty.node, index: 0, count: 0, path: empty.path }, start: close, end: close, before: [], after, unitBefore: [], fill: { element, close } });
+      planned.push({ op, located: { parent: empty.node, index: 0, count: 0, path: empty.path }, start: close, end: close, before: [], after, unitBefore: [], fill: { element, close, definition } });
     } else if (op.replace.length) {
       const moved = rebase(op.replace, hunks, previous);
       if (!moved) return { status: "stale", reason: "content" };
@@ -305,8 +310,9 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       const holes = placeholders(op.before);
       if (marks.length !== holes.length) return { status: "stale", reason: "islands" };
       const islands = new Map(holes.map((hole, index) => [String(hole.key), marks[index]!]));
+      for (const [key, node] of islands) seen.set(key, node);
       const before = substitute(op.before, islands);
-      const after = substitute(op.after, islands);
+      const after = substitute(op.after, islands, seen);
       if (!before || !after) return { status: "refused", reason: "island" };
       planned.push({ op, located, start: op.replace[0]![0], end: op.replace.at(-1)![1], before, after, unitBefore: before });
     } else if (op.anchor) {
@@ -334,7 +340,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       }
       if (wanted && kept.length === 1) return { status: "stale", reason: "anchor" };
       if (op.after.some((node) => node.type === "nbrBlockIsland" || node.type === "nbrContainer")) return { status: "refused" };
-      const after = substitute(op.after, new Map());
+      const after = substitute(op.after, new Map(), seen);
       if (!after) return { status: "refused", reason: "island" };
       const anchorNodes = kept as PatchNode[];
       const insertAt = kept.at(-1)!.position!.end.offset!;
@@ -369,7 +375,9 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     const expectedChildren = [...(parent.children as Node[])];
     expectedChildren.splice(plan.located.index, plan.located.count, ...(plan.after as Node[]));
     const expected = JSON.stringify(normalize(expectedChildren, definitions));
-    const candidates = plan.fill
+    const candidates = plan.fill?.definition
+      ? fillDefinition(text, plan.fill.close, plan.after, mdx)
+      : plan.fill
       ? fillBlocks(text, plan.fill.element, plan.fill.close, plan.after, mdx)
       : plan.insert
       ? insertBlocks(text, plan.insert.at, plan.insert.anchorStart, plan.insert.nodes, mdx)
@@ -417,8 +425,9 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
     const { path, index } = placed(result);
     const parent = final && childAt(final, path);
     const children = ((parent?.children as Node[] | undefined) ?? []).slice(index, index + result.count);
-    const emptied = parent?.type === "mdxJsxFlowElement" && !(parent.children as Node[] | undefined)?.length && TEXT_HOLDERS.has(String(parent.name));
-    const slot = emptied ? text.lastIndexOf("</", parent.position!.end.offset! - 1) : -1;
+    const bare = !(parent?.children as Node[] | undefined)?.length;
+    const emptied = parent?.type === "mdxJsxFlowElement" && bare && TEXT_HOLDERS.has(String(parent.name));
+    const slot = emptied ? text.lastIndexOf("</", parent.position!.end.offset! - 1) : parent?.type === "footnoteDefinition" && bare ? parent.position!.end.offset! : -1;
     return {
       op: result.op,
       start: result.start,

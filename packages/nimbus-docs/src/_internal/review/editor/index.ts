@@ -46,7 +46,7 @@ const isEmptyParagraph = (node: PMNode) => {
   if (node.type !== schema.nodes.paragraph && node.type !== schema.nodes.heading) return false;
   let blank = true;
   node.forEach((child) => {
-    if (!child.isText || child.text!.trim()) blank = false;
+    if (child.isText ? child.text!.trim() : !child.attrs.decoration) blank = false;
   });
   return blank;
 };
@@ -254,6 +254,8 @@ const collapseIfCovering = (view: EditorView): boolean => {
 };
 
 const keepCovered: Command = (_state, _dispatch, view) => (view ? collapseIfCovering(view) : false);
+
+const keepCode: Command = ({ selection: { $from, empty } }) => empty && $from.parent.type === N.code_block && $from.parentOffset === 0 && $from.parent.content.size > 0;
 
 const exitContainer: Command = (state, dispatch) => {
   const { $from, empty } = state.selection;
@@ -740,6 +742,7 @@ export interface Bus {
   reloadAll: () => Promise<void>;
   inserts: string[];
   edits: number;
+  last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
   titleOf?: (body: Element) => HTMLElement | null;
   mark?: (from: Element) => Mark | null;
@@ -913,6 +916,7 @@ interface Op {
 }
 
 const bases = new Map<number, string>();
+let undoing: Promise<unknown> = Promise.resolve();
 
 const stampsOf = (root: ParentNode) =>
   [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
@@ -1013,8 +1017,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (dispatch) {
       bus.inserts.pop();
       const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
-      void (async () => {
-        await flush();
+      undoing = undoing.catch(() => {}).then(async () => {
+        await Promise.all([...bus.members].map((member) => member.flush()));
         const result = await post("revert", { undo: id });
         if (result.status !== "saved") {
           toast("That change can't be undone: the file changed since.");
@@ -1022,7 +1026,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         }
         await bus.reloadAll();
         await refocus(mark);
-      })();
+      });
     }
     return true;
   };
@@ -1257,7 +1261,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   let blockedAt = 0;
   let repeating = false;
-  let newItem: ((from: number, to: number) => void) | null = null;
+  let newItem: ((from: number, to: number, joins?: boolean) => void) | null = null;
   const newItemOnEnter: Command = (state, dispatch) => {
     const { $from, $to, empty } = state.selection;
     if (!newItem || $from.depth !== 1 || $from.parent.type !== N.paragraph || $from.index(0) !== state.doc.childCount - 1) return false;
@@ -1266,7 +1270,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!dispatch || repeating) return true;
     if (starter && !empty) dispatch(state.tr.delete($from.pos, $to.pos));
     if (state.doc.childCount > 1) newItem($from.before(1), $from.after(1));
-    else newItem($from.start(), $from.start());
+    else newItem($from.start(), $from.start(), starter && !empty);
     return true;
   };
   const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
@@ -1347,9 +1351,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       },
     }),
     keymap({
-      "Mod-z": chainCommands(undo, undoInsert),
-      "Shift-Mod-z": redo,
-      "Mod-y": redo,
+      "Mod-z": chainCommands(undo, undoInsert, () => true),
+      "Shift-Mod-z": chainCommands(redo, () => true),
+      "Mod-y": chainCommands(redo, () => true),
       "Mod-b": toggleAll(M.strong!),
       "Mod-i": toggleAll(M.em!),
       "Mod-e": toggleAll(M.code!),
@@ -1367,7 +1371,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }),
       Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), () => true),
       "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), () => true),
-      Backspace: chainCommands(removeSelected, removeEmptyRegion, selectComponent, keepCovered, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
+      Backspace: chainCommands(removeSelected, removeEmptyRegion, selectComponent, keepCovered, keepCode, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
       Delete: chainCommands(removeSelected, selectNextComponent, keepCovered, deleteIntoAtom),
       "Shift-ArrowUp": extendInCell(false),
       "Shift-ArrowDown": extendInCell(true),
@@ -1443,7 +1447,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         view.updateState(state);
         if (tr.docChanged && !tr.getMeta("nbr-sync")) {
           bus.edits++;
+          bus.last = view;
           schedule();
+          const caret = view.hasFocus() && state.selection.empty && !state.selection.$from.parentOffset ? view.dom.ownerDocument.getSelection() : null;
+          if (caret?.isCollapsed && caret.anchorNode) caret.collapse(caret.anchorNode, caret.anchorOffset);
         }
         toolbar.update(view);
         tableBar?.update();
@@ -2180,8 +2187,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         const item = found.item as { item: string; label: string } | null;
         if (item) {
           inItem = true;
-          newItem = (from, to) =>
-            void insertStructure(from, to, (anchor) => ({ op: "item", start: anchor.start, end: anchor.end }), (found.placeholder as string | null) ?? null, (found.title as string | null) ?? null);
+          newItem = (from, to, joins = false) =>
+            void insertStructure(from, to, (anchor) => ({ op: "item", start: anchor.start, end: anchor.end, joins }), (found.placeholder as string | null) ?? null, (found.title as string | null) ?? null);
           extra.unshift(
             {
               kind: "item",
@@ -2227,8 +2234,19 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   attached = fields.attach();
 
+  const undoOutside = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+    if (target?.isContentEditable || target?.closest?.("input, textarea, select")) return;
+    event.preventDefault();
+    const edited = [...bus.members].map((other) => other.view()).find((other) => other === bus.last) ?? view;
+    chainCommands(undo, undoInsert)(edited.state, edited.dispatch);
+  };
+  if (!options.region) document.addEventListener("keydown", undoOutside);
+
   return {
     destroy() {
+      document.removeEventListener("keydown", undoOutside);
       clearTimeout(timer);
       bus.members.delete(member);
       fields.detach();
@@ -2796,7 +2814,7 @@ function createMenu(onBlocked: (message: string) => void) {
         render(view);
         return;
       }
-      if (!tr.docChanged) return;
+      if (!tr.docChanged || tr.getMeta("nbr-sync") || tr.getMeta("history$")) return;
       const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 2), $from.parentOffset, "\n");
       if (before.endsWith("/") && (before.length === 1 || /\s/.test(before[0]!))) {
         open = { from: $from.pos - 1, index: 0, visible: CHOICES.filter((choice) => choice.when?.(view) !== false) };

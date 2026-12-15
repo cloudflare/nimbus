@@ -45,6 +45,24 @@ export function scriptValue(value: unknown): string {
 const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
 
 const inserts = new Map<string, { file: number; before: string; after: string }>();
+const lastEdit = new Map<number, { before: string; after: string }>();
+
+export function journal(file: number, before: string, after: string, rewind = false): { undo?: string; dropped?: string[] } {
+  if (rewind) {
+    const entries = [...inserts].filter(([, entry]) => entry.file === file);
+    let at = entries.length - 1;
+    while (at >= 0 && entries[at]![1].before !== after) at--;
+    if (at >= 0) {
+      const dropped = entries.slice(at).map(([id]) => id);
+      for (const id of dropped) inserts.delete(id);
+      return { dropped };
+    }
+  }
+  const undo = randomBytes(8).toString("hex");
+  inserts.set(undo, { file, before, after });
+  if (inserts.size > 50) inserts.delete(inserts.keys().next().value!);
+  return { undo };
+}
 
 let contentChangedAt = 0;
 const changedFiles = new Set<number>();
@@ -269,10 +287,8 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
             );
       if (result.status !== "saved") return send(res, 409, result);
       writeSource(file.path, result.text);
-      const undo = randomBytes(8).toString("hex");
-      inserts.set(undo, { file: file.id, before: file.text, after: result.text });
-      if (inserts.size > 20) inserts.delete(inserts.keys().next().value!);
-      return send(res, 200, { status: "saved", undo, anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
+      const joined = body.joins === true ? lastEdit.get(file.id) : undefined;
+      return send(res, 200, { status: "saved", ...journal(file.id, joined?.after === file.text ? joined.before : file.text, result.text), anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {
@@ -308,17 +324,22 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
         value: String(body.value ?? ""),
       });
       if (result.status !== "saved") return send(res, 409, result);
-      if (result.text !== file.text) writeSource(file.path, result.text);
+      const changed = result.text !== file.text;
+      if (changed) writeSource(file.path, result.text);
       const { text: _text, ...rest } = result;
       void _text;
-      return send(res, 200, { ...rest, rev: rememberText(result.text) });
+      return send(res, 200, { ...rest, ...(changed ? journal(file.id, file.text, result.text, body.rewind === true) : {}), rev: rememberText(result.text) });
     }
 
     if (action === "apply") {
       const { applyOps } = await import("./apply.js");
       const result = applyOps(Number(body.file), (body.ops as ApplyOp[]) ?? [], typeof body.rev === "string" ? body.rev : undefined);
       if (result.status !== "saved") return send(res, 409, result);
-      if (result.text !== reviewFileById(Number(body.file))?.text) writeSource(result.path, result.text);
+      const current = reviewFileById(Number(body.file))?.text;
+      if (result.text !== current) {
+        if (current !== undefined) lastEdit.set(Number(body.file), { before: current, after: result.text });
+        writeSource(result.path, result.text);
+      }
       return send(res, 200, { status: "saved", ops: result.ops, outside: result.outside, partial: result.partial, rev: rememberText(result.text) });
     }
 

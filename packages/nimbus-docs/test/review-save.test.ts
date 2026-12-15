@@ -8,7 +8,7 @@ import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
 import { insertComponent, insertItem, removeComponent } from "../src/_internal/review/structure.ts";
-import { scriptValue } from "../src/_internal/review/server.ts";
+import { journal, scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
 
@@ -82,6 +82,45 @@ describe("review saves", () => {
     const { file, tree } = open("last.md", "First.\n\nSecond.\n");
     const result = applyOps(file.id, [replace(file, tree.children![1]!, paragraph("Second."), [])]);
     assert.equal((result as { text: string }).text, "First.\n");
+  });
+
+  it("removes the last block of a component without leaving a blank line before its closing tag", () => {
+    const text = 'Intro.\n\n<Steps>\n  <Step title="One">\n    First.\n\n    Second.\n  </Step>\n</Steps>\n';
+    const { file, tree } = open("last-inside.mdx", text);
+    const second = (tree.children![1]!.children![0]! as MdastNode).children![1]!;
+    const result = applyOps(file.id, [replace(file, second, paragraph("Second."), [])]);
+    assert.equal((result as { text: string }).text, text.replace("\n\n    Second.", ""));
+  });
+
+  it("puts back a removed paragraph that holds an inline component", () => {
+    const text = "Intro.\n\nPress <kbd>K</kbd> to search.\n\nOutro.\n";
+    const { file, tree } = open("inline.mdx", text);
+    const held = { type: "paragraph", children: [{ type: "text", value: "Press " }, { type: "nbrIsland", key: "<kbd>K</kbd>" }, { type: "text", value: " to search." }] };
+    const removed = applyOps(file.id, [replace(file, tree.children![1]!, held, [])]) as { text: string };
+    assert.equal(removed.text, "Intro.\n\nOutro.\n");
+    const again = open("inline.mdx", removed.text);
+    const [start, end] = range(again.tree.children![0]!);
+    const restored = applyOps(again.file.id, [
+      { file: again.file.id, replace: [], anchor: { start, end, side: "after", node: paragraph("Intro.") as ApplyOp["before"][number] }, before: [], after: [held] as ApplyOp["after"] },
+    ]);
+    assert.equal(restored.status, "saved");
+    assert.equal((restored as { text: string }).text, text);
+  });
+
+  it("keeps a second paragraph inside its footnote and refills an emptied footnote", () => {
+    const text = "Body[^1].\n\n[^1]: First part second part.\n";
+    const { file, tree } = open("note.md", text);
+    const body = (tree.children![1]! as MdastNode).children![0]!;
+    const split = applyOps(file.id, [replace(file, body, paragraph("First part second part."), [paragraph("First part"), paragraph("second part.")])]);
+    assert.equal((split as { text: string }).text, "Body[^1].\n\n[^1]: First part\n\n    second part.\n");
+
+    const cleared = applyOps(file.id, [replace(file, body, paragraph("First part second part."), [])]) as { text: string; ops: { slot?: number }[] };
+    assert.equal(cleared.text, "Body[^1].\n\n[^1]:\n");
+    const slot = cleared.ops[0]!.slot!;
+    assert.equal(slot, cleared.text.indexOf(":") + 1);
+    const again = open("note.md", cleared.text);
+    const refilled = applyOps(again.file.id, [{ file: again.file.id, replace: [[slot, slot]], before: [{ type: "paragraph", children: [] }] as ApplyOp["before"], after: [paragraph("New text.")] as ApplyOp["after"] }]);
+    assert.equal((refilled as { text: string }).text, "Body[^1].\n\n[^1]: New text.\n");
   });
 
   it("doesn't escape a period after a lone w", () => {
@@ -385,6 +424,17 @@ describe("review structure", () => {
     const { file, tree } = open("plain.md", "Intro.\n");
     const [start, end] = range(tree.children![0]!);
     assert.equal(insertComponent(file, "Aside", { start, end }).status, "refused");
+  });
+});
+
+describe("review undo", () => {
+  it("forgets the steps a rewind takes back instead of recording a new one", () => {
+    const added = journal(900, "a", "b");
+    const renamed = journal(900, "b", "c");
+    const again = journal(900, "c", "d");
+    assert.deepEqual(journal(900, "d", "b", true), { dropped: [renamed.undo, again.undo] });
+    assert.equal(typeof journal(900, "b", "z", true).undo, "string");
+    assert.ok(added.undo);
   });
 });
 

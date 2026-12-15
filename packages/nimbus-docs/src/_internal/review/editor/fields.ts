@@ -21,6 +21,7 @@ interface PropField {
   timer?: ReturnType<typeof setTimeout>;
   saving?: Promise<void>;
   removing?: boolean;
+  rewind?: boolean;
   cleanup: () => void;
 }
 
@@ -215,7 +216,10 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
           keyEvent.preventDefault();
           finish(false);
           void drop(field);
-        } else if (keyEvent.key === "Enter" || keyEvent.key === "Escape") finish(true);
+        } else if (keyEvent.key === "Enter" || keyEvent.key === "Escape") {
+          keyEvent.preventDefault();
+          finish(true);
+        }
       });
       input.addEventListener("blur", () => finish(true));
     };
@@ -252,9 +256,12 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     element.setAttribute("contenteditable", "plaintext-only");
     element.setAttribute("data-nbr-prop", "");
     element.spellcheck = true;
-    let typed = false;
-    const onInput = () => {
-      typed = true;
+    let resting = flatText(element.textContent);
+    const onFocus = () => {
+      resting = flatText(element.textContent);
+    };
+    const onInput = (event: Event) => {
+      field.rewind = (event as InputEvent).inputType === "historyUndo";
       bus.edits++;
       clearTimeout(field.timer);
       field.timer = setTimeout(() => void save(field), 600);
@@ -268,9 +275,9 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
         else next(field);
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && !typed) {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && flatText(element.textContent) === resting) {
         event.preventDefault();
-        bus.undoFrom?.(element);
+        void save(field).then(() => bus.undoFrom?.(element));
         return;
       }
       if (removes(event, field, flatText(element.textContent))) {
@@ -303,10 +310,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       event.preventDefault();
       document.execCommand("insertText", false, (event.clipboardData?.getData("text/plain") ?? "").replace(/\s*[\r\n]+\s*/g, " "));
     };
-    const onBlur = () => {
-      typed = false;
-      void save(field);
-    };
+    const onBlur = () => void save(field);
+    element.addEventListener("focus", onFocus);
     element.addEventListener("input", onInput);
     element.addEventListener("keydown", onKey);
     element.addEventListener("keyup", onKeyUp);
@@ -315,6 +320,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     element.addEventListener("blur", onBlur);
     field.cleanup = () => {
       clearTimeout(field.timer);
+      element.removeEventListener("focus", onFocus);
       element.removeEventListener("input", onInput);
       element.removeEventListener("keydown", onKey);
       element.removeEventListener("keyup", onKeyUp);
@@ -338,7 +344,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       field.element.textContent = entry.value;
       return;
     }
-    const result = await post("prop", { file: entry.file, kind: entry.kind, name: entry.name, start: entry.start, end: entry.end, expected: field.expected, value });
+    const result = await post("prop", { file: entry.file, kind: entry.kind, name: entry.name, start: entry.start, end: entry.end, expected: field.expected, value, rewind: field.rewind === true });
+    field.rewind = false;
     if (result.status !== "saved") {
       if (result.status === "stale") {
         toast("This page changed on disk, so that edit wasn't saved. Showing the latest.");
@@ -350,6 +357,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       return;
     }
     if (typeof result.rev === "string") bases.set(entry.file, result.rev);
+    if (typeof result.undo === "string") bus.inserts.push(result.undo);
+    for (const id of (result.dropped as string[] | undefined) ?? []) if (bus.inserts.includes(id)) bus.inserts.splice(bus.inserts.indexOf(id), 1);
     const moved: Shift = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
     for (const member of bus.members) member.shift(entry.file, [moved]);
     field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };
