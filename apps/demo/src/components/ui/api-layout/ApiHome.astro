@@ -265,12 +265,20 @@ if (rows.length > 0 && !home) {
     const render = (matches: NavListRow[]) => {
       const shown = matches.slice(0, LIMIT);
       const ul = (fallback?.content.querySelector("ul")?.cloneNode(false) as HTMLUListElement | undefined) ?? document.createElement("ul");
-      for (const { method, path, title, url } of shown) {
+      for (const { method, path, title, url, group } of shown) {
         const template = templates.get(method!.toUpperCase()) ?? fallback;
         const li = template!.content.querySelector("li")!.cloneNode(true) as HTMLLIElement;
         const a = li.querySelector("a")!;
         a.href = based(url);
         a.querySelector("[data-slot=api-operation-name]")!.textContent = title;
+        // Many titles repeat across products ("List tags"), so name where each one lives.
+        if (group) {
+          const where = document.createElement("div");
+          // After the name in the DOM, so screen readers hear the title first; shown above it.
+          where.className = "order-first text-xs text-muted-foreground [overflow-wrap:anywhere]";
+          where.textContent = group;
+          a.querySelector("[data-slot=api-operation-name]")!.after(where);
+        }
         li.querySelector("code")!.textContent = path ?? "";
         ul.append(li);
       }

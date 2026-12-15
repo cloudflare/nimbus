@@ -34,7 +34,8 @@ export function loadNavList(url: string): Promise<NavListRow[]> {
 /**
  * Rows whose method, path and title together contain every word of `query`,
  * best first: an exact title, then a title starting with the query, then
- * titles holding every word, then the rest. Title matches tie toward the
+ * titles holding every word, then rows where some words match only the
+ * method or path. Title matches tie toward the
  * shorter title; everything else keeps list order.
  */
 export function matchNavList(rows: NavListRow[], query: string): NavListRow[] {
@@ -44,7 +45,7 @@ export function matchNavList(rows: NavListRow[], query: string): NavListRow[] {
   const scored: { row: NavListRow; rank: number; index: number }[] = [];
   rows.forEach((row, index) => {
     const title = row.title.toLowerCase();
-    const text = `${row.method ?? ""} ${row.path ?? ""} ${title}`.toLowerCase();
+    const text = `${row.method ?? ""} ${row.path ?? ""} ${title}`.toLowerCase(); // method and path keep their case until here
     if (!words.every((word) => text.includes(word))) return;
     const rank =
       title === phrase
@@ -60,7 +61,7 @@ export function matchNavList(rows: NavListRow[], query: string): NavListRow[] {
     .sort(
       (a, b) =>
         a.rank - b.rank ||
-        // A path-only match says nothing about its title, so its length doesn't count.
+        // A match that needs the method or path says little about its title, so its length doesn't count.
         (a.rank < 3 ? a.row.title.length - b.row.title.length : 0) ||
         a.index - b.index,
     )
