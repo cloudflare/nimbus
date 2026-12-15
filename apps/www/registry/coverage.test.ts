@@ -26,6 +26,9 @@ const PAGE_EXEMPT: Record<string, string> = {
   "api-code-rail": "renders from a mounted OpenAPI ApiModel view-model, so it has no standalone preview — covered by the api-reference feature recipe",
   "api-layout": "renders from a mounted OpenAPI ApiModel view-model, so it has no standalone preview — covered by the api-reference feature recipe",
   "api-try-it": "renders from a mounted OpenAPI operation page with tryIt on, so it has no standalone preview — covered by the try-it feature recipe",
+  "api-example": "renders an operation of a mounted OpenAPI reference, so it has no standalone preview — covered by the api-reference/guide-components guide",
+  "api-fields": "renders fields of a mounted OpenAPI reference, so it has no standalone preview — covered by the api-reference/guide-components guide",
+  "api-operations": "renders operations of a mounted OpenAPI reference, so it has no standalone preview — covered by the api-reference/guide-components guide",
 };
 
 function listedInRegistry(mdx: string, slug: string): boolean {

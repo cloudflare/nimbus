@@ -133,6 +133,15 @@ function assetEntry(
   } as CollectionEntry<string>;
 }
 
+export async function getApiAssetCoordinates(
+  collection: string,
+  version: string | null,
+  request?: Request,
+): Promise<string[] | undefined> {
+  const target = (await apiAssetTargets(collection)).find((candidate) => candidate.version === version);
+  return target ? [...(await readApiAssetIndex(target, request)).byId.keys()] : undefined;
+}
+
 /** Default-only enumeration for discovery. Individual historical lookups remain available. */
 export async function getApiAssetEntries(
   collection: string,

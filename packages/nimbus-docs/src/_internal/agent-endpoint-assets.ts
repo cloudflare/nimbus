@@ -79,7 +79,9 @@ import { orderPageCollections } from "./page-collections.js";
 import { registerAgentEndpointAssetReader } from "./agent-endpoint-asset-reader.js";
 import {
   absoluteMarkdownLinks,
+  componentCoordinates,
   renderEntryAsMarkdown,
+  usesCoordinateComponents,
 } from "./transform.js";
 import {
   MCP_PAGE_INDEX_VERSION,
@@ -88,6 +90,7 @@ import {
 } from "./mcp/page-index.js";
 import type { SidebarPosition } from "./llms-order.js";
 import { toDocumentHref, toRouteKey, withBase } from "./url.js";
+import { loadComponentTargets, type CoordinateSources } from "./api/coordinate-components.js";
 import type {
   GeneratedMarkdownComponentTransform,
   GeneratedMarkdownPartialResolver,
@@ -217,6 +220,7 @@ export interface BakeAgentEndpointAssetsOptions {
   /** The remote MCP endpoint, when the site serves one; `llms.txt` names it. */
   mcpUrl?: string;
   citationIndex?: ReadonlyMap<string, string>;
+  coordinateSources?: CoordinateSources;
   componentMap?: Record<string, GeneratedMarkdownComponentTransform>;
   partialResolver?: GeneratedMarkdownPartialResolver;
   decidePublic?: (entry: PreparedMarkdownEntry) => AgentEndpointVisibilityDecision;
@@ -1742,7 +1746,7 @@ export async function bakeAgentEndpointAssets(
     const pageKey = `${entry.collection}\0${entry.id}`;
     const cached = reusable?.get(pageKey);
     const reused =
-      cached?.body === entry.body && cached.filePath === entry.filePath
+      cached?.body === entry.body && cached.filePath === entry.filePath && !usesCoordinateComponents(cached.expanded)
         ? cached
         : undefined;
     const expanded =
@@ -1752,19 +1756,30 @@ export async function bakeAgentEndpointAssets(
         getPartial,
         resolvePartialId: options.partialResolver?.resolve,
       }));
-    const markdown =
-      reused?.markdown ??
-      absoluteMarkdownLinks(
+    const render = async () => {
+      const coordinates = componentCoordinates(expanded, entry.filePath);
+      const sources = options.coordinateSources;
+      if (coordinates.length > 0 && !sources) throw new Error("nimbus-docs: no API was loaded to render coordinate components.");
+      return absoluteMarkdownLinks(
         renderEntryAsMarkdown(
           { body: expanded, filePath: entry.filePath },
           {
             citationIndex: basedCitationIndex,
             componentMap: renderers,
             base,
+            coordinateTargets:
+              coordinates.length > 0 && sources ? await loadComponentTargets(coordinates, sources) : undefined,
           },
         ),
         options.site,
       );
+    };
+    const markdown =
+      reused?.markdown ??
+      (await render().catch((error: unknown) => {
+        if (!usesCoordinateComponents(expanded) || !(error instanceof Error)) throw error;
+        throw new Error(`${error.message} Used in ${entry.filePath ?? `${entry.collection}:${entry.id}`}.`, { cause: error });
+      }));
     rendered?.pages.set(pageKey, {
       body: entry.body,
       filePath: entry.filePath,

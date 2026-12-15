@@ -28,6 +28,7 @@ import {
   type CoordinateRoute,
 } from "./coordinate-document.js";
 import { citationKey } from "./citations.js";
+import type { CoordinateSource, CoordinateSources } from "./coordinate-components.js";
 import { resolveSpecSource } from "./resolve-spec.js";
 import {
   resolveAllApiCollections,
@@ -164,6 +165,58 @@ class UnpublishedCitationMap extends Map<string, string> {
   override has(key: string): boolean {
     return super.has(key) || this.historical(key) !== undefined;
   }
+}
+
+function coordinateSource(model: ApiModel): CoordinateSource {
+  return {
+    coordinates: new Set(getApiPageSlugs(model).map((page) => page.coordinate)),
+    async operation(coordinate) {
+      const page = getApiPageProps(model, coordinate);
+      return page.kind === "operation" ? page : undefined;
+    },
+  };
+}
+
+export function buildCoordinateSources(
+  api: ApiSpec[] | undefined,
+  root: string,
+  prepared?: (target: ResolvedApiVersion) => Promise<CoordinateSource | undefined>,
+): CoordinateSources {
+  const sources = new Map<string, Promise<CoordinateSource>>();
+  let targets: ResolvedApiVersion[] | undefined;
+  const parsed = async (target: ResolvedApiVersion) =>
+    coordinateSource(
+      await buildApiModel(
+        await resolveSpecSource(
+          {
+            collection: target.namespace,
+            spec: target.spec,
+            label: target.label,
+            mountPath: target.mountPath,
+            ...targetUrlFields(target),
+            requireOperationId: target.requireOperationId,
+            schemaPages: target.schemaPages,
+            routes: target.routes,
+            samples: target.samples,
+            extensions: target.extensions,
+          },
+          root,
+        ),
+      ),
+    );
+  return async (collection, version) => {
+    targets ??= resolveAllApiCollections(api, projectMountContext(root));
+    const target = targets.find(
+      (candidate) => candidate.namespace === collection && (version === undefined ? candidate.isDefault : candidate.version === version),
+    );
+    if (!target) return undefined;
+    let source = sources.get(target.versionKey);
+    if (!source) {
+      source = (async () => (await prepared?.(target)) ?? parsed(target))();
+      sources.set(target.versionKey, source);
+    }
+    return source;
+  };
 }
 
 /**

@@ -27,21 +27,7 @@ import type {
   JsonValue,
 } from "./view-model.js";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { withBase } from "../url.js";
-
-function inlineCode(value: string): string {
-  // Inline code is single-line by nature; a newline would let the block parser
-  // split the span and read a `#` on the next line as a heading. Other
-  // whitespace is significant (regex patterns) and preserved.
-  const flat = value.replace(/[\r\n]+/g, " ");
-  const longest = (flat.match(/`+/g) ?? []).reduce((m, r) => Math.max(m, r.length), 0);
-  const fence = "`".repeat(longest + 1);
-  // CommonMark strips one space from each end of a span that starts and ends
-  // with one (and isn't all spaces), so such a value gets another on each side.
-  const spaced = flat.startsWith(" ") && flat.endsWith(" ") && /[^ ]/.test(flat);
-  const pad = flat.startsWith("`") || flat.endsWith("`") || spaced ? " " : "";
-  return `${fence}${pad}${flat}${pad}${fence}`;
-}
+import { inlineCode, inlineText, link, plainText } from "./markdown-inline.js";
 
 function code(value: JsonValue): string {
   return inlineCode(JSON.stringify(value));
@@ -80,36 +66,6 @@ function documentText(out: string[]): string {
   });
   flush();
   return `${pieces.join("\n").trimEnd()}\n`;
-}
-
-/** Collapse to one line — for prose spliced mid-line, where a newline would
- * escape to column 0 and a heading (or thematic break) could form. */
-function inlineText(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
-/** Link targets carry raw spec name segments (`tags/…`, `schemas/…`). Strip
- * newlines (a break would drop the tail to column 0) and percent-encode the
- * parens that would otherwise close the link early. */
-function safeHref(href: string): string {
-  // A bare link destination admits no space/tab/control char. Strip CR/LF (the
-  // heading-forge vector — a break would drop the tail to column 0), then
-  // percent-encode every remaining control char + space (covers tab), and the
-  // parens/backtick that would otherwise close the link early or open a span.
-  return href
-    .replace(/[\r\n]+/g, "")
-    .replace(/[\u0000-\u0020]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)
-    .replace(/\(/g, "%28")
-    .replace(/\)/g, "%29")
-    .replace(/`/g, "%60");
-}
-
-function link(label: string, href: string, base?: string): string {
-  // Escape backslash first-class (a trailing `\` would escape the closing `]`),
-  // brackets (break the label span), and backticks (an odd count opens a code
-  // span whose precedence swallows the trailing `](href)`).
-  const target = base ? withBase(href, base) : href;
-  return `[${inlineText(label).replace(/[\\`[\]<]/g, "\\$&")}](${safeHref(target)})`;
 }
 
 // A line that could open a heading, setext underline, thematic break, list or
@@ -255,13 +211,6 @@ function unclosedFence(src: string, last: MdNode | undefined): string | undefine
     body.includes("\n") &&
     new RegExp(`^ {0,3}${marker[0] === "`" ? "`" : "~"}{${marker.length},}[ \\t]*$`).test(lastLine);
   return closed ? undefined : marker;
-}
-
-/** Spec text spliced into a line as literal text: `array<string>` would
- *  otherwise read `<string>` as an HTML tag and drop it, so Markdown's inline
- *  punctuation is escaped. */
-function plainText(text: string): string {
-  return inlineText(text).replace(/[\\<>[\]*_`#~&]/g, "\\$&");
 }
 
 /** A field's type, worded as the page words it: a named schema by its name
