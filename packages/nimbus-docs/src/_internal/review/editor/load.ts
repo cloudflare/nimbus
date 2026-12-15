@@ -145,7 +145,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
         continue;
       }
       const holder = element.querySelector("[data-nbr]") ? contentHolder(element) : undefined;
-      if (holder && holder !== element) {
+      if (holder && holder !== element && !holder.querySelector(":scope > [data-nbr-item], :scope > .nb-table-scroll > [data-nbr-item]")) {
         const key = nextKey();
         containers.set(key, { shell: element, content: holder });
         const children = blocks(holder);

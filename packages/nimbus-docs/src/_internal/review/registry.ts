@@ -79,6 +79,15 @@ export const TEXT_HOLDERS: ReadonlySet<string> = new Set(
     .map(([name]) => name),
 );
 
+export const PLACEHOLDERS: ReadonlySet<string> = new Set(
+  Object.values(COMPONENTS).flatMap((entry) =>
+    (entry.template ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("<")),
+  ),
+);
+
 export const ITEM_PARENTS: Record<string, string> = Object.fromEntries(
   Object.entries(COMPONENTS)
     .filter(([, entry]) => entry.item)

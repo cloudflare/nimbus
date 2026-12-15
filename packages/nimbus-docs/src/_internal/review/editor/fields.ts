@@ -46,10 +46,10 @@ const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLEle
 export function createFields({ post, toast, onSaved, region, bus, bases, files, root, removeItem }: FieldsOptions) {
   let fields: PropField[] = [];
 
-  const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && Boolean(field.entry.item) && !text;
+  const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && !event.repeat && Boolean(field.entry.item) && !text;
 
   function next(field: PropField): boolean {
-    if (bus.step?.(field.element, true)) return true;
+    if (bus.step?.(field.element, true, true)) return true;
     if (field.entry.kind !== "frontmatter") return false;
     const description = field.entry.name === "title" ? fields.find((other) => other.entry.kind === "frontmatter" && other.entry.name === "description") : undefined;
     if (description) {
@@ -201,7 +201,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       };
       input.addEventListener("keydown", (keyEvent) => {
         keyEvent.stopPropagation();
-        if (removes(keyEvent, field, input.value)) {
+        if (keyEvent.isComposing) return;
+        if (keyEvent.key === "Tab") {
+          keyEvent.preventDefault();
+          finish(true);
+        } else if (removes(keyEvent, field, input.value)) {
           keyEvent.preventDefault();
           finish(false);
           void drop(field);
@@ -242,13 +246,27 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     element.setAttribute("contenteditable", "plaintext-only");
     element.setAttribute("data-nbr-prop", "");
     element.spellcheck = true;
+    let typed = false;
     const onInput = () => {
+      typed = true;
       bus.edits++;
       clearTimeout(field.timer);
       field.timer = setTimeout(() => void save(field), 600);
     };
     const onKey = (event: KeyboardEvent) => {
       event.stopPropagation();
+      if (event.isComposing) return;
+      if (event.key === "Tab") {
+        event.preventDefault();
+        if (event.shiftKey) bus.step?.(element, false);
+        else next(field);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && !typed) {
+        event.preventDefault();
+        bus.undoFrom?.(element);
+        return;
+      }
       if (removes(event, field, flatText(element.textContent))) {
         event.preventDefault();
         void drop(field);
@@ -279,7 +297,10 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       event.preventDefault();
       document.execCommand("insertText", false, (event.clipboardData?.getData("text/plain") ?? "").replace(/\s*[\r\n]+\s*/g, " "));
     };
-    const onBlur = () => void save(field);
+    const onBlur = () => {
+      typed = false;
+      void save(field);
+    };
     element.addEventListener("input", onInput);
     element.addEventListener("keydown", onKey);
     element.addEventListener("keyup", onKeyUp);

@@ -271,7 +271,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const undo = randomBytes(8).toString("hex");
       inserts.set(undo, { file: file.id, before: file.text, after: result.text });
       if (inserts.size > 20) inserts.delete(inserts.keys().next().value!);
-      return send(res, 200, { status: "saved", undo, anchor: "anchor" in result ? result.anchor : undefined, rev: rememberText(result.text) });
+      return send(res, 200, { status: "saved", undo, anchor: result.anchor, sibling: result.sibling, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {

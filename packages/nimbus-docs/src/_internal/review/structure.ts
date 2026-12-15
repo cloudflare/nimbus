@@ -60,7 +60,7 @@ function indent(template: string, prefix: string, eol: string): string {
     .join(eol);
 }
 
-export type StructureResult = { status: "saved"; text: string; anchor?: { start: number; end: number } } | { status: "refused" | "stale"; reason?: string };
+export type StructureResult = { status: "saved"; text: string; anchor?: { start: number; end: number }; sibling?: boolean } | { status: "refused" | "stale"; reason?: string };
 
 function verify(file: ReviewFile, text: string, path: number[], index: number, name: string, before: number): boolean {
   try {
@@ -189,7 +189,8 @@ export function removeComponent(file: ReviewFile, target: RemoveTarget): Structu
   } catch {
     return { status: "refused", reason: "verify" };
   }
-  return { status: "saved", text };
+  const parentName = found.parent.type === "mdxJsxFlowElement" ? String(found.parent.name) : "";
+  return { status: "saved", text, sibling: Boolean(parentName) && ITEM_PARENTS[String(found.node.name)] === parentName };
 }
 
 export function insertItem(file: ReviewFile, start: number, end: number): StructureResult {

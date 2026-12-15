@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineMdastPlugin } from "satteri";
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
 import { CODE_STAMP } from "./hooks.js";
-import { TEXT_HOLDERS } from "./registry.js";
+import { ITEM_PARENTS, TEXT_HOLDERS } from "./registry.js";
 import { recordCompile, reviewState, takePreparation } from "./state.js";
 
 type Stampable = {
@@ -15,6 +15,10 @@ type Stampable = {
   children?: Stampable[];
   data?: Record<string, unknown>;
 };
+
+const ITEM_MARK = { "data-nbr-item": "" };
+const inItem = (item: Stampable | undefined, parent: Stampable | undefined) =>
+  item?.type === "mdxJsxFlowElement" && parent?.type === "mdxJsxFlowElement" && Boolean(parent.name) && ITEM_PARENTS[item.name ?? ""] === parent.name;
 
 const UNPROVABLE = new Set(["mdxTextExpression", "mdxFlowExpression", "mdxJsxFlowElement", "html"]);
 
@@ -79,7 +83,7 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
             const range = `${from + preparation.base}-${to + preparation.base}`;
             context.setProperty(node as never, "data", {
               ...data,
-              hProperties: { ...hProperties, "data-nbr": `${preparation.file.id}.${preparation.file.rev}.${range}` },
+              hProperties: { ...hProperties, "data-nbr": `${preparation.file.id}.${preparation.file.rev}.${range}`, ...(inItem(ancestors.at(-1), ancestors.at(-2)) ? ITEM_MARK : {}) },
             });
           }
         }
@@ -88,7 +92,7 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
           const at = close > 0 ? preparation.map.toOriginal(start + close + preparation.shift, "start") : undefined;
           if (at !== undefined) {
             const stamp = `${preparation.file.id}.${preparation.file.rev}.${at + preparation.base}-${at + preparation.base}`;
-            context.appendChild(node as never, { type: "paragraph", children: [], data: { hProperties: { "data-nbr": stamp } } } as never);
+            context.appendChild(node as never, { type: "paragraph", children: [], data: { hProperties: { "data-nbr": stamp, ...(inItem(node, ancestors.at(-1)) ? ITEM_MARK : {}) } } } as never);
           }
         }
         node.children?.forEach((child) => walk(child, [...ancestors, node]));

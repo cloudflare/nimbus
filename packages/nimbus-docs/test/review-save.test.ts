@@ -296,6 +296,7 @@ describe("review structure", () => {
     const result = removeComponent(file, { start: at, end: at, within: "item" });
     assert.equal(result.status, "saved");
     assert.equal((result as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n</Steps>\n\nAfter.\n');
+    assert.equal((result as { sibling?: boolean }).sibling, true);
   });
 
   it("removes an item from a position in its opening tag", () => {
@@ -312,6 +313,7 @@ describe("review structure", () => {
     const at = text.indexOf("Body.");
     const result = removeComponent(file, { start: at, end: at, within: "item" });
     assert.equal((result as { text: string }).text, "Intro.\n\nAfter.\n");
+    assert.equal((result as { sibling?: boolean }).sibling, false);
   });
 
   it("removes an emptied item from a position between its tags", () => {

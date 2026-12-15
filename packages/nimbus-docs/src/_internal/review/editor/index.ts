@@ -52,6 +52,7 @@ const isEmptyParagraph = (node: PMNode) => {
 };
 const MAPPED_TYPES = new Set(["island", "container"]);
 import type { Shift as SaveResult } from "../apply.js";
+import { PLACEHOLDERS } from "../registry.js";
 import { createFields } from "./fields.js";
 import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
@@ -90,7 +91,7 @@ const STYLE = `
 .nbr-pm [data-nbr-island], .nbr-pm [data-nbr-shell], .nbr-pm [data-nbr-inline-island] { white-space: normal; }
 .nbr-pm [data-nbr-content] { white-space: pre-wrap; }
 .nbr-pm li[data-nbr-tight] > p { margin-top: 0; margin-bottom: 0; }
-.nbr-pm .ProseMirror-selectednode { outline: 2px solid var(--nb-ring, #2563eb); outline-offset: 2px; border-radius: 4px; }
+.nbr-pm:focus .ProseMirror-selectednode { outline: 2px solid var(--nb-ring, #2563eb); outline-offset: 2px; border-radius: 4px; }
 .nbr-pm .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
 .nbr-pm .ProseMirror-gapcursor:after { content: ""; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; animation: nbr-blink 1.1s steps(2, start) infinite; }
 .nbr-pm.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
@@ -247,12 +248,6 @@ const collapseIfCovering = (view: EditorView): boolean => {
   if (state.selection.empty || !dropsAtoms(state, state.tr.deleteSelection())) return false;
   view.dispatch(state.tr.setSelection(Selection.near(state.selection.$from)));
   return true;
-};
-
-const inList: Command = (state) => {
-  const { $from } = state.selection;
-  for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === N.list_item) return true;
-  return false;
 };
 
 const keepCovered: Command = (_state, _dispatch, view) => (view ? collapseIfCovering(view) : false);
@@ -735,13 +730,18 @@ interface BusMember {
 }
 
 type Inside = { file: number; at: number; up: number };
+type Mark = { index: number; at: number };
 
 export interface Bus {
   members: Set<BusMember>;
   reloadAll: () => Promise<void>;
   inserts: string[];
   edits: number;
-  step?: (from: Element, down: boolean) => boolean;
+  step?: (from: Element, down: boolean, pick?: boolean) => boolean;
+  titleOf?: (body: Element) => HTMLElement | null;
+  mark?: (from: Element) => Mark | null;
+  focusAt?: (mark: Mark) => boolean;
+  undoFrom?: (title: Element) => boolean;
 }
 
 let remountTimer: ReturnType<typeof setTimeout> | undefined;
@@ -993,11 +993,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     target.dispatch(tr.scrollIntoView());
   }
 
+  const refocus = async (mark: Mark | null | undefined) => {
+    if (!mark) return false;
+    await Promise.race([Promise.all([...bus.members].map((other) => other.ready())), new Promise((resolve) => setTimeout(resolve, 2000))]);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (bus.focusAt?.(mark)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return false;
+  };
+
   const undoInsert: Command = (_state, dispatch) => {
     const id = bus.inserts.at(-1);
     if (!id) return false;
     if (dispatch) {
       bus.inserts.pop();
+      const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
       void (async () => {
         await flush();
         const result = await post("revert", { undo: id });
@@ -1006,6 +1017,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           return;
         }
         await bus.reloadAll();
+        await refocus(mark);
       })();
     }
     return true;
@@ -1030,7 +1042,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       (element) => shown(element) && element.parentElement?.closest(".nbr-pm") === view.dom && !element.parentElement?.closest("[data-nbr-prop]"),
     );
 
-  const focusStop = (stop: Element, down: boolean): boolean => {
+  const pickStarter = (target: EditorView) => {
+    const { $from } = target.state.selection;
+    if (!$from.parent.isTextblock || !PLACEHOLDERS.has($from.parent.textContent)) return;
+    target.dispatch(target.state.tr.setSelection(TextSelection.create(target.state.doc, $from.start(), $from.end())));
+  };
+
+  const focusStop = (stop: Element, down: boolean, pick = false): boolean => {
     if (stop.hasAttribute("data-nbr-prop")) {
       const field = stop as HTMLElement;
       field.focus();
@@ -1051,13 +1069,17 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (!target || target instanceof NodeSelection) return false;
       view.focus();
       view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+      if (pick) pickStarter(view);
       return true;
     }
     const member = [...bus.members].find((other) => other.view().dom === stop);
     if (!member) return false;
     const inner = member.view();
     inner.focus();
-    inner.dispatch(inner.state.tr.setSelection(down ? Selection.atStart(inner.state.doc) : Selection.atEnd(inner.state.doc)).scrollIntoView());
+    const { doc } = inner.state;
+    const target = down ? Selection.findFrom(doc.resolve(0), 1, true) : Selection.findFrom(doc.resolve(doc.content.size), -1, true);
+    inner.dispatch(inner.state.tr.setSelection(target ?? (down ? Selection.atStart(doc) : Selection.atEnd(doc))).scrollIntoView());
+    if (pick) pickStarter(inner);
     return true;
   };
 
@@ -1085,24 +1107,60 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return down ? leaveTopLevel(doc.childCount - 1) : false;
   };
 
-  if (!options.region)
-    bus.step = (from, down) => {
-      let index = -1;
-      let host: Element | null = null;
-      view.state.doc.forEach((_child, offset, at) => {
-        const dom = view.nodeDOM(offset) as Element | null;
-        if (index === -1 && dom?.contains(from)) {
-          index = at;
-          host = dom;
-        }
+  if (!options.region) {
+    const hostOf = (from: Element) => {
+      let found: { index: number; host: Element } | null = null;
+      view.state.doc.forEach((_child, offset, index) => {
+        const host = view.nodeDOM(offset) as Element | null;
+        if (!found && host?.contains(from)) found = { index, host };
       });
-      if (index === -1 || !host) return false;
-      const stops = stopsIn(host);
+      return found as { index: number; host: Element } | null;
+    };
+    bus.step = (from, down, pick) => {
+      const found = hostOf(from);
+      if (!found) return false;
+      const stops = stopsIn(found.host);
       const at = stops.findIndex((stop) => stop === from || stop.contains(from));
       const next = at === -1 ? undefined : stops[at + (down ? 1 : -1)];
-      if (next && focusStop(next, down)) return true;
-      return walkFrom(index + (down ? 1 : -1), down);
+      if (next && focusStop(next, down, pick)) return true;
+      return walkFrom(found.index + (down ? 1 : -1), down);
     };
+    bus.mark = (from) => {
+      const found = hostOf(from);
+      return found ? { index: found.index, at: stopsIn(found.host).findIndex((stop) => stop === from || stop.contains(from)) } : null;
+    };
+    bus.focusAt = (mark) => {
+      const { doc } = view.state;
+      const index = Math.min(mark.index, doc.childCount - 1);
+      let pos = 0;
+      for (let child = 0; child < index; child++) pos += doc.child(child).nodeSize;
+      const node = doc.child(index);
+      if (node.type !== N.island && node.type !== N.container) {
+        const selection = Selection.findFrom(doc.resolve(pos + node.nodeSize), -1, true);
+        if (!selection) return false;
+        view.focus();
+        view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+        return true;
+      }
+      const host = view.nodeDOM(pos);
+      const stops = host instanceof Element ? stopsIn(host) : [];
+      const stop = stops[Math.min(Math.max(mark.at, 0), stops.length - 1)];
+      return stop ? focusStop(stop, false) : false;
+    };
+    bus.undoFrom = (title) => {
+      const found = hostOf(title);
+      const stops = found ? stopsIn(found.host) : [];
+      const body = stops[stops.indexOf(title) + 1];
+      const target = (body && [...bus.members].map((member) => member.view()).find((other) => other.dom === body)) ?? view;
+      return undo(target.state, target.dispatch) || undoInsert(target.state, target.dispatch);
+    };
+    bus.titleOf = (body) => {
+      const found = hostOf(body);
+      const stops = found ? stopsIn(found.host) : [];
+      const before = stops[stops.indexOf(body) - 1] as HTMLElement | undefined;
+      return before?.hasAttribute("data-nbr-prop") && before.isContentEditable ? before : null;
+    };
+  }
 
   const vertical =
     (down: boolean): Command =>
@@ -1152,24 +1210,37 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     };
 
   let blockedAt = 0;
+  let repeating = false;
   let newItem: ((from: number, to: number) => void) | null = null;
   const newItemOnEnter: Command = (state, dispatch) => {
-    const { $from, empty } = state.selection;
-    if (!newItem || !empty || $from.depth !== 1 || $from.parent.type !== N.paragraph || $from.parent.content.size) return false;
-    if ($from.index(0) !== state.doc.childCount - 1 || state.doc.childCount < 2) return false;
-    if (dispatch) newItem($from.before(1), $from.after(1));
+    const { $from, $to, empty } = state.selection;
+    if (!newItem || $from.depth !== 1 || $from.parent.type !== N.paragraph || $from.index(0) !== state.doc.childCount - 1) return false;
+    const starter = state.doc.childCount === 1 && PLACEHOLDERS.has($from.parent.textContent) && $from.pos === $from.start() && $to.pos === $from.end();
+    if (!starter && (!empty || $from.parent.content.size)) return false;
+    if (!dispatch || repeating) return true;
+    if (starter && !empty) dispatch(state.tr.delete($from.pos, $to.pos));
+    if (state.doc.childCount > 1) newItem($from.before(1), $from.after(1));
+    else newItem($from.start(), $from.start());
     return true;
   };
   const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
   const removeSelected: Command = (state, dispatch) => {
     const { selection } = state;
     if (!(selection instanceof NodeSelection) || !isComponent(selection.node)) return false;
-    if (dispatch && rendered(selection.node)) void removeStructure(() => locateComponent(selection.from));
+    if (dispatch && !repeating && rendered(selection.node)) void removeStructure(() => locateComponent(selection.from));
     return true;
   };
-  const removeEmptyRegion: Command = (state, dispatch) => {
+  const removeEmptyRegion: Command = (state, dispatch, current) => {
     if (!inItem || !state.selection.empty || state.doc.childCount !== 1 || !isEmptyParagraph(state.doc.firstChild!)) return false;
-    if (!dispatch) return true;
+    if (!dispatch || repeating || !current) return true;
+    const title = bus.titleOf?.(current.dom);
+    if (title) {
+      title.focus();
+      window.getSelection()?.selectAllChildren(title);
+      window.getSelection()?.collapseToEnd();
+      return true;
+    }
+    if (current.dom.closest("[role='tabpanel']")) return true;
     if (pendingTimer() && !saving) undo(state, dispatch);
     void removeStructure(() => around("item"));
     return true;
@@ -1221,6 +1292,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     selectionGuard,
     uidPlugin,
     rules,
+    new Plugin({
+      props: {
+        handleKeyDown(_view, event) {
+          repeating = event.repeat;
+          return false;
+        },
+      },
+    }),
     keymap({
       "Mod-z": chainCommands(undo, undoInsert),
       "Shift-Mod-z": redo,
@@ -1240,8 +1319,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         dispatch?.(state.tr.replaceSelectionWith(N.hard_break!.create()).scrollIntoView());
         return true;
       }),
-      Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), inList),
-      "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), inList),
+      Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), () => true),
+      "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), () => true),
       Backspace: chainCommands(removeSelected, removeEmptyRegion, selectComponent, keepCovered, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
       Delete: chainCommands(removeSelected, selectNextComponent, keepCovered, deleteIntoAtom),
       "Shift-ArrowUp": extendInCell(false),
@@ -1374,6 +1453,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         const sources = baseSegment.map((node) => parseSrc(node.attrs.src));
         if (sources.some((source) => !source))
           return "Part of this change can't be traced back to the source file.";
+        if (sources.length && !currentSegment.length && sources.every((source) => source!.start === source!.end)) continue;
         if (sources.length) {
           const file = sources[0]!.file;
           if (sources.some((source) => source!.file !== file)) return "This change spans two source files.";
@@ -1623,6 +1703,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   });
 
   let readyNow: Promise<void> = Promise.resolve();
+  let attached: Promise<void> = Promise.resolve();
 
   let inside: Inside | null = null;
   let inItem = false;
@@ -1654,7 +1735,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     },
     busy: () => Boolean(saving) || pendingTimer() || fields.busy(),
     view: () => view,
-    ready: () => readyNow,
+    ready: () => Promise.all([readyNow, attached]).then(() => {}),
   };
   bus.members.add(member);
   findInside();
@@ -1702,7 +1783,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     captureBaseline(view.state.doc);
     findInside();
     document.dispatchEvent(new Event("nimbus:remount"));
-    void fields.attach();
+    attached = fields.attach();
     options.onSaved?.();
     return true;
   }
@@ -1733,6 +1814,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const parent = $from.node(depth - 1);
       if (parent.type.name !== "doc" && parent.type !== N.container) continue;
       return sourceAround(parent, $from.index(depth - 1), $from.index(depth - 1) + 1);
+    }
+    return null;
+  };
+
+  const regionSource = (): UnitSource | null => {
+    if (!options.region) return null;
+    for (const node of baselines.get("doc")?.nodes.values() ?? []) {
+      const source = parseSrc(node.attrs.src);
+      if (source) return { ...source, side: "after" };
     }
     return null;
   };
@@ -1821,6 +1911,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           const ownerView = ownerOf(hit);
           const owner = [...bus.members].find((other) => other.view() === ownerView);
           await Promise.race([owner?.ready(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+          const body = hit.parentElement?.closest(".nbr-pm, [data-nbr-content]");
+          const title = body ? bus.titleOf?.(body) : null;
+          if (title) {
+            title.focus();
+            window.getSelection()?.selectAllChildren(title);
+          }
           return;
         }
       } else if (caretAfterSource(anchor, before)) {
@@ -1834,6 +1930,16 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   const replay = (items: Held[]) => {
+    const field = document.activeElement as HTMLElement | null;
+    if (field?.hasAttribute("data-nbr-prop") && field.isContentEditable) {
+      const [item, ...rest] = items;
+      if (!item) return;
+      if ("paste" in item) document.execCommand("insertText", false, item.paste.replace(/\s*[\r\n]+\s*/g, " "));
+      else if (item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey) document.execCommand("insertText", false, item.key.key);
+      else field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }));
+      replay(rest);
+      return;
+    }
     const focused = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(document.activeElement));
     const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
     if (!target) return;
@@ -1886,7 +1992,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const y = view.coordsAtPos(view.state.selection.head).top;
       const existing = textsOf(placeholder);
       await flush();
-      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
+      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size)) ?? regionSource();
       if (!anchor) {
         toast("Write a line of text first, then add this after it.");
         return;
@@ -1961,6 +2067,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         .filter((other) => other.dom.contains(view.dom))
         .sort((a, b) => (a.dom.contains(b.dom) ? 1 : -1))
         .map((other) => ({ view: other, near: other === view && !beside ? view.state.selection.from : other.posAtDOM(beside ?? view.dom, 0) }));
+      const mark = bus.mark?.(beside instanceof Element ? beside : view.dom);
       const result = target ? await post("component", { op: "remove", ...target }) : null;
       if (result?.status !== "saved") {
         toast(result?.status === "stale" ? "This page changed on disk. Showing the latest." : "That couldn't be removed here.");
@@ -1969,10 +2076,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       if (typeof result.undo === "string") bus.inserts.push(result.undo);
       await bus.reloadAll();
+      if (result.sibling && (await refocus(mark))) return true;
       const kept = views.find((entry) => !entry.view.isDestroyed && entry.view.dom.isConnected);
       if (!kept) return true;
       const { doc } = kept.view.state;
-      kept.view.dispatch(kept.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(kept.near, doc.content.size)), -1)));
+      const $near = doc.resolve(Math.min(kept.near, doc.content.size));
+      const selection = Selection.findFrom($near, -1, true) ?? Selection.findFrom($near, 1, true);
+      if (!selection) return true;
+      kept.view.dispatch(kept.view.state.tr.setSelection(selection));
       kept.view.focus();
       return true;
     } finally {
@@ -2054,7 +2165,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   })();
   readyNow = ready;
 
-  void fields.attach();
+  attached = fields.attach();
 
   return {
     destroy() {
@@ -2406,7 +2517,7 @@ function installHold() {
     "keydown",
     (event) => {
       if (held === null || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(event.key)) return;
-      held.push({ key: { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey } });
+      if (!event.repeat) held.push({ key: { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey } });
       event.preventDefault();
       event.stopPropagation();
     },
