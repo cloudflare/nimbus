@@ -128,7 +128,7 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 .nbr-toolbar2[hidden], .nbr-toolbar2 [hidden], .nbr-menu2[hidden] { display: none; }
 [data-nbr-gone] { display: none !important; }
-[data-nbr-preview="title"] > span { background: Highlight; color: HighlightText; }
+html[data-nbr-still] *, html[data-nbr-still] *::before, html[data-nbr-still] *::after { transition: none !important; }
 [data-nbr-preview="typed"] > span { box-shadow: 1px 0 currentColor; }
 .nbr-menu2 { flex-direction: column; min-width: 220px; max-height: 320px; overflow: auto; }
 .nbr-menu2 button[aria-selected="true"] { background: var(--nb-muted, #f2f2f2); }
@@ -1135,11 +1135,19 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     };
     bus.mark = (from) => {
       const found = hostOf(from);
-      return found ? { index: found.index, at: stopsIn(found.host).findIndex((stop) => stop === from || stop.contains(from)) } : null;
+      if (!found) return null;
+      let index = 0;
+      for (let child = 0; child < found.index; child++) if (rendered(view.state.doc.child(child))) index++;
+      return { index, at: stopsIn(found.host).findIndex((stop) => stop === from || stop.contains(from)) };
     };
     bus.focusAt = (mark) => {
       const { doc } = view.state;
-      const index = Math.min(mark.index, doc.childCount - 1);
+      let index = doc.childCount - 1;
+      for (let child = 0, seen = 0; child < doc.childCount; child++) {
+        if (!rendered(doc.child(child))) continue;
+        index = child;
+        if (seen++ === mark.index) break;
+      }
       let pos = 0;
       for (let child = 0; child < index; child++) pos += doc.child(child).nodeSize;
       const node = doc.child(index);
@@ -1205,8 +1213,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       preview.querySelector("[data-nbr-preview='text']")?.replaceChildren(line);
       for (const element of preview.querySelectorAll("[id]")) element.removeAttribute("id");
       preview.setAttribute("data-nbr-preview", "");
-      preview.inert = true;
+      preview.setAttribute("aria-hidden", "true");
       item.root.after(preview);
+      window.getSelection()?.selectAllChildren(heading);
       preview.scrollIntoView({ block: "nearest" });
       return preview;
     };
@@ -1402,7 +1411,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       domParser: loaded.parser,
       clipboardParser: clipboardParser,
       transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
-      attributes: { class: "nbr-pm", spellcheck: "true" },
+      attributes: { class: "nbr-pm", spellcheck: "false" },
       handleKeyDown: (_view, event) => menu.key(view, event),
       handleKeyPress: (pressView, event) => {
         const { $from, $to, empty } = pressView.state.selection;
@@ -1834,6 +1843,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     for (let child = 0; child < Math.min(index, doc.childCount); child++) pos += doc.child(child).nodeSize;
     const target = found ? Math.min(pos + Math.max(0, offset), doc.content.size) : Math.min(pos + doc.child(index).nodeSize - 1, doc.content.size);
     const selection = Selection.near(doc.resolve(target), found ? 1 : -1);
+    const page = document.documentElement;
+    page.setAttribute("data-nbr-still", "");
+    requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
     view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
@@ -2134,15 +2146,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         kept.view.dispatch(kept.view.state.tr.setSelection(selection));
         kept.view.focus();
       };
-      if (gone) {
+      let restore = () => {};
+      if (gone && "pmViewDesc" in gone) {
         gone.setAttribute("data-nbr-gone", "");
-        if (!(mark && bus.focusAt?.(mark))) focusNear();
+        restore = () => gone.removeAttribute("data-nbr-gone");
+      } else if (gone) {
+        const parent = gone.parentNode;
+        const next = gone.nextSibling;
+        gone.remove();
+        restore = () => parent?.insertBefore(gone, next);
       }
+      if (gone && !(mark && bus.focusAt?.(mark))) focusNear();
       await flush();
       const target = locate();
       const result = target ? await post("component", { op: "remove", ...target }) : null;
       if (result?.status !== "saved") {
-        gone?.removeAttribute("data-nbr-gone");
+        restore();
         toast(result?.status === "stale" ? "This page changed on disk. Showing the latest." : "That couldn't be removed here.");
         if (result) await bus.reloadAll();
         return false;

@@ -255,7 +255,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     const field: PropField = { entry: { ...entry }, expected: entry.raw, element, cleanup: () => {} };
     element.setAttribute("contenteditable", "plaintext-only");
     element.setAttribute("data-nbr-prop", "");
-    element.spellcheck = true;
+    element.spellcheck = false;
     let resting = flatText(element.textContent);
     const onFocus = () => {
       resting = flatText(element.textContent);
