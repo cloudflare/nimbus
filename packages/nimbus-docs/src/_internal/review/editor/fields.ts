@@ -292,6 +292,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
+        bus.moveFrom?.(element, event.key === "ArrowDown" ? 1 : -1);
         return;
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && flatText(element.textContent) === resting) {

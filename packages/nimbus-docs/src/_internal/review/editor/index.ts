@@ -65,6 +65,7 @@ export interface EditorOptions {
   toast: (message: string, sticky?: boolean) => void;
   onSaved?: () => void;
   onMerged?: () => void;
+  carry?: (root: Element) => () => void;
   units?: CodeUnit[];
   bus?: Bus;
   region?: boolean;
@@ -809,6 +810,7 @@ interface BusMember {
   busy(): boolean;
   view(): EditorView;
   undo(): boolean;
+  redo(): boolean;
   ready(): Promise<void>;
   inside(): Inside | null;
 }
@@ -827,6 +829,7 @@ export interface Bus {
   available: Map<number, Promise<Record<string, unknown>>>;
   last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
+  moveFrom?: (title: HTMLElement, direction: 1 | -1) => boolean;
   titleOf?: (body: Element) => HTMLElement | null;
   mark?: (from: Element) => Mark | null;
   focusAt?: (mark: Mark) => boolean;
@@ -1018,6 +1021,7 @@ let activity = 0;
 let working = 0;
 let dragging = false;
 let moving = 0;
+const parked: Held[] = [];
 
 const stampsOf = (root: ParentNode) =>
   [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
@@ -1040,7 +1044,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   const files = stampFiles(root);
-  const codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
+  let codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
   let loaded = loadDocument(root, codeUnits);
   root.replaceChildren();
   const bus: Bus = options.bus ?? {
@@ -1332,6 +1336,48 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const stops = host instanceof Element ? stopsIn(host) : [];
       const stop = stops[Math.min(Math.max(mark.at, 0), stops.length - 1)];
       return stop ? focusStop(stop, false) : false;
+    };
+    bus.moveFrom = (title, direction) => {
+      const found = hostOf(title);
+      if (!found || view.state.doc.child(found.index).type !== N.container) return false;
+      const at = stopsIn(found.host).findIndex((stop) => stop === title || stop.contains(title));
+      const chosen = window.getSelection();
+      let offset = -1;
+      if (chosen?.anchorNode && title.contains(chosen.anchorNode)) {
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        range.setEnd(chosen.anchorNode, chosen.anchorOffset);
+        offset = range.toString().length;
+      }
+      const back = async (index: number) => {
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const host = view.nodeDOM(topPos(view.state.doc, index));
+          const stop = host instanceof Element ? stopsIn(host)[at] : undefined;
+          if (stop instanceof HTMLElement && stop.hasAttribute("data-nbr-prop") && focusStop(stop, false)) {
+            const walker = document.createTreeWalker(stop, NodeFilter.SHOW_TEXT);
+            let left = offset;
+            for (let node = walker.nextNode() as Text | null; node && left >= 0; node = walker.nextNode() as Text | null) {
+              if (left <= node.data.length) {
+                window.getSelection()?.collapse(node, left);
+                break;
+              }
+              left -= node.data.length;
+            }
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      };
+      void moveStructure(
+        () => {
+          const from = hostOf(title)?.index ?? -1;
+          const beside = from < 0 ? -1 : neighbour(view.state, from, direction);
+          return beside < 0 ? null : { from, beside, side: direction < 0 ? "before" : "after", back };
+        },
+        () => {},
+        true,
+      );
+      return true;
     };
     bus.undoFrom = (title) => {
       const found = hostOf(title);
@@ -2094,6 +2140,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     busy: () => Boolean(saving) || pendingTimer() || fields.busy(),
     view: () => view,
     undo: () => undoAny(view.state, view.dispatch),
+    redo: () => redoAny(view.state, view.dispatch),
     ready: () => Promise.all([readyNow, attached]).then(() => {}),
   };
   bus.members.add(member);
@@ -2125,7 +2172,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     let rank = 0;
     if (picked) view.state.doc.forEach((child, _offset, childIndex) => void (childIndex < before.$from.index(0) && alike(child) && rank++));
     const scroll = window.scrollY;
-    loaded = loadDocument(scratch, (freshUnits.code as CodeUnit[] | undefined) ?? []);
+    codeUnits = (freshUnits.code as CodeUnit[] | undefined) ?? [];
+    loaded = loadDocument(scratch, codeUnits);
     scratch.replaceChildren();
     const doc = withUids(loaded.doc);
     let index = -1;
@@ -2152,11 +2200,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const page = document.documentElement;
     page.setAttribute("data-nbr-still", "");
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
+    const carry = doc.childCount === view.state.doc.childCount ? options.carry?.(view.dom) : undefined;
     view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
     findInside();
     document.dispatchEvent(new Event("nimbus:remount"));
+    carry?.();
     fields.mount(entries);
     options.onSaved?.();
     return true;
@@ -2297,24 +2347,26 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   const replay = (items: Held[]) => {
-    const field = document.activeElement as HTMLElement | null;
-    if (field?.hasAttribute("data-nbr-prop") && field.isContentEditable) {
-      const [item, ...rest] = items;
-      if (!item) return;
-      if ("paste" in item) document.execCommand("insertText", false, item.paste.replace(/\s*[\r\n]+\s*/g, " "));
-      else if (item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey) document.execCommand("insertText", false, item.key.key);
-      else field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }));
-      replay(rest);
-      return;
-    }
-    const focused = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(document.activeElement));
-    const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
-    if (!target) return;
     for (const [index, item] of items.entries()) {
       if (held !== null) {
         held.push(...items.slice(index));
         return;
       }
+      const nudge = "key" in item && (item.key.metaKey || item.key.ctrlKey) && item.key.shiftKey && (item.key.key === "ArrowUp" || item.key.key === "ArrowDown");
+      if (moving && !nudge) {
+        parked.push(...items.slice(index));
+        return;
+      }
+      const field = document.activeElement as HTMLElement | null;
+      if (field?.hasAttribute("data-nbr-prop") && field.isContentEditable) {
+        if ("paste" in item) document.execCommand("insertText", false, item.paste.replace(/\s*[\r\n]+\s*/g, " "));
+        else if (item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey) document.execCommand("insertText", false, item.key.key);
+        else field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }));
+        continue;
+      }
+      const focused = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(document.activeElement));
+      const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+      if (!target) return;
       if ("paste" in item) {
         target.pasteText(item.paste);
         continue;
@@ -2502,10 +2554,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
 
   let moves: Promise<unknown> = Promise.resolve();
-  type Move = { from: number; beside: number; side: "before" | "after" };
+  type Move = { from: number; beside: number; side: "before" | "after"; back?: (index: number) => Promise<void> };
   function moveStructure(plan: () => Move | null, landed: () => void, keep = false): Promise<boolean> {
     moving++;
-    const run = moves.then(() => moveNow(plan, landed, keep)).finally(() => moving--);
+    const run = moves
+      .then(() => moveNow(plan, landed, keep))
+      .finally(() => {
+        moving--;
+        if (!moving && held === null && parked.length) replay(parked.splice(0));
+      });
     moves = run.catch(() => {});
     return run;
   }
@@ -2513,12 +2570,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   async function moveNow(plan: () => Move | null, landed: () => void, keep: boolean): Promise<boolean> {
     for (let wait = 0; held !== null && wait < 60; wait++) await new Promise((resolve) => setTimeout(resolve, 25));
     if (held !== null || view.isDestroyed) return false;
-    setHeld([]);
+    setHeld(parked.splice(0));
     try {
       await Promise.all([...bus.members].map((member) => member.flush()));
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
-      const { from: fromIndex, beside: besideIndex, side } = planned;
+      const { from: fromIndex, beside: besideIndex, side, back } = planned;
       const from = topPos(view.state.doc, fromIndex);
       const beside = topPos(view.state.doc, besideIndex);
       const { doc, selection } = view.state;
@@ -2541,14 +2598,16 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             ? NodeSelection.create(tr.doc, to)
             : new BlockSelection(tr.doc.resolve(to)),
       );
-      view.focus();
+      if (!back) view.focus();
       view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
-      reveal(tr.doc.resolve(to).index(0), keep);
+      const landedAt = tr.doc.resolve(to).index(0);
+      reveal(landedAt, keep);
       landed();
       const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
       if (result.status === "saved") bus.record(result);
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
       await bus.reloadAll();
+      await back?.(landedAt);
       return result.status === "saved";
     } finally {
       const items = held!;
@@ -2639,10 +2698,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const undoOutside = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
-    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return;
+    const key = event.key.toLowerCase();
+    if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) || event.altKey || (key !== "z" && !(key === "y" && !event.shiftKey))) return;
     if (target?.isContentEditable || target?.closest?.("input, textarea, select")) return;
     event.preventDefault();
-    ([...bus.members].find((other) => other.view() === bus.last) ?? member).undo();
+    const last = [...bus.members].find((other) => other.view() === bus.last) ?? member;
+    if (event.shiftKey || key === "y") last.redo();
+    else last.undo();
   };
   if (!options.region) document.addEventListener("keydown", undoOutside);
 

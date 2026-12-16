@@ -24,6 +24,7 @@ type EditorModule = {
     toast: (message: string, sticky?: boolean) => void;
     onSaved?: () => void;
     onMerged?: () => void;
+    carry?: (root: Element) => () => void;
   }): Promise<Editor>;
 };
 
@@ -368,7 +369,7 @@ export function reviewClient(
     resized.observe(root);
     window.addEventListener("scroll", place.scrolled, { passive: true });
     try {
-      const started = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh, onMerged: () => scheduleReload(1000) });
+      const started = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh, onMerged: () => scheduleReload(1000), carry: carryState });
       if (!root.isConnected) {
         started.destroy();
         return false;
