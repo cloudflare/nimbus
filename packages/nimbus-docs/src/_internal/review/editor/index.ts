@@ -1046,6 +1046,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   const files = stampFiles(root);
   let codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
   let loaded = loadDocument(root, codeUnits);
+  const islandText = () => new Map([...loaded.islands].map(([key, element]) => [key, element.textContent?.replace(/\s+/g, " ") ?? ""]));
+  let plain = islandText();
   root.replaceChildren();
   const bus: Bus = options.bus ?? {
     members: new Set(),
@@ -1141,10 +1143,53 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return false;
   };
 
+  const release = () => {
+    const items = held!;
+    if (!items.length) setHeld(null);
+    else
+      setTimeout(() => {
+        setHeld(null);
+        replay(items);
+      }, 30);
+  };
+  const claim = () => {
+    if (held !== null) return () => {};
+    setHeld([]);
+    return release;
+  };
+  const showChange = (file: unknown, at: unknown) => {
+    if (typeof file !== "number" || typeof at !== "number") return false;
+    let found: { view: EditorView; end: number; size: number } | null = null;
+    for (const other of bus.members) {
+      const inner = other.view();
+      inner.state.doc.descendants((node, pos) => {
+        const source = parseSrc(node.attrs.src ?? null);
+        if (!source || source.file !== file || source.start > at || at > source.end || (found && found.size <= source.end - source.start)) return;
+        found = { view: inner, end: pos + node.nodeSize, size: source.end - source.start };
+      });
+    }
+    const change = found as { view: EditorView; end: number } | null;
+    const panel = change?.view.dom.closest<HTMLElement>("[role='tabpanel']");
+    if (!change || !panel?.hidden) return false;
+    let group = panel.parentElement;
+    while (group && !group.querySelector("[role='tablist']")) group = group.parentElement;
+    const panels = [...panel.parentElement!.children].filter((child) => child.getAttribute("role") === "tabpanel");
+    const tab = group?.querySelector("[role='tablist']")?.querySelectorAll<HTMLElement>("[role='tab']")[panels.indexOf(panel)];
+    if (!tab) return false;
+    tab.focus = () => {};
+    tab.click();
+    delete (tab as { focus?: unknown }).focus;
+    const { doc } = change.view.state;
+    change.view.focus();
+    change.view.dispatch(change.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(change.end, doc.content.size)), -1)));
+    return true;
+  };
+
   const undoInsert: Command = (_state, dispatch) => {
     if (!bus.inserts.length) return false;
     if (dispatch) {
       const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
+      const done = claim();
       activity++;
       working++;
       undoing = undoing
@@ -1161,9 +1206,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           }
           if (typeof result.redo === "string") bus.redos.push(result.redo);
           await bus.reloadAll();
-          await refocus(mark);
+          if (!showChange(result.file, result.at)) await refocus(mark);
         })
-        .finally(() => working--);
+        .finally(() => {
+          working--;
+          done();
+        });
     }
     return true;
   };
@@ -1172,6 +1220,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!bus.redos.length) return false;
     if (dispatch) {
       const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
+      const done = claim();
       activity++;
       working++;
       undoing = undoing
@@ -1187,9 +1236,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           }
           bus.record(result, undefined, true);
           await bus.reloadAll();
-          await refocus(mark);
+          if (!showChange(result.file, result.at)) await refocus(mark);
         })
-        .finally(() => working--);
+        .finally(() => {
+          working--;
+          done();
+        });
     }
     return true;
   };
@@ -1342,27 +1394,29 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (!found || view.state.doc.child(found.index).type !== N.container) return false;
       const at = stopsIn(found.host).findIndex((stop) => stop === title || stop.contains(title));
       const chosen = window.getSelection();
-      let offset = -1;
-      if (chosen?.anchorNode && title.contains(chosen.anchorNode)) {
+      const offsetOf = (node: Node | null | undefined, inner: number) => {
+        if (!node || !title.contains(node)) return -1;
         const range = document.createRange();
         range.selectNodeContents(title);
-        range.setEnd(chosen.anchorNode, chosen.anchorOffset);
-        offset = range.toString().length;
-      }
+        range.setEnd(node, inner);
+        return range.toString().length;
+      };
+      const ends = [offsetOf(chosen?.anchorNode, chosen?.anchorOffset ?? 0), offsetOf(chosen?.focusNode, chosen?.focusOffset ?? 0)];
       const back = async (index: number) => {
         for (let attempt = 0; attempt < 20; attempt++) {
           const host = view.nodeDOM(topPos(view.state.doc, index));
           const stop = host instanceof Element ? stopsIn(host)[at] : undefined;
           if (stop instanceof HTMLElement && stop.hasAttribute("data-nbr-prop") && focusStop(stop, false)) {
-            const walker = document.createTreeWalker(stop, NodeFilter.SHOW_TEXT);
-            let left = offset;
-            for (let node = walker.nextNode() as Text | null; node && left >= 0; node = walker.nextNode() as Text | null) {
-              if (left <= node.data.length) {
-                window.getSelection()?.collapse(node, left);
-                break;
+            const points = ends.map((offset) => {
+              const walker = document.createTreeWalker(stop, NodeFilter.SHOW_TEXT);
+              let left = offset;
+              for (let node = walker.nextNode() as Text | null; node && left >= 0; node = walker.nextNode() as Text | null) {
+                if (left <= node.data.length) return [node, left] as const;
+                left -= node.data.length;
               }
-              left -= node.data.length;
-            }
+              return null;
+            });
+            if (points[0] && points[1]) window.getSelection()?.setBaseAndExtent(points[0][0], points[0][1], points[1][0], points[1][1]);
             return;
           }
           await new Promise((resolve) => setTimeout(resolve, 50));
@@ -2162,18 +2216,26 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const revs = (freshUnits.revs as Record<string, string> | undefined) ?? {};
     if (stampsOf(fresh).some(([file, rev]) => revs[file!] !== rev)) return false;
     noteBases(fresh);
-    const { $head } = view.state.selection;
+    const before = view.state.selection;
+    const { $head, $anchor } = before;
     const oldIndex = $head.index(0);
     const offset = $head.pos - $head.posAtIndex(oldIndex, 0);
+    const span = before instanceof TextSelection && $anchor.index(0) === oldIndex ? $anchor.pos - $head.pos : 0;
     const oldText = view.state.doc.maybeChild(oldIndex)?.textContent ?? "";
-    const before = view.state.selection;
     const picked = wholeBlock(before) ? before.$from.nodeAfter! : null;
-    const alike = (child: PMNode) => child.type === picked!.type && (isComponent(child) ? rendered(child) : child.textContent === picked!.textContent);
-    let rank = 0;
-    if (picked) view.state.doc.forEach((child, _offset, childIndex) => void (childIndex < before.$from.index(0) && alike(child) && rank++));
+    const words = (child: PMNode) => (child.type === N.island ? plain.get(child.attrs.html) : child.textContent);
+    const told = picked ? words(picked) : "";
+    const same = (child: PMNode) => child.type === picked!.type && words(child) === told;
+    const loose = (child: PMNode) => child.type === picked!.type && (isComponent(child) ? rendered(child) : child.textContent === picked!.textContent);
+    const ranks = [same, loose].map((alike) => {
+      let rank = 0;
+      if (picked) view.state.doc.forEach((child, _offset, childIndex) => void (childIndex < before.$from.index(0) && alike(child) && rank++));
+      return [alike, rank] as const;
+    });
     const scroll = window.scrollY;
     codeUnits = (freshUnits.code as CodeUnit[] | undefined) ?? [];
     loaded = loadDocument(scratch, codeUnits);
+    plain = islandText();
     scratch.replaceChildren();
     const doc = withUids(loaded.doc);
     let index = -1;
@@ -2193,14 +2255,26 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const target = Math.min(found ? Math.min(pos + Math.max(0, offset), end) : end, doc.content.size);
     let whole = -1;
     if (picked)
-      doc.forEach((child, at) => {
-        if (whole < 0 && alike(child) && rank-- === 0) whole = at;
-      });
-    const selection = whole < 0 ? Selection.near(doc.resolve(target), found ? 1 : -1) : before instanceof BlockSelection ? new BlockSelection(doc.resolve(whole)) : NodeSelection.create(doc, whole);
+      for (const [alike, rank] of ranks) {
+        let left = rank;
+        if (whole < 0)
+          doc.forEach((child, at) => {
+            if (whole < 0 && alike(child) && left-- === 0) whole = at;
+          });
+      }
+    const ranged = found && span && target === pos + offset && target + span > pos && target + span <= end;
+    const selection =
+      whole >= 0
+        ? before instanceof BlockSelection
+          ? new BlockSelection(doc.resolve(whole))
+          : NodeSelection.create(doc, whole)
+        : ranged
+          ? TextSelection.between(doc.resolve(target + span), doc.resolve(target))
+          : Selection.near(doc.resolve(target), found ? 1 : -1);
     const page = document.documentElement;
     page.setAttribute("data-nbr-still", "");
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
-    const carry = doc.childCount === view.state.doc.childCount ? options.carry?.(view.dom) : undefined;
+    const carry = options.carry?.(view.dom);
     view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
@@ -2352,16 +2426,52 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         held.push(...items.slice(index));
         return;
       }
-      const nudge = "key" in item && (item.key.metaKey || item.key.ctrlKey) && item.key.shiftKey && (item.key.key === "ArrowUp" || item.key.key === "ArrowDown");
+      const field = document.activeElement as HTMLElement | null;
+      const titled = Boolean(field?.hasAttribute("data-nbr-prop") && field.isContentEditable);
+      const nudge = !titled && "key" in item && (item.key.metaKey || item.key.ctrlKey) && item.key.shiftKey && (item.key.key === "ArrowUp" || item.key.key === "ArrowDown");
       if (moving && !nudge) {
         parked.push(...items.slice(index));
         return;
       }
-      const field = document.activeElement as HTMLElement | null;
-      if (field?.hasAttribute("data-nbr-prop") && field.isContentEditable) {
+      if ("click" in item) {
+        const { x, y } = item.click;
+        const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+        const inner = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(hit));
+        const under = inner.find((candidate) => !inner.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+        if (!hit || !under) continue;
+        const control = hit.closest<HTMLElement>("button, summary, [role='tab']");
+        const title = hit.closest<HTMLElement>("[data-nbr-prop]");
+        const at = under.posAtCoords({ left: x, top: y });
+        if (control) {
+          control.focus();
+          control.click();
+        } else if (title?.isContentEditable) {
+          const caret = document.caretRangeFromPoint(x, y);
+          title.focus();
+          if (caret) window.getSelection()?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.startContainer, caret.startOffset);
+        } else if (hit.isContentEditable && at) {
+          under.focus();
+          under.dispatch(under.state.tr.setSelection(Selection.near(under.state.doc.resolve(at.pos))));
+        }
+        continue;
+      }
+      const button = titled ? null : field?.closest<HTMLElement>("button, summary, [role='tab']");
+      if (button && "key" in item) {
+        if (item.key.key === "Enter" || item.key.key === " ") button.click();
+        else button.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }));
+        continue;
+      }
+      if (titled && field) {
         if ("paste" in item) document.execCommand("insertText", false, item.paste.replace(/\s*[\r\n]+\s*/g, " "));
         else if (item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey) document.execCommand("insertText", false, item.key.key);
-        else field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }));
+        else if (field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }))) {
+          const step = motion(item.key);
+          const chosen = window.getSelection();
+          if (step && chosen) {
+            if (!step.erase || chosen.isCollapsed) chosen.modify(step.erase || item.key.shiftKey ? "extend" : "move", step.direction, step.granularity);
+            if (step.erase) document.execCommand("delete");
+          }
+        }
         continue;
       }
       const focused = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(document.activeElement));
@@ -2381,9 +2491,21 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       const event = new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true });
       if (target.someProp("handleKeyDown", (handler) => handler(target, event))) continue;
-      const { $head } = target.state.selection;
-      if (key.key === "End") target.dispatch(target.state.tr.setSelection(Selection.near(target.state.doc.resolve($head.end()), -1)));
-      else if (key.key === "Home") target.dispatch(target.state.tr.setSelection(Selection.near(target.state.doc.resolve($head.start()))));
+      const step = motion(key);
+      const chosen = window.getSelection();
+      const { selection } = target.state;
+      if (!step || !chosen || !(selection instanceof TextSelection)) continue;
+      if (step.erase && !selection.empty) {
+        target.dispatch(target.state.tr.deleteSelection().scrollIntoView());
+        continue;
+      }
+      chosen.modify(step.erase || key.shiftKey ? "extend" : "move", step.direction, step.granularity);
+      if (!chosen.anchorNode || !chosen.focusNode || !target.dom.contains(chosen.anchorNode) || !target.dom.contains(chosen.focusNode)) {
+        target.focus();
+        continue;
+      }
+      const next = TextSelection.create(target.state.doc, target.posAtDOM(chosen.anchorNode, chosen.anchorOffset), target.posAtDOM(chosen.focusNode, chosen.focusOffset));
+      target.dispatch((step.erase ? target.state.tr.setSelection(next).deleteSelection() : target.state.tr.setSelection(next)).scrollIntoView());
     }
   };
 
@@ -2610,13 +2732,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await back?.(landedAt);
       return result.status === "saved";
     } finally {
-      const items = held!;
-      if (!items.length) setHeld(null);
-      else
-        setTimeout(() => {
-          setHeld(null);
-          replay(items);
-        }, 30);
+      release();
     }
   }
 
@@ -3345,11 +3461,23 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
   };
 }
 
-type Held = { key: KeyboardEventInit & { key: string } } | { paste: string };
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string } | { click: { x: number; y: number } };
 let held: Held[] | null = null;
 let onHeld: ((item: Held) => void) | null = null;
 const plainKey = (item: Held) => ("key" in item && item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey ? item.key.key : null);
 let holding = false;
+
+function motion(key: KeyboardEventInit & { key: string }) {
+  const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+  const word = mac ? key.altKey : key.ctrlKey;
+  const edge = mac && key.metaKey;
+  const erase = key.key === "Backspace" || key.key === "Delete";
+  const direction: "backward" | "forward" = ["Backspace", "ArrowLeft", "ArrowUp", "Home"].includes(key.key) ? "backward" : "forward";
+  if (erase || key.key === "ArrowLeft" || key.key === "ArrowRight") return { erase, direction, granularity: edge ? "lineboundary" : word ? "word" : "character" };
+  if (key.key === "ArrowUp" || key.key === "ArrowDown") return { erase, direction, granularity: edge ? "documentboundary" : "line" };
+  if (key.key === "Home" || key.key === "End") return { erase, direction, granularity: !mac && key.ctrlKey ? "documentboundary" : "lineboundary" };
+  return null;
+}
 
 function installHold() {
   if (holding) return;
@@ -3377,11 +3505,15 @@ function installHold() {
     },
     true,
   );
+  let pressed = false;
   for (const type of ["mousedown", "click"])
     document.addEventListener(
       type,
       (event) => {
-        if (held === null || !event.isTrusted) return;
+        if (!event.isTrusted) return;
+        if (type === "mousedown") pressed = held !== null;
+        if (held === null) return;
+        if (type === "click" && pressed && event instanceof MouseEvent && !event.button) held.push({ click: { x: event.clientX, y: event.clientY } });
         event.preventDefault();
         event.stopPropagation();
       },

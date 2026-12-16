@@ -49,6 +49,12 @@ const undone = new Map<string, { file: number; before: string; after: string }>(
 
 const journalOf = (file: number) => [...inserts].filter(([, entry]) => entry.file === file);
 
+const firstChange = (before: string, after: string) => {
+  let at = 0;
+  while (at < before.length && at < after.length && before[at] === after[at]) at++;
+  return at;
+};
+
 export function journal(file: number, before: string, after: string, rewind: boolean | string = false): { undo?: string; dropped?: string[]; redo?: string } {
   if (rewind) {
     const entries = journalOf(file);
@@ -329,7 +335,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const redo = randomBytes(8).toString("hex");
       undone.set(redo, entry);
       if (undone.size > 200) undone.delete(undone.keys().next().value!);
-      return send(res, 200, { status: "saved", redo });
+      return send(res, 200, { status: "saved", redo, file: entry.file, at: firstChange(entry.before, entry.after) });
     }
 
     if (action === "redo") {
@@ -339,7 +345,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (file.text !== entry.before) return send(res, 409, { status: "stale" });
       writeSource(file.path, entry.after);
       undone.delete(String(body.redo));
-      return send(res, 200, { status: "saved", ...journal(entry.file, entry.before, entry.after) });
+      return send(res, 200, { status: "saved", ...journal(entry.file, entry.before, entry.after), file: entry.file, at: firstChange(entry.before, entry.after) });
     }
 
     if (action === "props") {

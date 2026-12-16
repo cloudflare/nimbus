@@ -328,25 +328,40 @@ export function reviewClient(
   };
 
   const carryState = (root: Element) => {
-    const lists = () => [...root.querySelectorAll("[role='tablist']")].map((list) => [...list.querySelectorAll<HTMLElement>("[role='tab']")]);
-    const picked = lists().map((tabs) => tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true"));
-    const open = [...root.querySelectorAll("details")].map((details) => details.open);
-    const across = [...root.querySelectorAll("pre")].map((block) => block.scrollLeft);
-    return () => {
-      const now = lists();
-      if (now.length === picked.length)
-        now.forEach((tabs, index) => {
-          const tab = tabs[picked[index]!];
-          if (!tab || tab.getAttribute("aria-selected") === "true") return;
-          tab.focus = () => {};
-          tab.click();
-          delete (tab as { focus?: unknown }).focus;
+    const tabsOf = (list: Element) => [...list.querySelectorAll<HTMLElement>("[role='tab']")];
+    const kinds = [
+      { all: "[role='tablist']", key: (list: Element) => tabsOf(list).map((tab) => tab.textContent?.trim()).join("\n"), read: (list: Element) => tabsOf(list).findIndex((tab) => tab.getAttribute("aria-selected") === "true") },
+      { all: "details", key: (details: Element) => details.querySelector("summary")?.textContent ?? "", read: (details: Element) => Number((details as HTMLDetailsElement).open) },
+      { all: "pre", key: (block: Element) => block.textContent ?? "", read: (block: Element) => block.scrollLeft },
+    ];
+    const kept = kinds.map(({ all, key, read }) => {
+      const values = new Map<string, number[]>();
+      const order = [...root.querySelectorAll(all)].map((element) => {
+        values.set(key(element), [...(values.get(key(element)) ?? []), read(element)]);
+        return read(element);
+      });
+      return { values, order };
+    });
+    const write = [
+      (list: Element, value: number) => {
+        const tab = tabsOf(list)[value];
+        if (!tab || tab.getAttribute("aria-selected") === "true") return;
+        tab.focus = () => {};
+        tab.click();
+        delete (tab as { focus?: unknown }).focus;
+      },
+      (details: Element, value: number) => void ((details as HTMLDetailsElement).open = Boolean(value)),
+      (block: Element, value: number) => void (block.scrollLeft = value),
+    ];
+    return () =>
+      kinds.forEach(({ all, key }, index) => {
+        const { values, order } = kept[index]!;
+        const now = [...root.querySelectorAll(all)];
+        now.forEach((element, place) => {
+          const value = values.get(key(element))?.shift() ?? (now.length === order.length ? order[place] : undefined);
+          if (value !== undefined) write[index]!(element, value);
         });
-      const details = [...root.querySelectorAll("details")];
-      if (details.length === open.length) details.forEach((element, index) => (element.open = open[index]!));
-      const blocks = [...root.querySelectorAll("pre")];
-      if (blocks.length === across.length) blocks.forEach((block, index) => (block.scrollLeft = across[index]!));
-    };
+      });
   };
 
   const still = () => {
