@@ -21,6 +21,7 @@ interface PropField {
   timer?: ReturnType<typeof setTimeout>;
   saving?: Promise<void>;
   removing?: boolean;
+  finish?: (commit: boolean) => void;
   rewind?: boolean;
   cleanup: () => void;
 }
@@ -46,6 +47,7 @@ const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLEle
 
 export function createFields({ post, toast, onSaved, region, bus, bases, files, root, removeItem }: FieldsOptions) {
   let fields: PropField[] = [];
+  let closed = false;
 
   const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && !event.repeat && Boolean(field.entry.item) && !text;
 
@@ -100,7 +102,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
   }
 
   function mount(entries: PropEntry[] | null) {
-    if (!entries) return;
+    if (!entries || closed) return;
     detach();
     const editorRoot = root();
     const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
@@ -187,7 +189,10 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       const previousColor = element.style.color;
       element.style.color = "transparent";
       document.body.append(input);
-      input.addEventListener("input", fit);
+      input.addEventListener("input", () => {
+        bus.edits++;
+        fit();
+      });
       input.focus();
       input.select();
       let done = false;
@@ -195,6 +200,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       window.addEventListener("resize", onResize);
       const finish = (commit: boolean) => {
         if (done) return;
+        field.finish = undefined;
         done = true;
         window.removeEventListener("resize", onResize);
         const value = input.value.replace(/\s+/g, " ").trim();
@@ -211,6 +217,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
         bus.edits++;
         void save(field);
       };
+      field.finish = finish;
       input.addEventListener("keydown", (keyEvent) => {
         keyEvent.stopPropagation();
         if (keyEvent.isComposing) return;
@@ -240,6 +247,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     element.addEventListener("dblclick", open);
     element.addEventListener("keydown", onKey);
     field.cleanup = () => {
+      field.finish?.(false);
       element.removeEventListener("mousedown", onDown);
       element.removeEventListener("click", onClick);
       element.removeEventListener("dblclick", open);
@@ -335,6 +343,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       element.removeEventListener("blur", onBlur);
       element.removeAttribute("contenteditable");
       element.removeAttribute("data-nbr-prop");
+      element.removeAttribute("spellcheck");
       if (element !== outer) element.replaceWith(...element.childNodes);
     };
     return field;
@@ -377,8 +386,16 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     fetchEntries,
     mount,
     detach,
+    close: () => {
+      closed = true;
+      for (const field of fields) if (!flatText(field.element.textContent)) field.element.textContent = field.entry.value;
+      detach();
+    },
     shift,
-    flush: () => Promise.all(fields.map(save)),
+    flush: () => {
+      for (const field of fields) field.finish?.(true);
+      return Promise.all(fields.map(save));
+    },
     busy: () => fields.some((field) => field.timer !== undefined && field.element.isConnected && document.activeElement === field.element),
   };
 }

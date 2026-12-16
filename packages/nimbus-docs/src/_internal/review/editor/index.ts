@@ -74,7 +74,9 @@ export interface ReviewEditor {
   destroy(): void;
   flush(): Promise<void>;
   reload(html: string, since?: number): Promise<boolean>;
+  latest(): Promise<Document | null>;
   edits(): number;
+  pending(): boolean;
   busy(): boolean;
   files(): number[];
   headings(): string[];
@@ -920,6 +922,8 @@ interface Op {
 
 const bases = new Map<number, string>();
 let undoing: Promise<unknown> = Promise.resolve();
+let activity = 0;
+let working = 0;
 
 const stampsOf = (root: ParentNode) =>
   [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
@@ -1003,7 +1007,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   async function pasteMarkdown(target: EditorView, text: string) {
     const { from, to } = target.state.selection;
-    const result = await post("markdown", { text });
+    activity++;
+    working++;
+    const result = await post("markdown", { text }).finally(() => working--);
     const holder = document.createElement("div");
     holder.innerHTML = typeof result.html === "string" ? result.html : "";
     if (result.status !== "ok" || !holder.childNodes.length) {
@@ -1035,19 +1041,24 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!bus.inserts.length) return false;
     if (dispatch) {
       const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
-      undoing = undoing.catch(() => {}).then(async () => {
-        await Promise.all([...bus.members].map((member) => member.flush()));
-        const id = bus.inserts.pop();
-        if (!id) return;
-        bus.texts.delete(id);
-        const result = await post("revert", { undo: id });
-        if (result.status !== "saved") {
-          toast("That change can't be undone: the file changed since.");
-          return;
-        }
-        await bus.reloadAll();
-        await refocus(mark);
-      });
+      activity++;
+      working++;
+      undoing = undoing
+        .catch(() => {})
+        .then(async () => {
+          await Promise.all([...bus.members].map((member) => member.flush()));
+          const id = bus.inserts.pop();
+          if (!id) return;
+          bus.texts.delete(id);
+          const result = await post("revert", { undo: id });
+          if (result.status !== "saved") {
+            toast("That change can't be undone: the file changed since.");
+            return;
+          }
+          await bus.reloadAll();
+          await refocus(mark);
+        })
+        .finally(() => working--);
     }
     return true;
   };
@@ -1855,7 +1866,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const fileIds = stampFiles(fresh);
     const [freshUnits, entries] = await Promise.all([post("units", { files: fileIds }), fields.fetchEntries(fileIds)]);
     if (view.isDestroyed) return true;
-    if (since !== undefined && (since !== bus.edits || held !== null)) return false;
+    if (since !== undefined && (since !== bus.edits + activity || held !== null)) return false;
     const revs = (freshUnits.revs as Record<string, string> | undefined) ?? {};
     if (stampsOf(fresh).some(([file, rev]) => revs[file!] !== rev)) return false;
     noteBases(fresh);
@@ -2308,7 +2319,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       clearTimeout(timer);
       bus.members.delete(member);
       for (const [id, owner] of bus.texts) if (owner === view) bus.texts.delete(id);
-      fields.detach();
+      fields.close();
       toolbar.destroy();
       tableBar?.destroy();
       menu.destroy();
@@ -2318,7 +2329,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await Promise.all([...bus.members].map((other) => other.flush()));
     },
     reload,
-    edits: () => bus.edits,
+    latest: async () => {
+      const until = Date.now() + 8000;
+      while ((held !== null || working > 0) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 30));
+      await Promise.all([...bus.members].map((other) => other.flush()));
+      while (Date.now() < until) {
+        const page = new DOMParser().parseFromString(await fetchPage(), "text/html");
+        const stamps = stampsOf(page);
+        if (!stamps.length) return null;
+        const revs = ((await post("units", { files: stampFiles(page) })).revs as Record<string, string> | undefined) ?? {};
+        if (stamps.every(([file, rev]) => revs[file!] === rev)) return page;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return null;
+    },
+    edits: () => bus.edits + activity,
+    pending: () => held !== null || working > 0,
     busy: () => [...bus.members].some((other) => other.busy()),
     files: () => [...new Set(fileIds())],
     headings: () => {
@@ -2628,7 +2654,8 @@ function createTableAdders(view: EditorView) {
     } else if (hovered) leave();
   };
   view.dom.addEventListener("mousemove", onMove);
-  view.dom.addEventListener("mouseleave", () => hovered && leave());
+  const onLeave = () => hovered && leave();
+  view.dom.addEventListener("mouseleave", onLeave);
   const onScroll = () => place();
   window.addEventListener("resize", onScroll);
   return {
@@ -2638,6 +2665,7 @@ function createTableAdders(view: EditorView) {
     destroy() {
       clearTimeout(hideTimer);
       view.dom.removeEventListener("mousemove", onMove);
+      view.dom.removeEventListener("mouseleave", onLeave);
       window.removeEventListener("resize", onScroll);
       row.remove();
       column.remove();
@@ -2690,13 +2718,14 @@ function installHold() {
 }
 
 function setHeld(next: Held[] | null) {
+  if (next) activity++;
   held = next;
   if (!next) onHeld = null;
   document.documentElement.toggleAttribute("data-nbr-inserting", next !== null);
 }
 
 const fetchPage = () =>
-  fetch(location.href, { cache: "no-store" })
+  fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(8000) })
     .then((response) => response.text())
     .catch(() => "");
 

@@ -6,7 +6,9 @@ type Editor = {
   destroy(): void;
   flush(): Promise<void>;
   reload(html: string, since?: number): Promise<boolean>;
+  latest(): Promise<Document | null>;
   edits(): number;
+  pending(): boolean;
   busy(): boolean;
   files(): number[];
   headings(): string[];
@@ -276,23 +278,118 @@ export function reviewClient(
     else if (attempts > 1) scheduleReload(1000, attempts - 1);
   }
 
+  const LEAVES = "p:not(li p, td p, th p), h1, h2, h3, h4, h5, h6, li, td, th, dt, dd, summary";
+  const keepPlace = (root: Element) => {
+    const leaves = () => {
+      const seen = new Map<string, number>();
+      return [...root.querySelectorAll(LEAVES)]
+        .filter((leaf) => leaf.getClientRects().length)
+        .map((leaf) => {
+          const text = flat(
+            [...leaf.childNodes]
+              .filter((node) => !(node instanceof Element && node.matches(".heading-anchor")))
+              .map((node) => node.textContent)
+              .join(""),
+          );
+          const name = `${leaf.tagName}\u0000${text}`;
+          const nth = seen.get(name) ?? 0;
+          seen.set(name, nth + 1);
+          return { leaf, text, key: `${name}\u0000${nth}` };
+        });
+    };
+    let marks: { key: string; top: number }[] = [];
+    const note = () => {
+      const all = leaves();
+      const first = all.findIndex(({ leaf }) => leaf.getBoundingClientRect().top >= 0);
+      const from = first === -1 ? Math.max(0, all.length - 1) : first;
+      marks = all
+        .slice(from, from + 6)
+        .filter(({ text }) => text)
+        .map(({ leaf, key }) => ({ key, top: leaf.getBoundingClientRect().top }));
+    };
+    let queued = false;
+    const scrolled = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        note();
+      });
+    };
+    const settle = () => {
+      const all = new Map(leaves().map(({ leaf, key }) => [key, leaf]));
+      const mark = marks.find(({ key }) => all.has(key));
+      const moved = mark ? all.get(mark.key)!.getBoundingClientRect().top - mark.top : 0;
+      if (moved) window.scrollBy({ top: moved, behavior: "instant" });
+    };
+    note();
+    return { scrolled, settle };
+  };
+
+  const carryState = (root: Element) => {
+    const lists = () => [...root.querySelectorAll("[role='tablist']")].map((list) => [...list.querySelectorAll<HTMLElement>("[role='tab']")]);
+    const picked = lists().map((tabs) => tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true"));
+    const open = [...root.querySelectorAll("details")].map((details) => details.open);
+    const across = [...root.querySelectorAll("pre")].map((block) => block.scrollLeft);
+    return () => {
+      const now = lists();
+      if (now.length === picked.length)
+        now.forEach((tabs, index) => {
+          const tab = tabs[picked[index]!];
+          if (!tab || tab.getAttribute("aria-selected") === "true") return;
+          tab.focus = () => {};
+          tab.click();
+          delete (tab as { focus?: unknown }).focus;
+        });
+      const details = [...root.querySelectorAll("details")];
+      if (details.length === open.length) details.forEach((element, index) => (element.open = open[index]!));
+      const blocks = [...root.querySelectorAll("pre")];
+      if (blocks.length === across.length) blocks.forEach((block, index) => (block.scrollLeft = across[index]!));
+    };
+  };
+
+  const still = () => {
+    const page = document.documentElement;
+    page.setAttribute("data-nbr-still", "");
+    requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
+  };
+
+  let plainClass = "";
+  const mount = async (): Promise<boolean> => {
+    if (editor) return true;
+    const root = contentRoot(document) as HTMLElement | null;
+    if (!root) return false;
+    const module = await loadEditor();
+    lastRender = await fetchRender();
+    plainClass = root.className;
+    const place = keepPlace(root);
+    const carry = carryState(root);
+    const resized = new ResizeObserver(place.settle);
+    resized.observe(root);
+    window.addEventListener("scroll", place.scrolled, { passive: true });
+    try {
+      const started = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh, onMerged: () => scheduleReload(1000) });
+      if (!root.isConnected) {
+        started.destroy();
+        return false;
+      }
+      editor = started;
+      still();
+      rebindHeadingLinks(editor.root());
+      remountComponents();
+      carry();
+      place.settle();
+    } finally {
+      window.removeEventListener("scroll", place.scrolled);
+      requestAnimationFrame(() => requestAnimationFrame(() => resized.disconnect()));
+    }
+    return true;
+  };
   let mounting: Promise<boolean> | null = null;
   const mountEditor = (): Promise<boolean> =>
-    (mounting ??= (async () => {
-      try {
-        if (editor) return true;
-        const root = contentRoot(document) as HTMLElement | null;
-        if (!root) return false;
-        const module = await loadEditor();
-        lastRender = await fetchRender();
-        editor = await module.startEditor({ root, post, toast, onSaved: scheduleRefresh, onMerged: () => scheduleReload(1000) });
-        rebindHeadingLinks(editor.root());
-        remountComponents();
-        return true;
-      } finally {
-        mounting = null;
-      }
-    })());
+    (mounting ??= mount().finally(() => {
+      mounting = null;
+    }));
 
   const show = (on: boolean) => {
     reviewing = on;
@@ -302,18 +399,44 @@ export function reviewClient(
     label.textContent = on ? "Reviewing" : "Review";
   };
 
-  const setReviewing = async (on: boolean) => {
-    if (!on) {
-      const current = editor;
-      editor = null;
+  const leave = async () => {
+    await mounting?.catch(() => false);
+    const current = editor;
+    if (!current) return show(false);
+    let fresh: Document | null = null;
+    let settled = false;
+    for (let round = 0; round < 5 && !settled; round++) {
+      const since = current.edits();
+      fresh = await current.latest().catch(() => null);
+      settled = since === current.edits() && !current.pending();
+    }
+    if (editor !== current || !settled) return;
+    const root = current.root();
+    const freshRoot = fresh && contentRoot(fresh);
+    if (!fresh || !freshRoot || !root.isConnected || freshRoot.tagName !== root.tagName || freshRoot.className !== plainClass) {
       remember(false);
-      if (current) {
-        await current.flush();
-        current.destroy();
-        location.reload();
-      } else show(false);
+      location.reload();
       return;
     }
+    const scratch = document.createElement("div");
+    scratch.innerHTML = freshRoot.innerHTML;
+    const place = keepPlace(root);
+    const carry = carryState(root);
+    still();
+    editor = null;
+    current.destroy();
+    root.replaceChildren(...scratch.childNodes);
+    for (const { name } of [...root.attributes]) root.removeAttribute(name);
+    for (const { name, value } of freshRoot.attributes) root.setAttribute(name, value);
+    if (lastRender) morphOutside(document.body, lastRender.body, fresh.body, root);
+    rebindHeadingLinks(root);
+    remountComponents();
+    carry();
+    place.settle();
+    show(false);
+  };
+
+  const enter = async () => {
     const result = await post("activate");
     if (result.status !== "ok") {
       toast("Review mode isn't available on this server.");
@@ -330,6 +453,17 @@ export function reviewClient(
       return;
     }
     show(true);
+  };
+
+  let toggling = false;
+  const setReviewing = async (on: boolean) => {
+    if (toggling) return;
+    toggling = true;
+    try {
+      await (on ? enter() : leave());
+    } finally {
+      toggling = false;
+    }
   };
 
   pill.addEventListener("click", () => void setReviewing(!reviewing));
@@ -380,7 +514,10 @@ export function reviewClient(
     if (!pill.isConnected) document.body.append(pill);
   });
   document.addEventListener("astro:page-load", () => {
-    if (reviewing && !editor) void mountEditor();
+    if (!reviewing || editor) return;
+    const earlier = mounting;
+    if (earlier) void earlier.then(() => reviewing && !editor && mountEditor());
+    else void mountEditor();
   });
 
   window.addEventListener("pagehide", () => {
@@ -390,12 +527,15 @@ export function reviewClient(
   });
 
   hot?.on(contentChanged, (data) => {
+    const own = Date.now() - ownWriteAt < 2500;
     if (!reviewing) {
-      location.reload();
+      if (!own) return location.reload();
+      const revisions = (doc: Document) => [...new Set([...doc.querySelectorAll("[data-nbr]")].map((stamp) => stamp.getAttribute("data-nbr")!.split(".").slice(0, 2).join(".")))].sort().join();
+      setTimeout(() => void fetchRender().then((fresh) => (!fresh || revisions(fresh) !== revisions(document)) && !reviewing && location.reload()), 300);
       return;
     }
     const current = editor;
-    if (!current || Date.now() - ownWriteAt < 2500) return;
+    if (!current || own) return;
     const mine = current.files();
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
     scheduleReload(0);

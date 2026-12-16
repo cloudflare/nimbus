@@ -32,7 +32,7 @@ function announce(message: string) {
 /** Headings that get a link: in `.docs-content`, or in any container marked
  *  `data-nb-heading-anchors` (an API page's sections, which don't take prose
  *  styles). */
-const HEADINGS = ":is(.docs-content, [data-nb-heading-anchors]) :is(h2, h3, h4)[id]";
+const HEADINGS = ":is(.docs-content, [data-nb-heading-anchors]) :is(h2, h3, h4)[id]:not([contenteditable='true'] *)";
 
 function applyHeadingAnchors() {
   document.querySelectorAll<HTMLElement>(HEADINGS).forEach((heading) => {
@@ -70,4 +70,5 @@ function applyHeadingAnchors() {
 export function headingAnchors(): void {
   applyHeadingAnchors();
   document.addEventListener("astro:page-load", applyHeadingAnchors);
+  document.addEventListener("nimbus:remount", applyHeadingAnchors);
 }
