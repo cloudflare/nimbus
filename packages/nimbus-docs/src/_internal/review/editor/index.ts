@@ -827,7 +827,6 @@ export interface Bus {
   available: Map<number, Promise<Record<string, unknown>>>;
   last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
-  moveHost?: (from: HTMLElement, direction: 1 | -1) => boolean;
   titleOf?: (body: Element) => HTMLElement | null;
   mark?: (from: Element) => Mark | null;
   focusAt?: (mark: Mark) => boolean;
@@ -1304,7 +1303,6 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (next && focusStop(next, down, pick)) return true;
       return walkFrom(found.index + (down ? 1 : -1), down);
     };
-    bus.moveHost = (from, direction) => nudgeBy(direction, { index: () => hostOf(from)?.index ?? -1, element: from });
     bus.mark = (from) => {
       const found = hostOf(from);
       if (!found) return null;
@@ -1505,7 +1503,6 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
   const nudges: (1 | -1)[] = [];
   let nudging = false;
-  let nudged: { index: () => number; element: HTMLElement } | null = null;
   const nudgeRun = () => {
     nudging = true;
     let planned = false;
@@ -1521,16 +1518,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       if (nudges.length) nudgeRun();
       const now = view.state;
-      const origin = nudged;
-      const from = origin ? origin.index() : now.selection.$from.index(0);
-      if (from < 0 || (!origin && !wholeBlock(now.selection) && now.selection.$to.index(0) !== from)) return null;
+      const from = now.selection.$from.index(0);
+      if (!wholeBlock(now.selection) && now.selection.$to.index(0) !== from) return null;
       let beside = from;
       for (let step = 0; step < steps; step++) {
         const next = neighbour(now, beside, direction);
         if (next < 0) break;
         beside = next;
       }
-      return { from, beside, side: direction < 0 ? "before" : "after", origin: origin?.element };
+      return { from, beside, side: direction < 0 ? "before" : "after" };
     };
     void moveStructure(plan, () => {}, true).finally(() => {
       if (planned) return;
@@ -1538,20 +1534,17 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       nudging = false;
     });
   };
-  const nudgeBy = (direction: 1 | -1, origin: typeof nudged) => {
-    nudges.push(direction);
-    nudged = origin;
-    if (!nudging) nudgeRun();
-    return true;
-  };
   const moveBy =
     (direction: 1 | -1): Command =>
     (state, dispatch) => {
-      if (options.region) return dispatch ? (bus.moveHost?.(view.dom, direction) ?? true) : true;
+      if (options.region) return true;
       const { selection } = state;
       const index = selection.$from.index(0);
       if (!wholeBlock(selection) && selection.$to.index(0) !== index) return false;
-      return dispatch ? nudgeBy(direction, null) : true;
+      if (!dispatch) return true;
+      nudges.push(direction);
+      if (!nudging) nudgeRun();
+      return true;
     };
   const stepBlock =
     (direction: 1 | -1): Command =>
@@ -2509,17 +2502,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
 
   let moves: Promise<unknown> = Promise.resolve();
-  type Move = { from: number; beside: number; side: "before" | "after"; origin?: HTMLElement };
-  const backInto = (origin: HTMLElement, caret: { anchor: Node; anchorOffset: number; focus: Node; focusOffset: number } | null) => {
-    if (!origin.isConnected) return false;
-    const member = [...bus.members].find((other) => other.view().dom === origin);
-    if (member) member.view().focus();
-    else {
-      origin.focus();
-      if (caret?.anchor.isConnected && caret.focus.isConnected) window.getSelection()?.setBaseAndExtent(caret.anchor, caret.anchorOffset, caret.focus, caret.focusOffset);
-    }
-    return origin.contains(document.activeElement);
-  };
+  type Move = { from: number; beside: number; side: "before" | "after" };
   function moveStructure(plan: () => Move | null, landed: () => void, keep = false): Promise<boolean> {
     moving++;
     const run = moves.then(() => moveNow(plan, landed, keep)).finally(() => moving--);
@@ -2535,12 +2518,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await Promise.all([...bus.members].map((member) => member.flush()));
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
-      const { from: fromIndex, beside: besideIndex, side, origin } = planned;
-      const chosen = window.getSelection();
-      const caret =
-        origin && chosen?.anchorNode && chosen.focusNode && origin.contains(chosen.anchorNode)
-          ? { anchor: chosen.anchorNode, anchorOffset: chosen.anchorOffset, focus: chosen.focusNode, focusOffset: chosen.focusOffset }
-          : null;
+      const { from: fromIndex, beside: besideIndex, side } = planned;
       const from = topPos(view.state.doc, fromIndex);
       const beside = topPos(view.state.doc, besideIndex);
       const { doc, selection } = view.state;
@@ -2563,17 +2541,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             ? NodeSelection.create(tr.doc, to)
             : new BlockSelection(tr.doc.resolve(to)),
       );
-      if (!origin) view.focus();
+      view.focus();
       view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
-      if (origin) backInto(origin, caret);
       reveal(tr.doc.resolve(to).index(0), keep);
       landed();
-      const mark = origin ? bus.mark?.(origin) : null;
       const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
       if (result.status === "saved") bus.record(result);
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
       await bus.reloadAll();
-      if (origin && !origin.contains(document.activeElement)) await refocus(mark);
       return result.status === "saved";
     } finally {
       const items = held!;

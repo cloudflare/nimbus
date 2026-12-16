@@ -224,6 +224,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
         if (keyEvent.key === "Tab") {
           keyEvent.preventDefault();
           finish(true);
+        } else if ((keyEvent.metaKey || keyEvent.ctrlKey) && keyEvent.shiftKey && (keyEvent.key === "ArrowDown" || keyEvent.key === "ArrowUp")) {
+          keyEvent.preventDefault();
         } else if (removes(keyEvent, field, input.value)) {
           keyEvent.preventDefault();
           finish(false);
@@ -290,7 +292,6 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
-        bus.moveHost?.(element, event.key === "ArrowDown" ? 1 : -1);
         return;
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && flatText(element.textContent) === resting) {
