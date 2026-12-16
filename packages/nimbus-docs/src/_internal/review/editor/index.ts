@@ -129,6 +129,13 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-grip { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
 .nbr-grip:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-grip[hidden] { display: none; }
+.nbr-grip { cursor: grab; touch-action: none; }
+.nbr-pm [data-nbr-lifted] { opacity: 0.35; }
+html[data-nbr-dragging], html[data-nbr-dragging] * { cursor: grabbing !important; user-select: none !important; }
+.nbr-drop { position: absolute; z-index: 2147483002; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--nb-primary, #2563eb); pointer-events: none; }
+.nbr-drop[hidden] { display: none; }
+.nbr-ghost { position: fixed; z-index: 2147483001; box-sizing: border-box; margin: 0 !important; padding: 6px 12px !important; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; background: var(--nb-card, #fff); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); opacity: 0.94; pointer-events: none; overflow: hidden; max-height: 240px; }
+.nbr-ghost > * { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
 .nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 .nbr-toolbar2[hidden], .nbr-toolbar2 [hidden], .nbr-menu2[hidden] { display: none; }
@@ -171,9 +178,28 @@ class BlockSelection extends Selection {
 BlockSelection.prototype.visible = false;
 Selection.jsonID("nbr-block", BlockSelection);
 
-const pickedBlock = new Plugin({
+const liftedKey = new PluginKey<number | null>("nbr-lifted");
+const pickedBlock = new Plugin<number | null>({
+  key: liftedKey,
+  state: {
+    init: () => null,
+    apply(tr, lifted) {
+      const next = tr.getMeta(liftedKey) as number | null | undefined;
+      if (next !== undefined) return next;
+      return lifted === null ? null : tr.mapping.map(lifted, -1);
+    },
+  },
   props: {
-    decorations: ({ doc, selection }) => (selection instanceof BlockSelection ? DecorationSet.create(doc, [Decoration.node(selection.from, selection.to, { "data-nbr-picked": "" })]) : null),
+    decorations(state) {
+      const { doc, selection } = state;
+      const lifted = liftedKey.getState(state);
+      const node = lifted === null || lifted === undefined ? null : doc.nodeAt(lifted);
+      const marks = [
+        ...(selection instanceof BlockSelection ? [Decoration.node(selection.from, selection.to, { "data-nbr-picked": "" })] : []),
+        ...(node ? [Decoration.node(lifted!, lifted! + node.nodeSize, { "data-nbr-lifted": "" })] : []),
+      ];
+      return marks.length ? DecorationSet.create(doc, marks) : null;
+    },
   },
 });
 
@@ -809,19 +835,32 @@ function guardChrome(root: HTMLElement, editable: (target: Element) => boolean) 
 }
 
 function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<ReviewEditor>) {
+  const live = new Map<string, { editors: Promise<ReviewEditor>[]; uses: number }>();
   return {
     island: (node: PMNode): NodeView => {
-      const dom = (loaded.islands.get(node.attrs.html) as HTMLElement | undefined) ?? document.createElement("div");
+      const key = node.attrs.html as string;
+      const dom = (loaded.islands.get(key) as HTMLElement | undefined) ?? document.createElement("div");
       dom.setAttribute("contenteditable", "false");
       dom.setAttribute("data-nbr-island", "");
-      const editors = (loaded.regions.get(node.attrs.html) ?? []).map((holder) => spawn(holder as HTMLElement));
-      guardChrome(dom, (target) => Boolean(target.closest(".nbr-pm") && target.closest(".nbr-pm") !== dom.closest(".nbr-pm")));
+      dom.removeAttribute("data-nbr-lifted");
+      const kept = live.get(key);
+      const entry = kept ?? { editors: (loaded.regions.get(key) ?? []).map((holder) => spawn(holder as HTMLElement)), uses: 0 };
+      entry.uses++;
+      live.set(key, entry);
+      if (!kept || !loaded.islands.has(key)) guardChrome(dom, (target) => Boolean(target.closest(".nbr-pm") && target.closest(".nbr-pm") !== dom.closest(".nbr-pm")));
       return {
         dom,
         update: (next) => next.type === N.island && next.attrs.html === node.attrs.html,
         ignoreMutation: () => true,
         stopEvent: () => true,
-        destroy: () => editors.forEach((editor) => void editor.then((instance) => instance.destroy())),
+        destroy: () => {
+          entry.uses--;
+          queueMicrotask(() => {
+            if (entry.uses > 0 || live.get(key) !== entry) return;
+            live.delete(key);
+            entry.editors.forEach((editor) => void editor.then((instance) => instance.destroy()));
+          });
+        },
       };
     },
     container: (node: PMNode): NodeView => {
@@ -833,6 +872,7 @@ function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<Revie
       const shell = entry.shell as HTMLElement;
       const content = entry.content as HTMLElement;
       shell.setAttribute("data-nbr-shell", "");
+      shell.removeAttribute("data-nbr-lifted");
       content.setAttribute("data-nbr-content", "");
       content.replaceChildren();
       for (const element of shell.querySelectorAll("*")) if (!content.contains(element) && !element.contains(content)) element.setAttribute("contenteditable", "false");
@@ -962,6 +1002,7 @@ const bases = new Map<number, string>();
 let undoing: Promise<unknown> = Promise.resolve();
 let activity = 0;
 let working = 0;
+let dragging = false;
 
 const stampsOf = (root: ParentNode) =>
   [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
@@ -1574,7 +1615,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     },
   );
   tableBar = createTableAdders(view);
-  if (!options.region) grip = createGrip(view, () => void (removeSelected(view.state, view.dispatch) || removeBlock(view.state, view.dispatch)));
+  if (!options.region)
+    grip = createGrip(
+      view,
+      () => void (removeSelected(view.state, view.dispatch) || removeBlock(view.state, view.dispatch)),
+      (from, beside, side, landed) => moveStructure(from, beside, side, landed),
+    );
   captureBaseline(view.state.doc);
 
   let scheduled = false;
@@ -1929,7 +1975,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const fileIds = stampFiles(fresh);
     const [freshUnits, entries] = await Promise.all([post("units", { files: fileIds }), fields.fetchEntries(fileIds)]);
     if (view.isDestroyed) return true;
-    if (since !== undefined && (since !== bus.edits + activity || held !== null)) return false;
+    if (since !== undefined && (since !== bus.edits + activity || held !== null || dragging)) return false;
     const revs = (freshUnits.revs as Record<string, string> | undefined) ?? {};
     if (stampsOf(fresh).some(([file, rev]) => revs[file!] !== rev)) return false;
     noteBases(fresh);
@@ -2284,6 +2330,57 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await bus.reloadAll();
       if (result.sibling && (await refocus(mark))) return true;
       focusNear();
+      return true;
+    } finally {
+      const items = held!;
+      if (!items.length) setHeld(null);
+      else
+        setTimeout(() => {
+          setHeld(null);
+          replay(items);
+        }, 30);
+    }
+  }
+
+  const refOf = (pos: number) => {
+    const node = view.state.doc.nodeAt(pos);
+    if (!node) return null;
+    if (!isComponent(node)) {
+      const source = parseSrc(node.attrs.src ?? null);
+      return source ? { file: source.file, ref: { start: source.start, end: source.end } } : null;
+    }
+    const found = locateComponent(pos);
+    if (!found) return null;
+    const { file, start, end } = found;
+    return { file, ref: "within" in found ? { start, end, inner: true } : { start, end, side: found.side, skip: found.skip } };
+  };
+
+  async function moveStructure(from: number, beside: number, side: "before" | "after", landed: () => void): Promise<boolean> {
+    if (held !== null) return false;
+    setHeld([]);
+    try {
+      await flush();
+      const { doc } = view.state;
+      const node = doc.nodeAt(from);
+      const other = doc.nodeAt(beside);
+      const block = refOf(from);
+      const target = refOf(beside);
+      if (!node || !other || !block || !target || block.file !== target.file) {
+        toast("That block can't be moved there.");
+        return false;
+      }
+      const tr = view.state.tr.delete(from, from + node.nodeSize);
+      tr.insert(tr.mapping.map(side === "before" ? beside : beside + other.nodeSize, side === "before" ? -1 : 1), node);
+      view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false).setMeta(liftedKey, null));
+      landed();
+      const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
+      if (result.status !== "saved") {
+        toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
+        await bus.reloadAll();
+        return false;
+      }
+      bus.record(result);
+      await bus.reloadAll();
       return true;
     } finally {
       const items = held!;
@@ -2745,7 +2842,7 @@ function createTableAdders(view: EditorView) {
 const GRIP = `<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2.5" cy="3" r="1.3"/><circle cx="7.5" cy="3" r="1.3"/><circle cx="2.5" cy="8" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="2.5" cy="13" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></g></svg>`;
 const BIN = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.7 7v4M9.3 7v4"/></svg>`;
 
-function createGrip(view: EditorView, remove: () => void) {
+function createGrip(view: EditorView, remove: () => void, move: (from: number, beside: number, side: "before" | "after", landed: () => void) => Promise<boolean>) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "nbr-grip";
@@ -2764,6 +2861,7 @@ function createGrip(view: EditorView, remove: () => void) {
     return element;
   };
   const place = () => {
+    if (drag?.ghost) return;
     const chosen = picked();
     const block = (hovered?.isConnected ? hovered : null) ?? chosen;
     if (!block || held !== null) {
@@ -2782,8 +2880,14 @@ function createGrip(view: EditorView, remove: () => void) {
     button.setAttribute("aria-label", deletes ? "Delete block" : "Select block");
   };
 
-  button.addEventListener("mousedown", (event) => {
-    event.preventDefault();
+  const posOf = (element: HTMLElement) => {
+    let at = -1;
+    view.state.doc.forEach((_node, offset) => {
+      if (at < 0 && element.contains(view.nodeDOM(offset))) at = offset;
+    });
+    return at;
+  };
+  const click = () => {
     if (!shown) return;
     if (deletes) {
       if (Date.now() - pickedAt < 400) return;
@@ -2792,20 +2896,128 @@ function createGrip(view: EditorView, remove: () => void) {
       place();
       return;
     }
-    let at = -1;
-    view.state.doc.forEach((_node, offset) => {
-      if (at < 0 && shown!.contains(view.nodeDOM(offset))) at = offset;
-    });
+    const at = posOf(shown);
     if (at < 0) return;
     pickedAt = Date.now();
     view.focus();
     const { doc } = view.state;
     const type = doc.nodeAt(at)!.type;
     view.dispatch(view.state.tr.setSelection(type === N.island || type === N.container ? NodeSelection.create(doc, at) : new BlockSelection(doc.resolve(at))));
+  };
+
+  const line = document.createElement("div");
+  line.className = "nbr-drop";
+  line.hidden = true;
+  document.body.append(line);
+  type Drag = { block: HTMLElement; x: number; y: number; px: number; py: number; ghost: HTMLElement | null; drop: { beside: HTMLElement; side: "before" | "after" } | null; frame: number };
+  let drag: Drag | null = null;
+
+  const lifted = () => {
+    const at = liftedKey.getState(view.state) ?? null;
+    let element = at === null ? null : (view.nodeDOM(at) as HTMLElement | null);
+    while (element && element.parentElement !== view.dom) element = element.parentElement;
+    return { at, element };
+  };
+  const aim = () => {
+    if (!drag) return;
+    const source = lifted().element;
+    const items = [...view.dom.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.getClientRects().length > 0 && !child.matches("[data-footnotes]"));
+    const rects = items.map((item) => item.getBoundingClientRect());
+    let index = rects.findIndex((rect) => drag!.py < (rect.top + rect.bottom) / 2);
+    if (index < 0) index = items.length;
+    const before = items[index - 1];
+    const after = items[index];
+    if ((!before && !after) || !source || before === source || after === source) {
+      drag.drop = null;
+      line.hidden = true;
+      return;
+    }
+    drag.drop = before ? { beside: before, side: "after" } : { beside: after!, side: "before" };
+    const root = view.dom.getBoundingClientRect();
+    const y = before && after ? (rects[index - 1]!.bottom + rects[index]!.top) / 2 : before ? rects[index - 1]!.bottom + 8 : rects[index]!.top - 8;
+    line.hidden = false;
+    Object.assign(line.style, { left: `${root.left + window.scrollX}px`, top: `${y + window.scrollY}px`, width: `${root.width}px` });
+  };
+  const tick = () => {
+    if (!drag) return;
+    const edge = 72;
+    const speed = drag.py < edge ? -Math.ceil((edge - drag.py) / 3) : drag.py > window.innerHeight - edge ? Math.ceil((drag.py - (window.innerHeight - edge)) / 3) : 0;
+    if (speed) {
+      window.scrollBy({ top: speed, behavior: "instant" });
+      aim();
+    }
+    drag.frame = requestAnimationFrame(tick);
+  };
+  const begin = (current: Drag) => {
+    const at = posOf(current.block);
+    if (at < 0) return false;
+    dragging = true;
+    document.documentElement.setAttribute("data-nbr-dragging", "");
+    view.dispatch(view.state.tr.setMeta(liftedKey, at));
+    const rect = current.block.getBoundingClientRect();
+    const ghost = document.createElement("div");
+    ghost.className = [...view.dom.classList].filter((name) => !/^(ProseMirror|nbr-)/.test(name)).join(" ") + " nbr-ghost";
+    const copy = current.block.cloneNode(true) as HTMLElement;
+    for (const name of ["data-nbr-picked", "data-nbr-lifted"]) copy.removeAttribute(name);
+    copy.classList.remove("ProseMirror-selectednode");
+    if (!copy.classList.length) copy.removeAttribute("class");
+    ghost.append(copy);
+    Object.assign(ghost.style, { left: `${rect.left - 13}px`, top: `${rect.top - 7}px`, width: `${rect.width + 26}px` });
+    document.body.append(ghost);
+    current.ghost = ghost;
+    current.frame = requestAnimationFrame(tick);
+    return true;
+  };
+  const finish = (commit: boolean) => {
+    if (drag?.ghost && commit) aim();
+    const current = drag;
+    drag = null;
+    if (!current) return;
+    if (!current.ghost) {
+      if (commit) click();
+      return;
+    }
+    cancelAnimationFrame(current.frame);
+    dragging = false;
+    document.documentElement.removeAttribute("data-nbr-dragging");
+    hovered = null;
+    const from = lifted().at ?? -1;
+    const beside = commit && current.drop ? posOf(current.drop.beside) : -1;
+    const settle = () => {
+      current.ghost!.remove();
+      line.hidden = true;
+      if (!view.isDestroyed && liftedKey.getState(view.state) !== null) view.dispatch(view.state.tr.setMeta(liftedKey, null));
+      place();
+    };
+    if (from < 0 || beside < 0) settle();
+    else void move(from, beside, current.drop!.side, settle).finally(settle);
+  };
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+  button.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || !shown) return;
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    drag = { block: shown, x: event.clientX, y: event.clientY, px: event.clientX, py: event.clientY, ghost: null, drop: null, frame: 0 };
   });
+  button.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    drag.px = event.clientX;
+    drag.py = event.clientY;
+    if (!drag.ghost) {
+      if (Math.hypot(drag.px - drag.x, drag.py - drag.y) < 5 || held !== null) return;
+      if (!begin(drag)) {
+        drag = null;
+        return;
+      }
+    }
+    drag.ghost!.style.transform = `translate(${drag.px - drag.x}px, ${drag.py - drag.y}px)`;
+    aim();
+  });
+  button.addEventListener("pointerup", () => finish(true));
+  button.addEventListener("pointercancel", () => finish(false));
 
   const onMove = (event: MouseEvent) => {
-    if (button.contains(event.target as Node)) return;
+    if (drag || button.contains(event.target as Node)) return;
     const root = view.dom.getBoundingClientRect();
     const inside = event.clientX >= root.left - 44 && event.clientX <= root.right && event.clientY >= root.top && event.clientY <= root.bottom;
     let element = !inside ? null : event.clientX >= root.left ? (event.target as Element | null) : document.elementFromPoint(root.left + 1, event.clientY);
@@ -2815,7 +3027,13 @@ function createGrip(view: EditorView, remove: () => void) {
     hovered = next;
     place();
   };
-  const onKey = () => {
+  const onKey = (event: KeyboardEvent) => {
+    if (drag?.ghost) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") finish(false);
+      return;
+    }
     if (!hovered) return;
     hovered = null;
     place();
@@ -2826,10 +3044,12 @@ function createGrip(view: EditorView, remove: () => void) {
   return {
     update: place,
     destroy() {
+      finish(false);
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", place);
       button.remove();
+      line.remove();
     },
   };
 }

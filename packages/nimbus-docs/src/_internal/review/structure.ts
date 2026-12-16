@@ -199,6 +199,47 @@ export function removeComponent(file: ReviewFile, target: RemoveTarget): Structu
   return { status: "saved", text, sibling: Boolean(parentName) && ITEM_PARENTS[String(found.node.name)] === parentName };
 }
 
+export type BlockRef = { start: number; end: number; inner?: boolean; side?: "after" | "before"; skip?: number };
+
+function rootIndex(tree: Node, ref: BlockRef): number {
+  const children = (tree.children as Node[] | undefined) ?? [];
+  if (ref.inner) return children.findIndex((child) => startOf(child) >= 0 && startOf(child) <= ref.start && endOf(child) >= ref.end);
+  const exact = children.findIndex((child) => startOf(child) === ref.start && endOf(child) === ref.end);
+  if (exact < 0 || !ref.side) return exact;
+  const index = exact + (ref.side === "after" ? 1 : -1) * (1 + (ref.skip ?? 0));
+  const between = children.slice(Math.min(exact, index) + 1, Math.max(exact, index));
+  return children[index] && between.every((node) => SKIPPABLE.has(node.type)) ? index : -1;
+}
+
+export function moveBlock(file: ReviewFile, block: BlockRef, beside: BlockRef, side: "after" | "before"): StructureResult {
+  const tree = parseLike(file, file.text) as Node | undefined;
+  if (!tree) return { status: "refused" };
+  const children = (tree.children as Node[] | undefined) ?? [];
+  const from = rootIndex(tree, block);
+  const to = rootIndex(tree, beside);
+  if (from < 0 || to < 0) return { status: "stale" };
+  if (from === to) return { status: "refused" };
+  const moved = children[from]!;
+  const eol = file.text.includes("\r\n") ? "\r\n" : "\n";
+  const source = file.text.slice(startOf(moved), endOf(moved));
+  const without = cut(file.text, startOf(moved), endOf(moved));
+  const shift = to > from ? file.text.length - without.length : 0;
+  const at = (side === "before" ? startOf(children[to]!) : endOf(children[to]!)) - shift;
+  const text = side === "before" ? `${without.slice(0, at)}${source}${eol}${eol}${without.slice(at)}` : `${without.slice(0, at)}${eol}${eol}${source}${without.slice(at)}`;
+  const rest = shape(tree).filter((_, index) => index !== from);
+  const landing = (to > from ? to - 1 : to) + (side === "after" ? 1 : 0);
+  const expected = [...rest.slice(0, landing), shape(tree)[from]!, ...rest.slice(landing)];
+  try {
+    const after = parseLike(file, text) as Node | undefined;
+    if (!after || shape(after).join("|") !== expected.join("|")) return { status: "refused", reason: "verify" };
+    const landed = (after.children as Node[])[landing]!;
+    if (text.slice(startOf(landed), endOf(landed)) !== source) return { status: "refused", reason: "verify" };
+  } catch {
+    return { status: "refused", reason: "verify" };
+  }
+  return { status: "saved", text };
+}
+
 export function insertItem(file: ReviewFile, start: number, end: number): StructureResult {
   const tree = parseLike(file, file.text) as Node | undefined;
   const found = tree && findItem(tree, start, end);

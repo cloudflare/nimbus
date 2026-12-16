@@ -7,7 +7,7 @@ import { applyOps, type ApplyOp } from "../src/_internal/review/apply.ts";
 import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
-import { insertComponent, insertItem, removeComponent } from "../src/_internal/review/structure.ts";
+import { insertComponent, insertItem, moveBlock, removeComponent } from "../src/_internal/review/structure.ts";
 import { joinJournal, journal, scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
@@ -378,6 +378,23 @@ describe("review structure", () => {
     assert.equal(result.status, "saved");
     assert.equal((result as { text: string }).text, 'Intro.\n\n<Steps>\n  <Step title="One">\n    First body.\n  </Step>\n</Steps>\n\nAfter.\n');
     assert.equal((result as { sibling?: boolean }).sibling, true);
+  });
+
+  it("moves a top-level block before or after another and keeps its source text", () => {
+    const text = `---\ntitle: T\n---\n\nIntro.\n\n## Heading\n\n${STEPS}\n\n- one\n- two\n\nLast.\n`;
+    const { file } = open("move-block.mdx", text);
+    const range = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    const inside = text.indexOf("Second body.");
+    const down = moveBlock(file, { start: inside, end: inside, inner: true }, range("Last."), "after");
+    assert.equal((down as { text: string }).text, "---\ntitle: T\n---\n\nIntro.\n\n## Heading\n\n- one\n- two\n\nLast.\n\n" + STEPS + "\n");
+    const up = moveBlock(file, range("- one\n- two"), range("Intro."), "before");
+    assert.equal((up as { text: string }).text, `---\ntitle: T\n---\n\n- one\n- two\n\nIntro.\n\n## Heading\n\n${STEPS}\n\nLast.\n`);
+    const middle = moveBlock(file, range("Intro."), range("## Heading"), "after");
+    assert.equal((middle as { text: string }).text, `---\ntitle: T\n---\n\n## Heading\n\nIntro.\n\n${STEPS}\n\n- one\n- two\n\nLast.\n`);
+    const beside = moveBlock(file, range("Last."), { ...range("## Heading"), side: "after", skip: 0 }, "before");
+    assert.equal((beside as { text: string }).text, `---\ntitle: T\n---\n\nIntro.\n\n## Heading\n\nLast.\n\n${STEPS}\n\n- one\n- two\n`);
+    assert.equal(moveBlock(file, range("Intro."), range("Intro."), "after").status, "refused");
+    assert.equal(moveBlock(file, range("Second body."), range("Intro."), "before").status, "stale");
   });
 
   it("removes an item from a position in its opening tag", () => {
