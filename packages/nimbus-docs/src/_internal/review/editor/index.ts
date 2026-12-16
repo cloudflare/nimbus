@@ -93,7 +93,7 @@ const STYLE = `
 .nbr-pm [data-nbr-island], .nbr-pm [data-nbr-shell], .nbr-pm [data-nbr-inline-island] { white-space: normal; }
 .nbr-pm [data-nbr-content] { white-space: pre-wrap; }
 .nbr-pm li[data-nbr-tight] > p { margin-top: 0; margin-bottom: 0; }
-.nbr-pm:focus .ProseMirror-selectednode { outline: 2px solid var(--nb-ring, #2563eb); outline-offset: 2px; border-radius: 4px; }
+.nbr-pm:focus .ProseMirror-selectednode, .nbr-pm:focus [data-nbr-picked] { outline: 2px solid var(--nb-ring, #2563eb); outline-offset: 2px; border-radius: 4px; }
 .nbr-pm .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; }
 .nbr-pm .ProseMirror-gapcursor:after { content: ""; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; animation: nbr-blink 1.1s steps(2, start) infinite; }
 .nbr-pm.ProseMirror-focused .ProseMirror-gapcursor { display: block; }
@@ -126,6 +126,9 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-table-add { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); font: 500 14px/1 system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-add[hidden] { display: none; }
+.nbr-grip { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
+.nbr-grip:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
+.nbr-grip[hidden] { display: none; }
 .nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
 .nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 .nbr-toolbar2[hidden], .nbr-toolbar2 [hidden], .nbr-menu2[hidden] { display: none; }
@@ -139,6 +142,40 @@ html[data-nbr-still] *, html[data-nbr-still] *::before, html[data-nbr-still] *::
 .nbr-menu2 .nbr-syntax { margin-left: auto; padding-left: 16px; color: var(--nb-muted-foreground, #888); font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 11px; letter-spacing: 0.02em; }
 .nbr-menu2 .nbr-glyph { width: 24px; text-align: center; color: var(--nb-muted-foreground, #777); font-family: var(--nb-font-mono, ui-monospace, monospace); font-size: 12px; }
 `;
+
+class BlockSelection extends Selection {
+  constructor($pos: ResolvedPos) {
+    super($pos, $pos.node(0).resolve($pos.pos + $pos.nodeAfter!.nodeSize));
+  }
+  get node() {
+    return this.$from.nodeAfter!;
+  }
+  map(doc: PMNode, mapping: Parameters<Selection["map"]>[1]): Selection {
+    const { deleted, pos } = mapping.mapResult(this.anchor);
+    const $pos = doc.resolve(pos);
+    return deleted || $pos.depth !== 0 || !$pos.nodeAfter ? Selection.near($pos) : new BlockSelection($pos);
+  }
+  eq(other: Selection) {
+    return other instanceof BlockSelection && other.anchor === this.anchor;
+  }
+  toJSON() {
+    return { type: "nbr-block", anchor: this.anchor };
+  }
+  override getBookmark() {
+    return TextSelection.between(this.$anchor, this.$head).getBookmark();
+  }
+  static override fromJSON(doc: PMNode, json: { anchor: number }) {
+    return new BlockSelection(doc.resolve(json.anchor));
+  }
+}
+BlockSelection.prototype.visible = false;
+Selection.jsonID("nbr-block", BlockSelection);
+
+const pickedBlock = new Plugin({
+  props: {
+    decorations: ({ doc, selection }) => (selection instanceof BlockSelection ? DecorationSet.create(doc, [Decoration.node(selection.from, selection.to, { "data-nbr-picked": "" })]) : null),
+  },
+});
 
 let uidCounter = 0;
 const freshUid = () => `u${Date.now().toString(36)}${(++uidCounter).toString(36)}`;
@@ -1005,6 +1042,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const toolbar = createToolbar();
   let tableBar: ReturnType<typeof createTableAdders> | null = null;
+  let grip: ReturnType<typeof createGrip> | null = null;
   const menu = createMenu((message) => toast(message));
 
   async function pasteMarkdown(target: EditorView, text: string) {
@@ -1333,6 +1371,24 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (dispatch && !repeating && rendered(selection.node)) void removeStructure(() => locateComponent(selection.from), undefined, view.nodeDOM(selection.from) as HTMLElement | null);
     return true;
   };
+  const removeBlock: Command = (state, dispatch) => {
+    const { selection } = state;
+    if (!(selection instanceof BlockSelection)) return false;
+    if (dispatch) {
+      const tr = state.tr.deleteSelection();
+      const $at = tr.doc.resolve(Math.min(selection.from, tr.doc.content.size));
+      const near = Selection.findFrom($at, -1, true) ?? Selection.findFrom($at, 1, true);
+      dispatch(near ? tr.setSelection(near) : tr);
+    }
+    return true;
+  };
+  const intoBlock: Command = (state, dispatch) => {
+    const { selection } = state;
+    if (!(selection instanceof BlockSelection)) return false;
+    const inside = Selection.findFrom(selection.$to, -1, true);
+    dispatch?.(state.tr.setSelection(inside && inside.from >= selection.from ? inside : Selection.near(selection.$to, -1)));
+    return true;
+  };
   const removeEmptyRegion: Command = (state, dispatch, current) => {
     if (!inItem || !state.selection.empty || state.doc.childCount !== 1 || !isEmptyParagraph(state.doc.firstChild!)) return false;
     if (!dispatch || repeating || !current) return true;
@@ -1416,7 +1472,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         toolbar.link(view);
         return true;
       },
-      Enter: chainCommands(enterCovered, exitContainer, enterInCell, leaveCode, indentNewline, codeFenceOnEnter, exitEmptyItem, newItemOnEnter, splitListItem(N.list_item!)),
+      Enter: chainCommands(intoBlock, enterCovered, exitContainer, enterInCell, leaveCode, indentNewline, codeFenceOnEnter, exitEmptyItem, newItemOnEnter, splitListItem(N.list_item!)),
       "Mod-Enter": exitCode,
       "Shift-Enter": chainCommands(exitCode, noBreakHere, (state, dispatch) => {
         dispatch?.(state.tr.replaceSelectionWith(N.hard_break!.create()).scrollIntoView());
@@ -1424,8 +1480,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }),
       Tab: chainCommands(cellStep(1), insertSpaces, sinkListItem(N.list_item!), () => true),
       "Shift-Tab": chainCommands(cellStep(-1), dedentLine, liftListItem(N.list_item!), () => true),
-      Backspace: chainCommands(removeSelected, removeEmptyRegion, selectComponent, keepCovered, keepCode, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
-      Delete: chainCommands(removeSelected, selectNextComponent, keepCovered, deleteIntoAtom),
+      Backspace: chainCommands(removeSelected, removeBlock, removeEmptyRegion, selectComponent, keepCovered, keepCode, liftAtStart, headingToText, backspaceIntoAtom, mergeIntoList),
+      Delete: chainCommands(removeSelected, removeBlock, selectNextComponent, keepCovered, deleteIntoAtom),
       "Shift-ArrowUp": extendInCell(false),
       "Shift-ArrowDown": extendInCell(true),
       "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
@@ -1434,6 +1490,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       ArrowUp: chainCommands(tableVertical(-1), enterTable(-1), vertical(false)),
       Escape: (state, dispatch) => {
         void flush();
+        if (intoBlock(state, dispatch)) return true;
         if (!state.selection.empty && !(state.selection instanceof NodeSelection)) dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, state.selection.head)));
         return true;
       },
@@ -1442,6 +1499,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     history(),
     tableEditing(),
     noCellSelection,
+    pickedBlock,
     dropCursor(),
     placeholderPlugin,
     highlightPlugin,
@@ -1490,6 +1548,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           schedule(0);
           setTimeout(() => {
             tableBar?.update();
+            grip?.update();
             toolbar.update(view);
           });
           return false;
@@ -1509,11 +1568,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         }
         toolbar.update(view);
         tableBar?.update();
+        grip?.update();
         menu.update(view, tr);
       },
     },
   );
   tableBar = createTableAdders(view);
+  if (!options.region) grip = createGrip(view, () => void (removeSelected(view.state, view.dispatch) || removeBlock(view.state, view.dispatch)));
   captureBaseline(view.state.doc);
 
   let scheduled = false;
@@ -2329,6 +2390,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       fields.close();
       toolbar.destroy();
       tableBar?.destroy();
+      grip?.destroy();
       menu.destroy();
       view.destroy();
     },
@@ -2487,7 +2549,7 @@ function createToolbar() {
     const inLink = selection.empty ? linkAt(selection.$from, ["after", "before"]) : null;
     const { $from, $to } = selection;
     const starter = $from.sameParent($to) && $from.pos === $from.start() && $to.pos === $from.end() && PLACEHOLDERS.has($from.parent.textContent);
-    if ((selection.empty && !inLink) || starter || !view.hasFocus() || selection instanceof NodeSelection || $from.parent.type === N.code_block) {
+    if ((selection.empty && !inLink) || starter || !view.hasFocus() || selection instanceof NodeSelection || selection instanceof BlockSelection || $from.parent.type === N.code_block) {
       element.hidden = true;
       return;
     }
@@ -2676,6 +2738,98 @@ function createTableAdders(view: EditorView) {
       window.removeEventListener("resize", onScroll);
       row.remove();
       column.remove();
+    },
+  };
+}
+
+const GRIP = `<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="2.5" cy="3" r="1.3"/><circle cx="7.5" cy="3" r="1.3"/><circle cx="2.5" cy="8" r="1.3"/><circle cx="7.5" cy="8" r="1.3"/><circle cx="2.5" cy="13" r="1.3"/><circle cx="7.5" cy="13" r="1.3"/></g></svg>`;
+const BIN = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.7 7v4M9.3 7v4"/></svg>`;
+
+function createGrip(view: EditorView, remove: () => void) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "nbr-grip";
+  button.hidden = true;
+  document.body.append(button);
+  let hovered: HTMLElement | null = null;
+  let shown: HTMLElement | null = null;
+  let deletes: boolean | null = null;
+  let pickedAt = 0;
+
+  const picked = () => {
+    const { selection } = view.state;
+    if (!view.hasFocus() || !(selection instanceof NodeSelection || selection instanceof BlockSelection) || selection.$from.depth !== 0) return null;
+    let element = view.nodeDOM(selection.from) as HTMLElement | null;
+    while (element && element.parentElement !== view.dom) element = element.parentElement;
+    return element;
+  };
+  const place = () => {
+    const chosen = picked();
+    const block = (hovered?.isConnected ? hovered : null) ?? chosen;
+    if (!block || held !== null) {
+      button.hidden = true;
+      shown = null;
+      return;
+    }
+    const rect = block.getBoundingClientRect();
+    const line = Math.min(parseFloat(getComputedStyle(block).lineHeight) || 24, rect.height || 24);
+    button.hidden = false;
+    Object.assign(button.style, { left: `${Math.max(2, rect.left + window.scrollX - 26)}px`, top: `${rect.top + window.scrollY + (line - 24) / 2}px` });
+    shown = block;
+    if (deletes === (block === chosen)) return;
+    deletes = block === chosen;
+    button.innerHTML = deletes ? BIN : GRIP;
+    button.setAttribute("aria-label", deletes ? "Delete block" : "Select block");
+  };
+
+  button.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    if (!shown) return;
+    if (deletes) {
+      if (Date.now() - pickedAt < 400) return;
+      hovered = null;
+      remove();
+      place();
+      return;
+    }
+    let at = -1;
+    view.state.doc.forEach((_node, offset) => {
+      if (at < 0 && shown!.contains(view.nodeDOM(offset))) at = offset;
+    });
+    if (at < 0) return;
+    pickedAt = Date.now();
+    view.focus();
+    const { doc } = view.state;
+    const type = doc.nodeAt(at)!.type;
+    view.dispatch(view.state.tr.setSelection(type === N.island || type === N.container ? NodeSelection.create(doc, at) : new BlockSelection(doc.resolve(at))));
+  });
+
+  const onMove = (event: MouseEvent) => {
+    if (button.contains(event.target as Node)) return;
+    const root = view.dom.getBoundingClientRect();
+    const inside = event.clientX >= root.left - 44 && event.clientX <= root.right && event.clientY >= root.top && event.clientY <= root.bottom;
+    let element = !inside ? null : event.clientX >= root.left ? (event.target as Element | null) : document.elementFromPoint(root.left + 1, event.clientY);
+    while (element && element.parentElement !== view.dom) element = element.parentElement;
+    const next = !inside || element?.matches("[data-footnotes]") ? null : ((element as HTMLElement | null) ?? hovered);
+    if (next === hovered) return;
+    hovered = next;
+    place();
+  };
+  const onKey = () => {
+    if (!hovered) return;
+    hovered = null;
+    place();
+  };
+  document.addEventListener("mousemove", onMove);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("resize", place);
+  return {
+    update: place,
+    destroy() {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", place);
+      button.remove();
     },
   };
 }
