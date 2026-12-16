@@ -3,7 +3,7 @@ import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
-import { history, redo, undo, undoDepth } from "prosemirror-history";
+import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { addColumnAfter, addRowAfter, CellSelection, TableMap, tableEditing } from "prosemirror-tables";
@@ -132,9 +132,10 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-grip { cursor: grab; touch-action: none; }
 .nbr-pm [data-nbr-lifted] { opacity: 0.35; }
 html[data-nbr-dragging], html[data-nbr-dragging] * { cursor: grabbing !important; user-select: none !important; }
-.nbr-drop { position: absolute; z-index: 2147483002; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--nb-primary, #2563eb); pointer-events: none; }
+.nbr-bin { cursor: pointer; }
+.nbr-drop { position: absolute; z-index: 2147483000; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--nb-primary, #2563eb); pointer-events: none; }
 .nbr-drop[hidden] { display: none; }
-.nbr-ghost { position: fixed; z-index: 2147483001; box-sizing: border-box; margin: 0 !important; padding: 6px 12px !important; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; background: var(--nb-card, #fff); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); opacity: 0.94; pointer-events: none; overflow: hidden; max-height: 240px; }
+.nbr-ghost { position: fixed; left: 0; top: 0; z-index: 2147483001; box-sizing: border-box; margin: 0 !important; padding: 6px 12px !important; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; background: var(--nb-card, #fff); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); opacity: 0.94; pointer-events: none; overflow: hidden; max-height: 132px; }
 .nbr-ghost > * { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
 .nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
@@ -342,10 +343,22 @@ const enterCovered: Command = (_state, _dispatch, view) => {
   return true;
 };
 
+const topPos = (doc: PMNode, index: number) => {
+  if (index < 0 || index >= doc.childCount) return -1;
+  let pos = 0;
+  for (let child = 0; child < index; child++) pos += doc.child(child).nodeSize;
+  return pos;
+};
+
+const wholeBlock = (selection: Selection) =>
+  selection.$from.depth === 0 &&
+  (selection instanceof BlockSelection || (selection instanceof NodeSelection && (selection.node.type === N.island || selection.node.type === N.container)));
+
 function keepComponents(onBlocked: (typed: string) => void) {
   return new Plugin({
     props: {
       handleTextInput(view, from, to, text) {
+        if (wholeBlock(view.state.selection)) return true;
         if (from === to || !dropsAtoms(view.state, view.state.tr.insertText(text, from, to))) return false;
         const tr = view.state.tr.setSelection(Selection.near(view.state.doc.resolve(from)));
         view.dispatch(tr.insertText(text).scrollIntoView());
@@ -807,8 +820,9 @@ export interface Bus {
   members: Set<BusMember>;
   reloadAll: () => Promise<void>;
   inserts: string[];
+  redos: string[];
   texts: Map<string, EditorView>;
-  record: (result: Record<string, unknown>, owner?: EditorView) => void;
+  record: (result: Record<string, unknown>, owner?: EditorView, redone?: boolean) => void;
   edits: number;
   available: Map<number, Promise<Record<string, unknown>>>;
   last?: EditorView;
@@ -1003,6 +1017,7 @@ let undoing: Promise<unknown> = Promise.resolve();
 let activity = 0;
 let working = 0;
 let dragging = false;
+let moving = 0;
 
 const stampsOf = (root: ParentNode) =>
   [...root.querySelectorAll("[data-nbr], [data-nbr-code]")].map((element) => (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split("."));
@@ -1032,16 +1047,18 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     members: new Set(),
     reloadAll: async () => {},
     inserts: [],
+    redos: [],
     texts: new Map(),
     edits: 0,
     available: new Map(),
-    record: (result, owner) => {
+    record: (result, owner, redone) => {
       for (const id of (result.dropped as string[] | undefined) ?? []) {
         const at = bus.inserts.indexOf(id);
         if (at !== -1) bus.inserts.splice(at, 1);
         bus.texts.delete(id);
       }
       if (typeof result.undo !== "string") return;
+      if (!redone) bus.redos.length = 0;
       bus.inserts.push(result.undo);
       if (owner) bus.texts.set(result.undo, owner);
     },
@@ -1136,6 +1153,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             toast("That change can't be undone: the file changed since.");
             return;
           }
+          if (typeof result.redo === "string") bus.redos.push(result.redo);
           await bus.reloadAll();
           await refocus(mark);
         })
@@ -1143,6 +1161,34 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }
     return true;
   };
+
+  const redoInsert: Command = (_state, dispatch) => {
+    if (!bus.redos.length) return false;
+    if (dispatch) {
+      const mark = document.activeElement ? bus.mark?.(document.activeElement) : null;
+      activity++;
+      working++;
+      undoing = undoing
+        .catch(() => {})
+        .then(async () => {
+          await Promise.all([...bus.members].map((member) => member.flush()));
+          const id = bus.redos.pop();
+          if (!id) return;
+          const result = await post("redo", { redo: id });
+          if (result.status !== "saved") {
+            bus.redos.length = 0;
+            return;
+          }
+          bus.record(result, undefined, true);
+          await bus.reloadAll();
+          await refocus(mark);
+        })
+        .finally(() => working--);
+    }
+    return true;
+  };
+
+  const redoAny: Command = (state, dispatch) => (redoDepth(state) ? redo(state, dispatch) : redoInsert(state, dispatch));
 
   const undoAny: Command = (state, dispatch) => {
     const top = bus.inserts.at(-1);
@@ -1430,6 +1476,34 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     dispatch?.(state.tr.setSelection(inside && inside.from >= selection.from ? inside : Selection.near(selection.$to, -1)));
     return true;
   };
+  const neighbour = (state: EditorState, index: number, direction: 1 | -1) => {
+    let other = index + direction;
+    while (state.doc.maybeChild(other) && !rendered(state.doc.child(other))) other += direction;
+    const element = state.doc.maybeChild(other) ? (view.nodeDOM(topPos(state.doc, other)) as Element | null) : null;
+    return !element || element.closest?.("[data-footnotes]") ? -1 : other;
+  };
+  const moveBy =
+    (direction: 1 | -1): Command =>
+    (state, dispatch) => {
+      if (options.region) return false;
+      const { selection } = state;
+      const index = selection.$from.index(0);
+      if (!wholeBlock(selection) && selection.$to.index(0) !== index) return false;
+      const other = neighbour(state, index, direction);
+      if (dispatch && other >= 0) void moveStructure(index, other, direction < 0 ? "before" : "after", () => {}, true);
+      return true;
+    };
+  const stepBlock =
+    (direction: 1 | -1): Command =>
+    (state, dispatch) => {
+      if (options.region || !wholeBlock(state.selection)) return false;
+      const other = neighbour(state, state.selection.$from.index(0), direction);
+      if (dispatch && other >= 0) {
+        const at = topPos(state.doc, other);
+        dispatch(state.tr.setSelection(isComponent(state.doc.child(other)) ? NodeSelection.create(state.doc, at) : new BlockSelection(state.doc.resolve(at))).scrollIntoView());
+      }
+      return true;
+    };
   const removeEmptyRegion: Command = (state, dispatch, current) => {
     if (!inItem || !state.selection.empty || state.doc.childCount !== 1 || !isEmptyParagraph(state.doc.firstChild!)) return false;
     if (!dispatch || repeating || !current) return true;
@@ -1502,8 +1576,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }),
     keymap({
       "Mod-z": chainCommands(undoAny, () => true),
-      "Shift-Mod-z": chainCommands(redo, () => true),
-      "Mod-y": chainCommands(redo, () => true),
+      "Shift-Mod-z": chainCommands(redoAny, () => true),
+      "Mod-y": chainCommands(redoAny, () => true),
       "Mod-b": toggleAll(M.strong!),
       "Mod-i": toggleAll(M.em!),
       "Mod-e": toggleAll(M.code!),
@@ -1527,8 +1601,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       "Shift-ArrowDown": extendInCell(true),
       "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
       "Shift-ArrowRight": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.end(),
-      ArrowDown: chainCommands(tableVertical(1), enterTable(1), vertical(true)),
-      ArrowUp: chainCommands(tableVertical(-1), enterTable(-1), vertical(false)),
+      "Shift-Mod-ArrowDown": moveBy(1),
+      "Shift-Mod-ArrowUp": moveBy(-1),
+      ArrowDown: chainCommands(stepBlock(1), tableVertical(1), enterTable(1), vertical(true)),
+      ArrowUp: chainCommands(stepBlock(-1), tableVertical(-1), enterTable(-1), vertical(false)),
       Escape: (state, dispatch) => {
         void flush();
         if (intoBlock(state, dispatch)) return true;
@@ -1601,6 +1677,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         if (tr.docChanged && !tr.getMeta("nbr-sync")) {
           const undone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === false;
           rewind = undone ? (rewind ?? true) : null;
+          if (!tr.getMeta("history$")) bus.redos.length = 0;
           bus.edits++;
           bus.last = view;
           schedule();
@@ -1983,6 +2060,11 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const oldIndex = $head.index(0);
     const offset = $head.pos - $head.posAtIndex(oldIndex, 0);
     const oldText = view.state.doc.maybeChild(oldIndex)?.textContent ?? "";
+    const before = view.state.selection;
+    const picked = wholeBlock(before) ? before.$from.nodeAfter! : null;
+    const alike = (child: PMNode) => child.type === picked!.type && (isComponent(child) ? rendered(child) : child.textContent === picked!.textContent);
+    let rank = 0;
+    if (picked) view.state.doc.forEach((child, _offset, childIndex) => void (childIndex < before.$from.index(0) && alike(child) && rank++));
     const scroll = window.scrollY;
     loaded = loadDocument(scratch, (freshUnits.code as CodeUnit[] | undefined) ?? []);
     scratch.replaceChildren();
@@ -2002,7 +2084,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     for (let child = 0; child < Math.min(index, doc.childCount); child++) pos += doc.child(child).nodeSize;
     const end = pos + doc.child(index).nodeSize - 1;
     const target = Math.min(found ? Math.min(pos + Math.max(0, offset), end) : end, doc.content.size);
-    const selection = Selection.near(doc.resolve(target), found ? 1 : -1);
+    let whole = -1;
+    if (picked)
+      doc.forEach((child, at) => {
+        if (whole < 0 && alike(child) && rank-- === 0) whole = at;
+      });
+    const selection = whole < 0 ? Selection.near(doc.resolve(target), found ? 1 : -1) : before instanceof BlockSelection ? new BlockSelection(doc.resolve(whole)) : NodeSelection.create(doc, whole);
     const page = document.documentElement;
     page.setAttribute("data-nbr-still", "");
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
@@ -2355,23 +2442,45 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return { file, ref: "within" in found ? { start, end, inner: true } : { start, end, side: found.side, skip: found.skip } };
   };
 
-  async function moveStructure(from: number, beside: number, side: "before" | "after", landed: () => void): Promise<boolean> {
-    if (held !== null) return false;
+  let moves: Promise<unknown> = Promise.resolve();
+  function moveStructure(from: number, beside: number, side: "before" | "after", landed: () => void, keep = false): Promise<boolean> {
+    moving++;
+    const run = moves.then(() => moveNow(from, beside, side, landed, keep)).finally(() => moving--);
+    moves = run.catch(() => {});
+    return run;
+  }
+
+  async function moveNow(fromIndex: number, besideIndex: number, side: "before" | "after", landed: () => void, keep: boolean): Promise<boolean> {
+    for (let wait = 0; held !== null && wait < 60; wait++) await new Promise((resolve) => setTimeout(resolve, 25));
+    if (held !== null || view.isDestroyed || fromIndex === besideIndex) return false;
     setHeld([]);
     try {
       await flush();
-      const { doc } = view.state;
-      const node = doc.nodeAt(from);
-      const other = doc.nodeAt(beside);
-      const block = refOf(from);
-      const target = refOf(beside);
+      const from = topPos(view.state.doc, fromIndex);
+      const beside = topPos(view.state.doc, besideIndex);
+      const { doc, selection } = view.state;
+      const node = from < 0 ? null : doc.nodeAt(from);
+      const other = beside < 0 ? null : doc.nodeAt(beside);
+      const block = node && refOf(from);
+      const target = other && refOf(beside);
       if (!node || !other || !block || !target || block.file !== target.file) {
         toast("That block can't be moved there.");
         return false;
       }
+      const inside = keep && selection.from > from && selection.to < from + node.nodeSize ? { anchor: selection.anchor - from, head: selection.head - from } : null;
       const tr = view.state.tr.delete(from, from + node.nodeSize);
-      tr.insert(tr.mapping.map(side === "before" ? beside : beside + other.nodeSize, side === "before" ? -1 : 1), node);
-      view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false).setMeta(liftedKey, null));
+      const to = tr.mapping.map(side === "before" ? beside : beside + other.nodeSize, side === "before" ? -1 : 1);
+      tr.insert(to, node);
+      tr.setSelection(
+        inside
+          ? TextSelection.between(tr.doc.resolve(to + inside.anchor), tr.doc.resolve(to + inside.head))
+          : isComponent(node)
+            ? NodeSelection.create(tr.doc, to)
+            : new BlockSelection(tr.doc.resolve(to)),
+      );
+      view.focus();
+      view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
+      if (keep) view.dispatch(view.state.tr.scrollIntoView());
       landed();
       const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
       if (result.status !== "saved") {
@@ -2843,15 +2952,21 @@ const GRIP = `<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"
 const BIN = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.7 7v4M9.3 7v4"/></svg>`;
 
 function createGrip(view: EditorView, remove: () => void, move: (from: number, beside: number, side: "before" | "after", landed: () => void) => Promise<boolean>) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "nbr-grip";
-  button.hidden = true;
-  document.body.append(button);
+  const control = (name: string, label: string, icon: string) => {
+    const element = document.createElement("button");
+    element.type = "button";
+    element.className = name;
+    element.hidden = true;
+    element.innerHTML = icon;
+    element.setAttribute("aria-label", label);
+    element.addEventListener("mousedown", (event) => event.preventDefault());
+    document.body.append(element);
+    return element;
+  };
+  const button = control("nbr-grip", "Select or move block", GRIP);
+  const bin = control("nbr-grip nbr-bin", "Delete block", BIN);
   let hovered: HTMLElement | null = null;
   let shown: HTMLElement | null = null;
-  let deletes: boolean | null = null;
-  let pickedAt = 0;
 
   const picked = () => {
     const { selection } = view.state;
@@ -2860,80 +2975,94 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     while (element && element.parentElement !== view.dom) element = element.parentElement;
     return element;
   };
-  const place = () => {
-    if (drag?.ghost) return;
-    const chosen = picked();
-    const block = (hovered?.isConnected ? hovered : null) ?? chosen;
-    if (!block || held !== null) {
-      button.hidden = true;
-      shown = null;
-      return;
-    }
+  const spot = (block: HTMLElement) => {
     const rect = block.getBoundingClientRect();
     const line = Math.min(parseFloat(getComputedStyle(block).lineHeight) || 24, rect.height || 24);
-    button.hidden = false;
-    Object.assign(button.style, { left: `${Math.max(2, rect.left + window.scrollX - 26)}px`, top: `${rect.top + window.scrollY + (line - 24) / 2}px` });
+    return { left: Math.max(2, rect.left + window.scrollX - 26), top: rect.top + window.scrollY + (line - 24) / 2 };
+  };
+  const place = () => {
+    if (drag?.ghost) return;
+    const busy = held !== null && !moving;
+    const chosen = busy ? null : picked();
+    const block = busy ? null : ((hovered?.isConnected ? hovered : null) ?? chosen);
+    button.hidden = !block;
+    bin.hidden = !chosen;
     shown = block;
-    if (deletes === (block === chosen)) return;
-    deletes = block === chosen;
-    button.innerHTML = deletes ? BIN : GRIP;
-    button.setAttribute("aria-label", deletes ? "Delete block" : "Select block");
+    if (block) {
+      const at = spot(block);
+      Object.assign(button.style, { left: `${at.left}px`, top: `${at.top}px` });
+    }
+    if (chosen) {
+      const at = spot(chosen);
+      const beside = at.left >= 26;
+      Object.assign(bin.style, { left: `${beside ? at.left - 22 : at.left}px`, top: `${beside ? at.top : at.top + 24}px` });
+    }
   };
 
-  const posOf = (element: HTMLElement) => {
-    let at = -1;
-    view.state.doc.forEach((_node, offset) => {
-      if (at < 0 && element.contains(view.nodeDOM(offset))) at = offset;
+  const indexOf = (element: Element) => {
+    let found = -1;
+    view.state.doc.forEach((_node, offset, index) => {
+      if (found < 0 && element.contains(view.nodeDOM(offset))) found = index;
     });
-    return at;
+    return found;
   };
-  const click = () => {
-    if (!shown) return;
-    if (deletes) {
-      if (Date.now() - pickedAt < 400) return;
-      hovered = null;
-      remove();
-      place();
-      return;
-    }
-    const at = posOf(shown);
-    if (at < 0) return;
-    pickedAt = Date.now();
-    view.focus();
+  const blockAt = (index: number) => {
+    const at = topPos(view.state.doc, index);
+    let element = at < 0 ? null : (view.nodeDOM(at) as HTMLElement | null);
+    while (element && element.parentElement !== view.dom) element = element.parentElement;
+    return element;
+  };
+  const click = (index: number) => {
     const { doc } = view.state;
-    const type = doc.nodeAt(at)!.type;
+    const at = topPos(doc, index);
+    if (at < 0) return;
+    view.focus();
+    const type = doc.child(index).type;
     view.dispatch(view.state.tr.setSelection(type === N.island || type === N.container ? NodeSelection.create(doc, at) : new BlockSelection(doc.resolve(at))));
   };
+  bin.addEventListener("click", () => {
+    hovered = null;
+    remove();
+    place();
+  });
 
   const line = document.createElement("div");
   line.className = "nbr-drop";
   line.hidden = true;
   document.body.append(line);
-  type Drag = { block: HTMLElement; x: number; y: number; px: number; py: number; ghost: HTMLElement | null; drop: { beside: HTMLElement; side: "before" | "after" } | null; frame: number };
+  type Drag = { index: number; x: number; y: number; px: number; py: number; ghost: HTMLElement | null; width: number; drop: { beside: HTMLElement; side: "before" | "after" } | null; frame: number };
   let drag: Drag | null = null;
+  let landing = 0;
 
-  const lifted = () => {
+  const sync = () => {
+    if (!drag?.ghost) return;
     const at = liftedKey.getState(view.state) ?? null;
-    let element = at === null ? null : (view.nodeDOM(at) as HTMLElement | null);
-    while (element && element.parentElement !== view.dom) element = element.parentElement;
-    return { at, element };
+    if (at !== null) drag.index = view.state.doc.resolve(Math.min(at, view.state.doc.content.size)).index(0);
+    else if (topPos(view.state.doc, drag.index) >= 0) view.dispatch(view.state.tr.setMeta(liftedKey, topPos(view.state.doc, drag.index)));
+  };
+  const follow = () => {
+    if (!drag?.ghost) return;
+    const x = Math.max(4, Math.min(drag.px + 14, window.innerWidth - drag.width - 8));
+    drag.ghost.style.transform = `translate(${x}px, ${drag.py + 12}px)`;
   };
   const aim = () => {
-    if (!drag) return;
-    const source = lifted().element;
+    if (!drag?.ghost) return;
+    sync();
+    const source = blockAt(drag.index);
+    const root = view.dom.getBoundingClientRect();
+    const within = drag.px >= Math.max(0, root.left - 96) && drag.px <= Math.min(window.innerWidth, root.right + 48) && drag.py >= 0 && drag.py <= window.innerHeight;
     const items = [...view.dom.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.getClientRects().length > 0 && !child.matches("[data-footnotes]"));
     const rects = items.map((item) => item.getBoundingClientRect());
     let index = rects.findIndex((rect) => drag!.py < (rect.top + rect.bottom) / 2);
     if (index < 0) index = items.length;
     const before = items[index - 1];
     const after = items[index];
-    if ((!before && !after) || !source || before === source || after === source) {
+    if (!within || (!before && !after) || !source || before === source || after === source) {
       drag.drop = null;
       line.hidden = true;
       return;
     }
     drag.drop = before ? { beside: before, side: "after" } : { beside: after!, side: "before" };
-    const root = view.dom.getBoundingClientRect();
     const y = before && after ? (rects[index - 1]!.bottom + rects[index]!.top) / 2 : before ? rects[index - 1]!.bottom + 8 : rects[index]!.top - 8;
     line.hidden = false;
     Object.assign(line.style, { left: `${root.left + window.scrollX}px`, top: `${y + window.scrollY}px`, width: `${root.width}px` });
@@ -2942,27 +3071,25 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (!drag) return;
     const edge = 72;
     const speed = drag.py < edge ? -Math.ceil((edge - drag.py) / 3) : drag.py > window.innerHeight - edge ? Math.ceil((drag.py - (window.innerHeight - edge)) / 3) : 0;
-    if (speed) {
-      window.scrollBy({ top: speed, behavior: "instant" });
-      aim();
-    }
+    if (speed) window.scrollBy({ top: speed, behavior: "instant" });
+    aim();
     drag.frame = requestAnimationFrame(tick);
   };
   const begin = (current: Drag) => {
-    const at = posOf(current.block);
-    if (at < 0) return false;
+    const block = blockAt(current.index);
+    if (!block) return false;
     dragging = true;
     document.documentElement.setAttribute("data-nbr-dragging", "");
-    view.dispatch(view.state.tr.setMeta(liftedKey, at));
-    const rect = current.block.getBoundingClientRect();
+    view.dispatch(view.state.tr.setMeta(liftedKey, topPos(view.state.doc, current.index)));
     const ghost = document.createElement("div");
     ghost.className = [...view.dom.classList].filter((name) => !/^(ProseMirror|nbr-)/.test(name)).join(" ") + " nbr-ghost";
-    const copy = current.block.cloneNode(true) as HTMLElement;
+    const copy = block.cloneNode(true) as HTMLElement;
     for (const name of ["data-nbr-picked", "data-nbr-lifted"]) copy.removeAttribute(name);
     copy.classList.remove("ProseMirror-selectednode");
     if (!copy.classList.length) copy.removeAttribute("class");
     ghost.append(copy);
-    Object.assign(ghost.style, { left: `${rect.left - 13}px`, top: `${rect.top - 7}px`, width: `${rect.width + 26}px` });
+    current.width = Math.min(block.getBoundingClientRect().width + 26, 380, window.innerWidth - 16);
+    ghost.style.width = `${current.width}px`;
     document.body.append(ghost);
     current.ghost = ghost;
     current.frame = requestAnimationFrame(tick);
@@ -2974,52 +3101,64 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     drag = null;
     if (!current) return;
     if (!current.ghost) {
-      if (commit) click();
+      if (commit) click(current.index);
       return;
     }
     cancelAnimationFrame(current.frame);
     dragging = false;
     document.documentElement.removeAttribute("data-nbr-dragging");
     hovered = null;
-    const from = lifted().at ?? -1;
-    const beside = commit && current.drop ? posOf(current.drop.beside) : -1;
+    const beside = commit && current.drop ? indexOf(current.drop.beside) : -1;
+    let settled = false;
     const settle = () => {
+      if (settled) return;
+      settled = true;
+      landing--;
       current.ghost!.remove();
-      line.hidden = true;
-      if (!view.isDestroyed && liftedKey.getState(view.state) !== null) view.dispatch(view.state.tr.setMeta(liftedKey, null));
+      if (!drag?.ghost) {
+        line.hidden = true;
+        if (!view.isDestroyed && liftedKey.getState(view.state) !== null) view.dispatch(view.state.tr.setMeta(liftedKey, null));
+      }
       place();
     };
-    if (from < 0 || beside < 0) settle();
-    else void move(from, beside, current.drop!.side, settle).finally(settle);
+    landing++;
+    if (beside < 0) settle();
+    else void move(current.index, beside, current.drop!.side, settle).finally(settle);
   };
-  button.addEventListener("mousedown", (event) => event.preventDefault());
   button.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !shown) return;
+    const index = event.button === 0 && shown ? indexOf(shown) : -1;
+    if (index < 0) return;
     event.preventDefault();
     button.setPointerCapture(event.pointerId);
-    drag = { block: shown, x: event.clientX, y: event.clientY, px: event.clientX, py: event.clientY, ghost: null, drop: null, frame: 0 };
+    drag = { index, x: event.clientX, y: event.clientY, px: event.clientX, py: event.clientY, ghost: null, width: 0, drop: null, frame: 0 };
   });
   button.addEventListener("pointermove", (event) => {
     if (!drag) return;
     drag.px = event.clientX;
     drag.py = event.clientY;
     if (!drag.ghost) {
-      if (Math.hypot(drag.px - drag.x, drag.py - drag.y) < 5 || held !== null) return;
+      if (Math.hypot(drag.px - drag.x, drag.py - drag.y) < 5 || landing > 0 || (held !== null && !moving)) return;
       if (!begin(drag)) {
         drag = null;
         return;
       }
     }
-    drag.ghost!.style.transform = `translate(${drag.px - drag.x}px, ${drag.py - drag.y}px)`;
+    follow();
     aim();
   });
   button.addEventListener("pointerup", () => finish(true));
   button.addEventListener("pointercancel", () => finish(false));
+  button.addEventListener("lostpointercapture", () => finish(false));
+  const onBlur = () => finish(false);
+  const onResize = () => {
+    if (drag?.ghost) finish(false);
+    place();
+  };
 
   const onMove = (event: MouseEvent) => {
-    if (drag || button.contains(event.target as Node)) return;
+    if (drag || button.contains(event.target as Node) || bin.contains(event.target as Node)) return;
     const root = view.dom.getBoundingClientRect();
-    const inside = event.clientX >= root.left - 44 && event.clientX <= root.right && event.clientY >= root.top && event.clientY <= root.bottom;
+    const inside = event.clientX >= root.left - 56 && event.clientX <= root.right && event.clientY >= root.top && event.clientY <= root.bottom;
     let element = !inside ? null : event.clientX >= root.left ? (event.target as Element | null) : document.elementFromPoint(root.left + 1, event.clientY);
     while (element && element.parentElement !== view.dom) element = element.parentElement;
     const next = !inside || element?.matches("[data-footnotes]") ? null : ((element as HTMLElement | null) ?? hovered);
@@ -3040,15 +3179,18 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
   };
   document.addEventListener("mousemove", onMove);
   document.addEventListener("keydown", onKey, true);
-  window.addEventListener("resize", place);
+  window.addEventListener("resize", onResize);
+  window.addEventListener("blur", onBlur);
   return {
     update: place,
     destroy() {
       finish(false);
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("blur", onBlur);
       button.remove();
+      bin.remove();
       line.remove();
     },
   };

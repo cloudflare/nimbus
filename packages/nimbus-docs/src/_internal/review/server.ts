@@ -45,6 +45,7 @@ export function scriptValue(value: unknown): string {
 const STYLESHEET = /\.(css|scss|sass|less|styl|stylus|pcss|postcss)($|\?)/;
 
 const inserts = new Map<string, { file: number; before: string; after: string }>();
+const undone = new Map<string, { file: number; before: string; after: string }>();
 
 const journalOf = (file: number) => [...inserts].filter(([, entry]) => entry.file === file);
 
@@ -170,7 +171,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
   });
   softContentReloads(server, root);
   let writes: Promise<unknown> = Promise.resolve();
-  const WRITES = new Set(["component", "revert", "prop", "apply"]);
+  const WRITES = new Set(["component", "revert", "redo", "prop", "apply"]);
   server.middlewares.use((req, res, next) => {
     if (!req.url?.startsWith("/_nimbus/review/")) return next();
     const action = req.url.slice("/_nimbus/review/".length).split("?")[0]!;
@@ -322,7 +323,20 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (file.text !== entry.after) return send(res, 409, { status: "stale" });
       writeSource(file.path, entry.before);
       inserts.delete(String(body.undo));
-      return send(res, 200, { status: "saved" });
+      const redo = randomBytes(8).toString("hex");
+      undone.set(redo, entry);
+      if (undone.size > 200) undone.delete(undone.keys().next().value!);
+      return send(res, 200, { status: "saved", redo });
+    }
+
+    if (action === "redo") {
+      const entry = undone.get(String(body.redo ?? ""));
+      const file = entry && reviewFileById(entry.file);
+      if (!entry || !file) return send(res, 404, { status: "unknown" });
+      if (file.text !== entry.before) return send(res, 409, { status: "stale" });
+      writeSource(file.path, entry.after);
+      undone.delete(String(body.redo));
+      return send(res, 200, { status: "saved", ...journal(entry.file, entry.before, entry.after) });
     }
 
     if (action === "props") {
