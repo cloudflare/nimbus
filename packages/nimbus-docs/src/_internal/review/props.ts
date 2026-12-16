@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
-import { parseLike, type MdastNode } from "./lookup.js";
+import { typography } from "./apply.js";
+import { featuresOf, parseLike, type MdastNode } from "./lookup.js";
 import { EDITABLE_PROPS } from "./registry.js";
 import type { ReviewFile } from "./state.js";
 
@@ -7,7 +8,7 @@ const FRONTMATTER_FIELDS = ["title", "description"] as const;
 
 export interface PropEntry {
   file: number;
-  kind: "attribute" | "frontmatter";
+  kind: "attribute" | "frontmatter" | "text";
   component: string | null;
   name: string;
   value: string;
@@ -104,11 +105,26 @@ function frontmatterEntries(file: ReviewFile): PropEntry[] {
   return entries;
 }
 
+function ownText(node: Node, source: string): { start: number; end: number; value: string } | undefined {
+  const [only] = node.children ?? [];
+  if (node.type !== "mdxJsxFlowElement" || !/^[a-z][a-z0-9]*$/.test(node.name ?? "") || node.children?.length !== 1 || only?.type !== "text") return undefined;
+  const from = only.position?.start.offset;
+  const to = only.position?.end.offset;
+  if (from === undefined || to === undefined) return undefined;
+  const raw = source.slice(from, to);
+  const start = from + raw.length - raw.trimStart().length;
+  const end = to - (raw.length - raw.trimEnd().length);
+  if (start >= end || /[\r\n]/.test(source.slice(start, end))) return undefined;
+  return { start, end, value: (only.value ?? "").replace(/\s+/g, " ").trim() };
+}
+
 export function propsFor(file: ReviewFile): PropEntry[] {
   const entries = frontmatterEntries(file);
   const tree = parseLike(file, file.text) as Node | undefined;
   if (!tree) return entries;
   const walk = (node: Node) => {
+    const own = ownText(node, file.text);
+    if (own?.value) entries.push({ file: file.id, kind: "text", component: node.name!, name: "text", value: own.value, raw: file.text.slice(own.start, own.end), start: own.start, end: own.end });
     const editable = node.name ? EDITABLE_PROPS[node.name] : undefined;
     if ((node.type === "mdxJsxFlowElement" || node.type === "mdxJsxTextElement") && editable && node.position?.start.offset !== undefined) {
       const ranges = attributeRanges(file.text, node.position.start.offset);
@@ -136,11 +152,43 @@ const PLAIN_YAML = /^(?![-?:,\[\]{}#&*!|>'"%@`\s])(?!.*(:\s|\s#))(?!.*:$)[^\r\n]
 
 export function writeProp(file: ReviewFile, entry: { kind: PropEntry["kind"]; name: string; start: number; end: number; expected: string; value: string }): PropWrite {
   const { start, end, expected } = entry;
-  const value = entry.value.replace(/[\r\n]+/g, " ").trim();
+  const value = (entry.kind === "text" ? entry.value.replace(/\s+/g, " ") : entry.value.replace(/[\r\n]+/g, " ")).trim();
   if (file.text.slice(start, end) !== expected) return { status: "stale" };
   if (!value) return { status: "refused" };
   if (entry.kind === "frontmatter") return writeFrontmatter(file, entry.name, start, end, value);
+  if (entry.kind === "text") return writeText(file, start, end, value);
   return writeAttribute(file, entry.name, start, end, value);
+}
+
+function writeText(file: ReviewFile, start: number, end: number, value: string): PropWrite {
+  const holderAt = (text: string, at?: number): Node | undefined => {
+    let match: Node | undefined;
+    const walk = (node: Node) => {
+      const own = match ? undefined : ownText(node, text);
+      if (own?.start === start && (at === undefined ? own.end === end : node.position?.start.offset === at)) match = node;
+      else if (!match) (node.children as Node[] | undefined)?.forEach(walk);
+    };
+    const tree = parseLike(file, text) as Node | undefined;
+    if (tree) walk(tree);
+    return match;
+  };
+  let holder: Node | undefined;
+  try {
+    holder = holderAt(file.text);
+  } catch {
+    return { status: "refused" };
+  }
+  if (!holder) return { status: "stale" };
+  const plain = featuresOf(file)?.smartPunctuation !== false ? typography : (text: string) => text;
+  const wanted = plain(value);
+  for (const replacement of [wanted, wanted.replace(/[\\`*_{}[\]<>&#~|]/g, "\\$&")]) {
+    const candidate = saved(file, start, end, replacement, false);
+    try {
+      const after = holderAt(candidate.text, holder.position?.start.offset);
+      if (after && after.name === holder.name && plain(ownText(after, candidate.text)?.value ?? "") === wanted) return candidate;
+    } catch {}
+  }
+  return { status: "refused" };
 }
 
 function saved(file: ReviewFile, from: number, to: number, replacement: string, wrapped: boolean): PropWrite & { status: "saved" } {

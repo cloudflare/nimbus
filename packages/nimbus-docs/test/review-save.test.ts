@@ -293,6 +293,27 @@ describe("review props", () => {
     const back = writeProp(second.file, { kind: "attribute", name: "title", start: entry!.start, end: entry!.end, expected: entry!.raw, value: "Plain" });
     assert.ok((back as { text: string }).text.includes('<Step title="Plain">'));
   });
+
+  it("edits the text of an html element that holds only text", () => {
+    const text = "<dl>\n  <dt>Aside</dt>\n  <dd>Notes and **tips**.</dd>\n  <dd>Plain notes.</dd>\n</dl>\n\n<Badge>New</Badge>\n";
+    const { file } = open("terms.mdx", text);
+    const entries = propsFor(file).filter((item) => item.kind === "text");
+    assert.deepEqual(
+      entries.map((item) => [item.component, item.value]),
+      [
+        ["dt", "Aside"],
+        ["dd", "Plain notes."],
+      ],
+    );
+    const [term] = entries;
+    const write = (value: string) => writeProp(file, { kind: "text", name: "text", start: term!.start, end: term!.end, expected: term!.raw, value }) as { status: string; text: string };
+    assert.ok(write("Callout").text.includes("<dt>Callout</dt>"));
+    assert.ok(write("C# & more").text.includes("<dt>C# & more</dt>"));
+    assert.ok(write("a <b> {c}").text.includes("<dt>a \\<b\\> \\{c\\}</dt>"));
+    assert.ok(write("*starred*").text.includes("<dt>\\*starred\\*</dt>"));
+    assert.equal(write("  ").status, "refused");
+    assert.equal(writeProp(file, { kind: "text", name: "text", start: term!.start + 1, end: term!.end, expected: "side", value: "x" }).status, "stale");
+  });
 });
 
 describe("review structure", () => {

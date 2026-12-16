@@ -4,7 +4,7 @@ import type { Bus, EditorOptions } from "./index.js";
 
 interface PropEntry {
   file: number;
-  kind: "attribute" | "frontmatter";
+  kind: "attribute" | "frontmatter" | "text";
   component: string | null;
   name: string;
   value: string;
@@ -106,10 +106,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
     const groups = new Map<string, PropEntry[]>();
     for (const entry of entries) {
-      const key = entry.kind === "frontmatter" ? `fm:${entry.name}:${entry.value}` : `attr:${entry.value}`;
+      const key = entry.kind === "frontmatter" ? `fm:${entry.name}:${entry.value}` : entry.kind === "text" ? `text:${entry.component}:${entry.value}` : `attr:${entry.value}`;
       groups.set(key, [...(groups.get(key) ?? []), entry]);
     }
-    for (const [key, group] of groups) {
+    const texts = new Set<HTMLElement>();
+    for (const [key, group] of [...groups].sort(([a], [b]) => Number(b.startsWith("text:")) - Number(a.startsWith("text:")))) {
       const value = group[0]!.value;
       if (!value) continue;
       let elements: HTMLElement[];
@@ -118,7 +119,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
         const heading = document.querySelector("h1");
         const header = heading?.closest("[data-slot='page-header']") ?? heading?.parentElement?.parentElement;
         elements = header ? leafMatches(header, value, (element) => element.tagName === "P") : [];
-      } else elements = leafMatches(editorRoot, value, inChrome);
+      } else if (key.startsWith("text:")) {
+        const tag = group[0]!.component?.toUpperCase();
+        elements = leafMatches(editorRoot, value, (element) => element.tagName === tag && inChrome(element));
+        if (elements.length === group.length) for (const element of elements) texts.add(element);
+      } else elements = leafMatches(editorRoot, value, (element) => inChrome(element) && !texts.has(element));
       if (elements.length !== group.length) continue;
       group.forEach((entry, index) => fields.push(makeField(entry, elements[index]!)));
     }
@@ -247,7 +252,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
   function makeField(entry: PropEntry, outer: HTMLElement): PropField {
     if (outer.closest("button")) return makeOverlayField(entry, outer.closest("button") as HTMLElement);
     let element = outer;
-    if (outer.getAttribute("contenteditable") === "false") {
+    if (outer.getAttribute("contenteditable") === "false" || outer.tagName === "SUMMARY") {
       element = document.createElement("span");
       element.append(...outer.childNodes);
       outer.append(element);
@@ -305,7 +310,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       if (event.key === " ") event.preventDefault();
     };
     const onClick = (event: MouseEvent) => {
-      if (element.closest("a")) event.preventDefault();
+      if (element.closest("a, summary")) event.preventDefault();
     };
     const onPaste = (event: ClipboardEvent) => {
       event.preventDefault();
@@ -341,7 +346,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     const { entry } = field;
     if (!value) {
       if (document.activeElement === field.element) return;
-      toast("A title can't be empty, so it was put back.");
+      toast(entry.kind === "text" ? "This text can't be empty, so it was put back." : "A title can't be empty, so it was put back.");
       field.element.textContent = entry.value;
       return;
     }

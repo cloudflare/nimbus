@@ -329,7 +329,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       const file = reviewFileById(Number(body.file));
       if (!file) return send(res, 404, { status: "unknown" });
       const result = writeProp(file, {
-        kind: body.kind === "frontmatter" ? "frontmatter" : "attribute",
+        kind: body.kind === "frontmatter" || body.kind === "text" ? body.kind : "attribute",
         name: String(body.name ?? ""),
         start: Number(body.start),
         end: Number(body.end),

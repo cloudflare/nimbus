@@ -108,7 +108,7 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
   return nodes.map((node) => one(node, phrasing));
 }
 
-const typography = (text: string) => TYPOGRAPHY.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text);
+export const typography = (text: string) => TYPOGRAPHY.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text);
 
 const PHRASING_PARENTS = new Set(["paragraph", "heading", "tableCell", "emphasis", "strong", "delete", "link", "linkReference"]);
 
