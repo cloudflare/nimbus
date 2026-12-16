@@ -1813,7 +1813,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         },
         handleKeyDown(inner, event) {
           const step = Date.now() - focusedAt < 200 ? motion(event) : null;
-          return Boolean(step && !step.erase && step.granularity !== "character" && step.granularity !== "line") && travel(inner, event);
+          const startward = step && !step.erase && step.direction === "backward" && (step.granularity === "lineboundary" || step.granularity === "word");
+          return Boolean(startward) && travel(inner, event, [...bus.members].map((other) => other.view()));
         },
       },
     }),
@@ -1847,6 +1848,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         }
         const flat = pasteView.state.selection.$from.parent.type === N.code_block ? text : text.replace(/\s*\r?\n\s*/g, " ").replace(/\t+/g, " ");
         pasteView.dispatch(pasteView.state.tr.insertText(flat).scrollIntoView());
+        return true;
+      },
+      handleTripleClick: (clickView, pos) => {
+        const $pos = clickView.state.doc.resolve(pos);
+        let celled = false;
+        for (let depth = $pos.depth; depth > 0; depth--) celled ||= $pos.node(depth).type === N.table_cell || $pos.node(depth).type === N.table_header;
+        if (!celled || !$pos.parent.inlineContent) return false;
+        clickView.dispatch(clickView.state.tr.setSelection(TextSelection.create(clickView.state.doc, $pos.start(), $pos.end())));
         return true;
       },
       handleClickOn: (_view, _pos, _node, _nodePos, event) => {
@@ -2464,6 +2473,54 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }
   }
 
+  const point = ({ from, to, count, shift }: Click, early: boolean) => {
+    const hit = document.elementFromPoint(from.x, from.y) as HTMLElement | null;
+    const control = hit?.closest<HTMLElement>(".nbr-bin, button, summary, [role='tab']");
+    const inner = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(hit));
+    const under = inner.find((candidate) => !inner.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+    if (control && (under || control.matches(".nbr-bin"))) {
+      if (early) return;
+      if (under) control.focus();
+      control.click();
+      if (count === 2) control.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+      return;
+    }
+    if (!hit || !under) return;
+    const title = hit.closest<HTMLElement>("[data-nbr-prop]");
+    const host = title?.isContentEditable ? title : hit.isContentEditable ? under.dom : null;
+    const caretAt = (at: Spot) => {
+      const caret = document.caretRangeFromPoint(at.x, at.y);
+      return caret && host?.contains(caret.startContainer) ? ([caret.startContainer, caret.startOffset] as const) : null;
+    };
+    const first = caretAt(from);
+    const chosen = window.getSelection();
+    if (!host || !first || !chosen) return;
+    let ends = [first, caretAt(to) ?? first] as const;
+    if (count === 2 && first[0] instanceof Text) {
+      const text = first[0].data;
+      const word = /[\p{L}\p{N}_]/u;
+      let [left, right] = [first[1], first[1]];
+      while (left > 0 && word.test(text[left - 1]!)) left--;
+      while (right < text.length && word.test(text[right]!)) right++;
+      if (left === right && right < text.length) right++;
+      ends = [
+        [first[0], left],
+        [first[0], right],
+      ];
+    }
+    if (host === title) title.focus();
+    else under.focus();
+    if (count > 2 && host === title) chosen.selectAllChildren(title);
+    else if (shift) chosen.extend(ends[1][0], ends[1][1]);
+    else chosen.setBaseAndExtent(ends[0][0], ends[0][1], ends[1][0], ends[1][1]);
+    if (host === title || !chosen.anchorNode || !chosen.focusNode) return;
+    const { doc } = under.state;
+    const $anchor = doc.resolve(under.posAtDOM(chosen.anchorNode, chosen.anchorOffset));
+    const $head = doc.resolve(under.posAtDOM(chosen.focusNode, chosen.focusOffset));
+    under.dispatch(under.state.tr.setSelection(count > 2 ? TextSelection.create(doc, $anchor.start(), $anchor.end()) : TextSelection.between($anchor, $head)));
+  };
+  if (!options.region) onPoint = (click) => point(click, true);
+
   const replay = (items: Held[]) => {
     for (const [index, queued] of items.entries()) {
       if (held !== null) {
@@ -2480,47 +2537,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       if ("cut" in queued && window.getSelection()?.toString() !== queued.cut) continue;
       if ("click" in item) {
-        const { from, to, count, shift } = item.click;
-        const hit = document.elementFromPoint(from.x, from.y) as HTMLElement | null;
-        const inner = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(hit));
-        const under = inner.find((candidate) => !inner.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
-        if (!hit || !under) continue;
-        const control = hit.closest<HTMLElement>("button, summary, [role='tab']");
-        if (control) {
-          control.focus();
-          control.click();
-          if (count === 2) control.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
-          continue;
-        }
-        const title = hit.closest<HTMLElement>("[data-nbr-prop]");
-        const host = title?.isContentEditable ? title : hit.isContentEditable ? under.dom : null;
-        const point = (at: { x: number; y: number }) => {
-          const caret = document.caretRangeFromPoint(at.x, at.y);
-          return caret && host?.contains(caret.startContainer) ? ([caret.startContainer, caret.startOffset] as const) : null;
-        };
-        const first = point(from);
-        const chosen = window.getSelection();
-        if (!host || !first || !chosen) continue;
-        let ends = [first, point(to) ?? first] as const;
-        if (count === 2 && first[0] instanceof Text) {
-          const text = first[0].data;
-          const word = /[\p{L}\p{N}_]/u;
-          let [left, right] = [first[1], first[1]];
-          while (left > 0 && word.test(text[left - 1]!)) left--;
-          while (right < text.length && word.test(text[right]!)) right++;
-          if (left === right && right < text.length) right++;
-          ends = [[first[0], left], [first[0], right]];
-        }
-        if (host === title) title.focus();
-        else under.focus();
-        if (count > 2 && host === title) chosen.selectAllChildren(title);
-        else if (shift) chosen.extend(ends[1][0], ends[1][1]);
-        else chosen.setBaseAndExtent(ends[0][0], ends[0][1], ends[1][0], ends[1][1]);
-        if (host === title || !chosen.anchorNode || !chosen.focusNode) continue;
-        const { doc } = under.state;
-        const $anchor = doc.resolve(under.posAtDOM(chosen.anchorNode, chosen.anchorOffset));
-        const $head = doc.resolve(under.posAtDOM(chosen.focusNode, chosen.focusOffset));
-        under.dispatch(under.state.tr.setSelection(count > 2 ? TextSelection.create(doc, $anchor.start(), $anchor.end()) : TextSelection.between($anchor, $head)));
+        point(item.click, false);
         continue;
       }
       const button = titled ? null : field?.closest<HTMLElement>("button, summary, [role='tab']");
@@ -2546,7 +2563,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
       if (!target) return;
       if ("paste" in item) {
-        target.pasteText(item.paste);
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", item.paste);
+        if (item.html) clipboardData.setData("text/html", item.html);
+        const pasted = new ClipboardEvent("paste", { clipboardData });
+        if (item.html) target.pasteHTML(item.html, pasted);
+        else target.pasteText(item.paste, pasted);
         continue;
       }
       const { key } = item;
@@ -2558,7 +2580,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         continue;
       }
       const event = new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true });
-      if (!target.someProp("handleKeyDown", (handler) => handler(target, event))) travel(target, key);
+      if (target.someProp("handleKeyDown", (handler) => handler(target, event))) continue;
+      const views = [...bus.members].map((other) => other.view());
+      if (!travel(target, key, views) && MAC && (key.key === "Home" || key.key === "End")) window.scrollTo({ top: key.key === "Home" ? 0 : document.documentElement.scrollHeight });
     }
   };
 
@@ -2880,6 +2904,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   return {
     destroy() {
       document.removeEventListener("keydown", undoOutside);
+      if (!options.region) onPoint = null;
       clearTimeout(timer);
       bus.members.delete(member);
       for (const [id, owner] of bus.texts) if (owner === view) bus.texts.delete(id);
@@ -3515,26 +3540,29 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
 }
 
 type Spot = { x: number; y: number };
-type Held = { key: KeyboardEventInit & { key: string } } | { paste: string } | { cut: string } | { click: { from: Spot; to: Spot; count: number; shift: boolean } };
+type Click = { from: Spot; to: Spot; count: number; shift: boolean };
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string } | { cut: string } | { click: Click };
 let pressed: Spot | null = null;
+let onPoint: ((click: Click) => void) | null = null;
 let held: Held[] | null = null;
 let onHeld: ((item: Held) => void) | null = null;
 const plainKey = (item: Held) => ("key" in item && item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey ? item.key.key : null);
 let holding = false;
 
+const MAC = typeof navigator !== "undefined" && /Mac|iP(hone|ad|od)/.test(navigator.platform);
+
 function motion(key: KeyboardEventInit & { key: string }) {
-  const mac = /Mac|iP(hone|ad|od)/.test(navigator.platform);
-  const word = mac ? key.altKey : key.ctrlKey;
-  const edge = mac && key.metaKey;
+  const word = MAC ? key.altKey : key.ctrlKey;
+  const edge = MAC && key.metaKey;
   const erase = key.key === "Backspace" || key.key === "Delete";
   const direction: "backward" | "forward" = ["Backspace", "ArrowLeft", "ArrowUp", "Home"].includes(key.key) ? "backward" : "forward";
   if (erase || key.key === "ArrowLeft" || key.key === "ArrowRight") return { erase, direction, granularity: edge ? "lineboundary" : word ? "word" : "character" };
   if (key.key === "ArrowUp" || key.key === "ArrowDown") return { erase, direction, granularity: edge ? "documentboundary" : "line" };
-  if (key.key === "Home" || key.key === "End") return { erase, direction, granularity: !mac && key.ctrlKey ? "documentboundary" : "lineboundary" };
+  if (!MAC && (key.key === "Home" || key.key === "End")) return { erase, direction, granularity: key.ctrlKey ? "documentboundary" : "lineboundary" };
   return null;
 }
 
-function travel(target: EditorView, key: KeyboardEventInit & { key: string }) {
+function travel(target: EditorView, key: KeyboardEventInit & { key: string }, views: EditorView[]) {
   const step = motion(key);
   const chosen = window.getSelection();
   const { selection } = target.state;
@@ -3544,12 +3572,25 @@ function travel(target: EditorView, key: KeyboardEventInit & { key: string }) {
     return true;
   }
   chosen.modify(step.erase || key.shiftKey ? "extend" : "move", step.direction, step.granularity);
-  if (!chosen.anchorNode || !chosen.focusNode || !target.dom.contains(chosen.anchorNode) || !target.dom.contains(chosen.focusNode)) {
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = chosen;
+  const within = (node: Node | null) => {
+    const around = views.filter((candidate) => candidate.dom.contains(node));
+    return around.find((candidate) => !around.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
+  };
+  const title = (anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement)?.closest<HTMLElement>("[data-nbr-prop]");
+  const landed = within(anchorNode);
+  if (title?.isContentEditable && !step.erase) {
+    title.focus();
+    return true;
+  }
+  if (!anchorNode || !focusNode || !landed || landed !== within(focusNode) || (step.erase && landed !== target)) {
     target.focus();
     return true;
   }
-  const next = TextSelection.create(target.state.doc, target.posAtDOM(chosen.anchorNode, chosen.anchorOffset), target.posAtDOM(chosen.focusNode, chosen.focusOffset));
-  target.dispatch((step.erase ? target.state.tr.setSelection(next).deleteSelection() : target.state.tr.setSelection(next)).scrollIntoView());
+  const { doc } = landed.state;
+  const next = TextSelection.between(doc.resolve(landed.posAtDOM(anchorNode, anchorOffset)), doc.resolve(landed.posAtDOM(focusNode, focusOffset)));
+  if (landed !== target) landed.focus();
+  landed.dispatch((step.erase ? landed.state.tr.setSelection(next).deleteSelection() : landed.state.tr.setSelection(next)).scrollIntoView());
   return true;
 }
 
@@ -3574,7 +3615,7 @@ function installHold() {
     "paste",
     (event) => {
       if (held === null) return;
-      held.push({ paste: event.clipboardData?.getData("text/plain") ?? "" });
+      held.push({ paste: event.clipboardData?.getData("text/plain") ?? "", html: event.clipboardData?.getData("text/html") ?? "" });
       event.preventDefault();
       event.stopPropagation();
     },
@@ -3601,8 +3642,10 @@ function installHold() {
         if (type === "mousedown") pressed = held !== null && !event.button ? at : null;
         if (held === null || (type === "mouseup" && !pressed)) return void (type === "mouseup" && (pressed = null));
         if (type === "mouseup" && pressed) {
-          held.push({ click: { from: pressed, to: at, count: event.detail, shift: event.shiftKey } });
+          const click = { from: pressed, to: at, count: event.detail, shift: event.shiftKey };
           pressed = null;
+          if (held.every((item) => "click" in item)) onPoint?.(click);
+          held.push({ click });
         }
         event.preventDefault();
         event.stopPropagation();
