@@ -288,6 +288,11 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
         else next(field);
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        bus.moveHost?.(element, event.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z" && flatText(element.textContent) === resting) {
         event.preventDefault();
         void save(field).then(() => bus.undoFrom?.(element));
