@@ -747,6 +747,7 @@ export interface Bus {
   texts: Map<string, EditorView>;
   record: (result: Record<string, unknown>, owner?: EditorView) => void;
   edits: number;
+  available: Map<number, Promise<Record<string, unknown>>>;
   last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
   titleOf?: (body: Element) => HTMLElement | null;
@@ -955,6 +956,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     inserts: [],
     texts: new Map(),
     edits: 0,
+    available: new Map(),
     record: (result, owner) => {
       for (const id of (result.dropped as string[] | undefined) ?? []) {
         const at = bus.inserts.indexOf(id);
@@ -2237,7 +2239,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const first = fileIds()[0];
     if (first === undefined) return;
     type Available = { name: string; label: string; glyph: string; keywords: string; placeholder: string | null };
-    const available = (((await post("components", { file: first })).components as Available[] | undefined) ?? []);
+    if (!bus.available.has(first)) {
+      const asked = post("components", { file: first });
+      bus.available.set(first, asked);
+      asked.catch(() => bus.available.delete(first));
+    }
+    const available = ((await bus.available.get(first)!).components as Available[] | undefined) ?? [];
     const extra: BlockChoice[] = available.map((component) => ({
       kind: `component:${component.name}`,
       glyph: component.glyph,
