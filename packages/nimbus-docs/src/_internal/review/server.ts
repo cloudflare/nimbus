@@ -49,7 +49,7 @@ const undone = new Map<string, { file: number; before: string; after: string }>(
 
 const journalOf = (file: number) => [...inserts].filter(([, entry]) => entry.file === file);
 
-export function journal(file: number, before: string, after: string, rewind: boolean | string = false): { undo?: string; dropped?: string[] } {
+export function journal(file: number, before: string, after: string, rewind: boolean | string = false): { undo?: string; dropped?: string[]; redo?: string } {
   if (rewind) {
     const entries = journalOf(file);
     let at = entries.length - 1;
@@ -57,7 +57,10 @@ export function journal(file: number, before: string, after: string, rewind: boo
     if (at >= 0) {
       const dropped = entries.slice(at).map(([id]) => id);
       for (const id of dropped) inserts.delete(id);
-      return { dropped };
+      const redo = randomBytes(8).toString("hex");
+      undone.set(redo, { file, before: after, after: before });
+      if (undone.size > 200) undone.delete(undone.keys().next().value!);
+      return { dropped, redo };
     }
     const top = entries.at(-1);
     if (top && top[0] === rewind && top[1].after === before) {

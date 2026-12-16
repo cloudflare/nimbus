@@ -1057,6 +1057,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         if (at !== -1) bus.inserts.splice(at, 1);
         bus.texts.delete(id);
       }
+      if (typeof result.redo === "string") bus.redos.push(result.redo);
       if (typeof result.undo !== "string") return;
       if (!redone) bus.redos.length = 0;
       bus.inserts.push(result.undo);
@@ -1096,6 +1097,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   let saving: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let rewind: string | true | null = null;
+  let redoing = false;
   let lastFailure = "";
 
   const toolbar = createToolbar();
@@ -1471,10 +1473,30 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
   const intoBlock: Command = (state, dispatch) => {
     const { selection } = state;
-    if (!(selection instanceof BlockSelection)) return false;
+    if (!wholeBlock(selection)) return false;
+    if (!dispatch) return true;
     const inside = Selection.findFrom(selection.$to, -1, true);
-    dispatch?.(state.tr.setSelection(inside && inside.from >= selection.from ? inside : Selection.near(selection.$to, -1)));
+    if (selection instanceof BlockSelection || selection.$from.nodeAfter!.type === N.container) {
+      dispatch(state.tr.setSelection(inside && inside.from >= selection.from ? inside : Selection.near(selection.$to, -1)));
+      return true;
+    }
+    const host = view.nodeDOM(selection.from);
+    const last = host instanceof Element ? stopsIn(host).at(-1) : undefined;
+    if (!last || !focusStop(last, false)) dispatch(state.tr.setSelection(Selection.near(selection.$to, 1)));
     return true;
+  };
+  const reveal = (index: number) => {
+    let element = view.nodeDOM(topPos(view.state.doc, index)) as Element | null;
+    while (element && element.parentElement !== view.dom) element = element.parentElement;
+    if (!element) return;
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:fixed;visibility:hidden;height:calc(var(--nb-header-height, 0px) + 16px)";
+    document.body.append(probe);
+    const top = probe.offsetHeight;
+    probe.remove();
+    const rect = element.getBoundingClientRect();
+    const by = rect.top < top ? rect.top - top : rect.bottom > window.innerHeight - 16 ? Math.min(rect.top - top, rect.bottom - window.innerHeight + 16) : 0;
+    if (by) window.scrollBy({ top: by, behavior: "instant" });
   };
   const neighbour = (state: EditorState, index: number, direction: 1 | -1) => {
     let other = index + direction;
@@ -1482,6 +1504,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const element = state.doc.maybeChild(other) ? (view.nodeDOM(topPos(state.doc, other)) as Element | null) : null;
     return !element || element.closest?.("[data-footnotes]") ? -1 : other;
   };
+  let nudge = 0;
+  let nudging = false;
   const moveBy =
     (direction: 1 | -1): Command =>
     (state, dispatch) => {
@@ -1489,8 +1513,28 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const { selection } = state;
       const index = selection.$from.index(0);
       if (!wholeBlock(selection) && selection.$to.index(0) !== index) return false;
-      const other = neighbour(state, index, direction);
-      if (dispatch && other >= 0) void moveStructure(index, other, direction < 0 ? "before" : "after", () => {}, true);
+      if (!dispatch) return true;
+      nudge += direction;
+      if (nudging) return true;
+      nudging = true;
+      const plan = () => {
+        const steps = nudge;
+        nudging = false;
+        nudge = 0;
+        const now = view.state;
+        const from = now.selection.$from.index(0);
+        if (!wholeBlock(now.selection) && now.selection.$to.index(0) !== from) return null;
+        let beside = from;
+        for (let step = 0; step < Math.abs(steps); step++) {
+          const next = neighbour(now, beside, steps < 0 ? -1 : 1);
+          if (next < 0) break;
+          beside = next;
+        }
+        return { from, beside, side: steps < 0 ? ("before" as const) : ("after" as const) };
+      };
+      void moveStructure(plan, () => {}, true).finally(() => {
+        if (nudging) plan();
+      });
       return true;
     };
   const stepBlock =
@@ -1500,7 +1544,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const other = neighbour(state, state.selection.$from.index(0), direction);
       if (dispatch && other >= 0) {
         const at = topPos(state.doc, other);
-        dispatch(state.tr.setSelection(isComponent(state.doc.child(other)) ? NodeSelection.create(state.doc, at) : new BlockSelection(state.doc.resolve(at))).scrollIntoView());
+        dispatch(state.tr.setSelection(isComponent(state.doc.child(other)) ? NodeSelection.create(state.doc, at) : new BlockSelection(state.doc.resolve(at))));
+        reveal(other);
       }
       return true;
     };
@@ -1677,7 +1722,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         if (tr.docChanged && !tr.getMeta("nbr-sync")) {
           const undone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === false;
           rewind = undone ? (rewind ?? true) : null;
-          if (!tr.getMeta("history$")) bus.redos.length = 0;
+          const redone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === true;
+          if (redone) bus.redos.pop();
+          else if (!undone) bus.redos.length = 0;
+          redoing = redone;
           bus.edits++;
           bus.last = view;
           schedule();
@@ -1696,7 +1744,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     grip = createGrip(
       view,
       () => void (removeSelected(view.state, view.dispatch) || removeBlock(view.state, view.dispatch)),
-      (from, beside, side, landed) => moveStructure(from, beside, side, landed),
+      (from, beside, side, landed) => moveStructure(() => ({ from, beside, side }), landed),
     );
   captureBaseline(view.state.doc);
 
@@ -1835,7 +1883,9 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }
     lastFailure = "";
     const rewound = rewind;
+    const redone = redoing;
     rewind = null;
+    redoing = false;
     if (!ops.length) return;
     saving = (async () => {
       const byFile = new Map<number, Op[]>();
@@ -1847,7 +1897,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           ops: fileOps.map(({ replace, anchor, before, after }) => ({ replace, anchor, before, after })),
           rewind: rewound ?? undefined,
         });
-        bus.record(result, view);
+        bus.record(result, view, redone);
         if (result.status === "saved" && typeof result.rev === "string") bases.set(file, result.rev);
         if (result.status !== "saved") {
           if (result.status === "stale") {
@@ -2443,19 +2493,23 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   };
 
   let moves: Promise<unknown> = Promise.resolve();
-  function moveStructure(from: number, beside: number, side: "before" | "after", landed: () => void, keep = false): Promise<boolean> {
+  type Move = { from: number; beside: number; side: "before" | "after" };
+  function moveStructure(plan: () => Move | null, landed: () => void, keep = false): Promise<boolean> {
     moving++;
-    const run = moves.then(() => moveNow(from, beside, side, landed, keep)).finally(() => moving--);
+    const run = moves.then(() => moveNow(plan, landed, keep)).finally(() => moving--);
     moves = run.catch(() => {});
     return run;
   }
 
-  async function moveNow(fromIndex: number, besideIndex: number, side: "before" | "after", landed: () => void, keep: boolean): Promise<boolean> {
+  async function moveNow(plan: () => Move | null, landed: () => void, keep: boolean): Promise<boolean> {
     for (let wait = 0; held !== null && wait < 60; wait++) await new Promise((resolve) => setTimeout(resolve, 25));
-    if (held !== null || view.isDestroyed || fromIndex === besideIndex) return false;
+    if (held !== null || view.isDestroyed) return false;
     setHeld([]);
     try {
       await flush();
+      const planned = plan();
+      if (!planned || planned.from === planned.beside) return false;
+      const { from: fromIndex, beside: besideIndex, side } = planned;
       const from = topPos(view.state.doc, fromIndex);
       const beside = topPos(view.state.doc, besideIndex);
       const { doc, selection } = view.state;
@@ -2480,7 +2534,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       );
       view.focus();
       view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
-      if (keep) view.dispatch(view.state.tr.scrollIntoView());
+      if (keep) reveal(view.state.selection.$from.index(0));
       landed();
       const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
       if (result.status !== "saved") {
@@ -2995,7 +3049,9 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (chosen) {
       const at = spot(chosen);
       const beside = at.left >= 26;
-      Object.assign(bin.style, { left: `${beside ? at.left - 22 : at.left}px`, top: `${beside ? at.top : at.top + 24}px` });
+      const other = block && block !== chosen ? spot(block).top : null;
+      const below = other === null || Math.abs(other - (at.top + 24)) >= 26;
+      Object.assign(bin.style, { left: `${beside ? at.left - 22 : at.left}px`, top: `${beside ? at.top : below ? at.top + 24 : at.top - 24}px` });
     }
   };
 
@@ -3043,7 +3099,9 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
   const follow = () => {
     if (!drag?.ghost) return;
     const x = Math.max(4, Math.min(drag.px + 14, window.innerWidth - drag.width - 8));
-    drag.ghost.style.transform = `translate(${x}px, ${drag.py + 12}px)`;
+    const height = drag.ghost.offsetHeight;
+    const y = drag.py + 12 + height > window.innerHeight - 4 ? Math.max(4, drag.py - 12 - height) : Math.max(4, drag.py + 12);
+    drag.ghost.style.transform = `translate(${x}px, ${y}px)`;
   };
   const aim = () => {
     if (!drag?.ghost) return;

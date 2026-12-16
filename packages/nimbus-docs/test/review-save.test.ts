@@ -470,7 +470,10 @@ describe("review undo", () => {
     const added = journal(900, "a", "b");
     const renamed = journal(900, "b", "c");
     const again = journal(900, "c", "d");
-    assert.deepEqual(journal(900, "d", "b", true), { dropped: [renamed.undo, again.undo] });
+    const rewound = journal(900, "d", "b", true);
+    assert.deepEqual(rewound.dropped, [renamed.undo, again.undo]);
+    assert.equal(typeof rewound.redo, "string");
+    assert.equal(rewound.undo, undefined);
     assert.equal(typeof journal(900, "b", "z", true).undo, "string");
     assert.ok(added.undo);
   });
@@ -478,7 +481,7 @@ describe("review undo", () => {
   it("keeps one step for a typed change that is partly taken back", () => {
     const typed = journal(901, "a", "abc");
     assert.deepEqual(journal(901, "abc", "ab", typed.undo), {});
-    assert.deepEqual(journal(901, "ab", "a", typed.undo), { dropped: [typed.undo] });
+    assert.deepEqual(journal(901, "ab", "a", typed.undo).dropped, [typed.undo]);
   });
 
   it("records a new step when the rewound step is not the latest one", () => {

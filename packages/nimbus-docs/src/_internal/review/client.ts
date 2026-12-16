@@ -480,7 +480,7 @@ export function reviewClient(
       (event) => {
         if (event.code !== keys.code || event.metaKey !== needs.meta || event.ctrlKey !== needs.ctrl || event.altKey !== needs.alt || event.shiftKey !== needs.shift) return;
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         void setReviewing(!reviewing);
       },
       true,
