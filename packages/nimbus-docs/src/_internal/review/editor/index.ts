@@ -1,4 +1,4 @@
-import type { Node as PMNode, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
+import type { Node as PMNode, Mark as PMMark, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
@@ -6,7 +6,7 @@ import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, to
 import { history, redo, redoDepth, undo, undoDepth } from "prosemirror-history";
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from "prosemirror-inputrules";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { addColumnAfter, addRowAfter, CellSelection, TableMap, tableEditing } from "prosemirror-tables";
+import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, TableMap, tableEditing } from "prosemirror-tables";
 import { dropCursor } from "prosemirror-dropcursor";
 import { Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
 import { IGNORED, schema } from "./schema.js";
@@ -127,6 +127,16 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-table-add { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); font: 500 14px/1 system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-add[hidden] { display: none; }
+.nbr-pm .nb-table-scroll:is(:hover, [data-nbr-caret]) :is(td, th) + :is(td, th) { box-shadow: inset 1px 0 0 var(--nb-border, #e5e5e5); }
+.nbr-pm .nb-table-scroll th:has(> br.ProseMirror-trailingBreak:only-child) { min-width: 7rem; }
+.nbr-table-handle { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 4px; background: var(--nb-background, #fff); color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
+.nbr-table-handle:hover, .nbr-table-handle[aria-expanded="true"] { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
+.nbr-table-handle[data-axis="column"] { width: 24px; height: 12px; }
+.nbr-table-handle[data-axis="column"] svg { transform: rotate(90deg); }
+.nbr-table-handle[data-axis="row"] { width: 12px; height: 24px; }
+.nbr-table-handle[hidden], .nbr-table-pick[hidden] { display: none; }
+.nbr-table-pick { position: absolute; z-index: 2147482999; box-sizing: border-box; border: 2px solid var(--nb-ring, #2563eb); border-radius: 3px; background: color-mix(in srgb, var(--nb-ring, #2563eb) 8%, transparent); pointer-events: none; }
+.nbr-menu2.nbr-table-menu { min-width: 150px; }
 .nbr-grip { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
 .nbr-grip:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-grip[hidden] { display: none; }
@@ -523,6 +533,47 @@ const selectionGuard = new Plugin({
   },
 });
 
+const loose = (marks: readonly PMMark[]) => marks.filter((mark) => mark.type.spec.inclusive === false);
+
+const stickyMarks = new Plugin({
+  appendTransaction(transactions, old, state) {
+    const typed = transactions.length === 1 ? transactions[0]! : null;
+    const { $cursor } = state.selection as TextSelection;
+    if (!$cursor || !typed?.docChanged || typed.steps.length !== 1 || typed.getMeta("paste") || typed.getMeta("history$")) return null;
+    const ranges: [number, number, number, number][] = [];
+    typed.steps[0]!.getMap().forEach((from, to, start, end) => ranges.push([from, to, start, end]));
+    if (ranges.length !== 1) return null;
+    const [from, to, start, end] = ranges[0]!;
+    const $from = old.doc.resolve(from);
+    if (!$from.parent.isTextblock || $from.parent.type === N.code_block || to > $from.end() || $cursor.pos !== end) return null;
+    const runs: PMMark[][] = [];
+    if (to > from)
+      old.doc.nodesBetween(from, to, (node) => {
+        if (node.isText) runs.push(loose(node.marks));
+      });
+    let kept = loose(old.storedMarks ?? []);
+    for (const mark of runs[0] ?? []) if (runs.every((run) => run.some((other) => other.eq(mark))) && !kept.some((other) => other.type === mark.type)) kept.push(mark);
+    let text = true;
+    if (end > start)
+      state.doc.nodesBetween(start, end, (node) => {
+        if (node.isInline && !node.isText) text = false;
+        if (node.isText) kept = kept.filter((mark) => !mark.type.isInSet(node.marks) || mark.isInSet(node.marks));
+      });
+    if (!text || !kept.length) return null;
+    const tr = state.tr;
+    if (end > start) for (const mark of kept) tr.addMark(start, end, mark);
+    for (const mark of kept) tr.addStoredMark(mark);
+    return tr;
+  },
+});
+
+const leaveMark: Command = (state, dispatch) => {
+  const { $cursor } = state.selection as TextSelection;
+  if (!$cursor || !loose(state.storedMarks ?? []).some((mark) => !mark.isInSet($cursor.marks()))) return false;
+  dispatch?.(state.tr.setStoredMarks($cursor.marks()));
+  return true;
+};
+
 const backspaceIntoAtom: Command = (state, dispatch) => {
   const { $from, empty } = state.selection;
   if (!empty || $from.parentOffset !== 0 || !$from.parent.isTextblock || inCell(state)) return false;
@@ -550,6 +601,8 @@ const placeholderPlugin = new Plugin({
   props: {
     decorations(state) {
       const { $from, empty } = state.selection;
+      for (let depth = inCell(state); depth > 0; depth--)
+        if ($from.node(depth).type === N.table) return DecorationSet.create(state.doc, [Decoration.node($from.before(depth), $from.after(depth), { "data-nbr-caret": "" })]);
       if (!empty) return null;
       const parent = $from.parent;
       if (!parent.isTextblock || parent.content.size || parent.type === N.code_block) return null;
@@ -1583,15 +1636,25 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return true;
   };
   const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
+  const unseen = (pos: number) => {
+    const block = view.nodeDOM(pos);
+    if (!(block instanceof HTMLElement)) return false;
+    const { top, bottom } = block.getBoundingClientRect();
+    if (bottom > 0 && top < window.innerHeight) return false;
+    block.scrollIntoView({ block: "nearest" });
+    return true;
+  };
   const removeSelected: Command = (state, dispatch) => {
     const { selection } = state;
     if (!(selection instanceof NodeSelection) || !isComponent(selection.node)) return false;
+    if (dispatch && unseen(selection.from)) return true;
     if (dispatch && !repeating && rendered(selection.node)) void removeStructure(() => locateComponent(selection.from), undefined, view.nodeDOM(selection.from) as HTMLElement | null);
     return true;
   };
   const removeBlock: Command = (state, dispatch) => {
     const { selection } = state;
     if (!(selection instanceof BlockSelection)) return false;
+    if (dispatch && unseen(selection.from)) return true;
     if (dispatch) {
       const tr = state.tr.deleteSelection();
       const $at = tr.doc.resolve(Math.min(selection.from, tr.doc.content.size));
@@ -1784,6 +1847,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       "Shift-ArrowDown": extendInCell(true),
       "Shift-ArrowLeft": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.start(),
       "Shift-ArrowRight": (state) => inCell(state) > 0 && state.selection.$head.pos === state.selection.$head.end(),
+      ArrowRight: leaveMark,
       "Shift-Mod-ArrowDown": moveBy(1),
       "Shift-Mod-ArrowUp": moveBy(-1),
       ArrowDown: chainCommands(stepBlock(1), tableVertical(1), enterTable(1), vertical(true)),
@@ -1818,6 +1882,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         },
       },
     }),
+    stickyMarks,
   ];
   let focusedAt = 0;
 
@@ -1852,10 +1917,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       },
       handleTripleClick: (clickView, pos) => {
         const $pos = clickView.state.doc.resolve(pos);
-        let celled = false;
-        for (let depth = $pos.depth; depth > 0; depth--) celled ||= $pos.node(depth).type === N.table_cell || $pos.node(depth).type === N.table_header;
-        if (!celled || !$pos.parent.inlineContent) return false;
-        clickView.dispatch(clickView.state.tr.setSelection(TextSelection.create(clickView.state.doc, $pos.start(), $pos.end())));
+        let scoped = $pos.parent.type === N.code_block;
+        for (let depth = $pos.depth; depth > 0; depth--) scoped ||= $pos.node(depth).type === N.table_cell || $pos.node(depth).type === N.table_header;
+        if (!scoped || !$pos.parent.inlineContent) return false;
+        clickView.dispatch(clickView.state.tr.setSelection(TextSelection.create(clickView.state.doc, ...lineAround($pos))));
         return true;
       },
       handleClickOn: (_view, _pos, _node, _nodePos, event) => {
@@ -2517,9 +2582,28 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     const { doc } = under.state;
     const $anchor = doc.resolve(under.posAtDOM(chosen.anchorNode, chosen.anchorOffset));
     const $head = doc.resolve(under.posAtDOM(chosen.focusNode, chosen.focusOffset));
-    under.dispatch(under.state.tr.setSelection(count > 2 ? TextSelection.create(doc, $anchor.start(), $anchor.end()) : TextSelection.between($anchor, $head)));
+    under.dispatch(under.state.tr.setSelection(count > 2 ? TextSelection.create(doc, ...lineAround($anchor)) : TextSelection.between($anchor, $head)));
   };
-  if (!options.region) onPoint = (click) => point(click, true);
+  const toEdge = (key: KeyboardEventInit & { key: string }) => {
+    const edge = MAC ? key.metaKey && !key.ctrlKey && (key.key === "ArrowUp" || key.key === "ArrowDown") : key.ctrlKey && (key.key === "Home" || key.key === "End");
+    if (!edge || key.shiftKey || key.altKey) return false;
+    const down = key.key === "ArrowDown" || key.key === "End";
+    const { doc } = view.state;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(down ? Selection.atEnd(doc) : Selection.atStart(doc)));
+    window.scrollTo({ top: down ? document.documentElement.scrollHeight : 0, behavior: "instant" });
+    return true;
+  };
+  const edgeKey = (event: KeyboardEvent) => {
+    if (held !== null || !toEdge(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  if (!options.region) {
+    onPoint = (click) => point(click, true);
+    onEdge = toEdge;
+    root.addEventListener("keydown", edgeKey, true);
+  }
 
   const replay = (items: Held[]) => {
     for (const [index, queued] of items.entries()) {
@@ -2527,7 +2611,18 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         held.push(...items.slice(index));
         return;
       }
-      const item: Exclude<Held, { cut: string }> = "cut" in queued ? { key: { key: "Backspace" } } : queued;
+      let item = queued;
+      if ("key" in item && clipKey(item.key)) {
+        const cut = item.key.key.toLowerCase() === "x";
+        const text = window.getSelection()?.toString() ?? "";
+        copied = null;
+        if (!text || document.execCommand(cut ? "cut" : "copy")) continue;
+        void navigator.clipboard?.writeText(text).catch(() => {});
+        copied = { paste: text, html: "" };
+        if (!cut) continue;
+        item = { key: { key: "Backspace" } };
+      }
+      if ("key" in item && onEdge?.(item.key)) continue;
       const field = document.activeElement as HTMLElement | null;
       const titled = Boolean(field?.hasAttribute("data-nbr-prop") && field.isContentEditable);
       const nudge = !titled && "key" in item && (item.key.metaKey || item.key.ctrlKey) && item.key.shiftKey && (item.key.key === "ArrowUp" || item.key.key === "ArrowDown");
@@ -2535,7 +2630,6 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         parked.push(...items.slice(index));
         return;
       }
-      if ("cut" in queued && window.getSelection()?.toString() !== queued.cut) continue;
       if ("click" in item) {
         point(item.click, false);
         continue;
@@ -2547,7 +2641,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         continue;
       }
       if (titled && field) {
-        if ("paste" in item) document.execCommand("insertText", false, item.paste.replace(/\s*[\r\n]+\s*/g, " "));
+        if ("paste" in item) document.execCommand("insertText", false, (item.after && copied ? copied : item).paste.replace(/\s*[\r\n]+\s*/g, " "));
         else if (item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey) document.execCommand("insertText", false, item.key.key);
         else if (field.dispatchEvent(new KeyboardEvent("keydown", { ...item.key, bubbles: true, cancelable: true }))) {
           const step = motion(item.key);
@@ -2563,12 +2657,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const target = focused.find((candidate) => !focused.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
       if (!target) return;
       if ("paste" in item) {
+        const { paste, html } = item.after && copied ? copied : item;
         const clipboardData = new DataTransfer();
-        clipboardData.setData("text/plain", item.paste);
-        if (item.html) clipboardData.setData("text/html", item.html);
+        clipboardData.setData("text/plain", paste);
+        if (html) clipboardData.setData("text/html", html);
         const pasted = new ClipboardEvent("paste", { clipboardData });
-        if (item.html) target.pasteHTML(item.html, pasted);
-        else target.pasteText(item.paste, pasted);
+        if (html) target.pasteHTML(html, pasted);
+        else target.pasteText(paste, pasted);
         continue;
       }
       const { key } = item;
@@ -2904,7 +2999,11 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   return {
     destroy() {
       document.removeEventListener("keydown", undoOutside);
-      if (!options.region) onPoint = null;
+      if (!options.region) {
+        onPoint = null;
+        onEdge = null;
+        root.removeEventListener("keydown", edgeKey, true);
+      }
       clearTimeout(timer);
       bus.members.delete(member);
       for (const [id, owner] of bus.texts) if (owner === view) bus.texts.delete(id);
@@ -3145,8 +3244,10 @@ const noCellSelection = new Plugin({
   },
 });
 
+type Axis = "row" | "column";
+
 function createTableAdders(view: EditorView) {
-  const make = (axis: "row" | "column") => {
+  const make = (axis: Axis) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "nbr-table-add";
@@ -3159,9 +3260,146 @@ function createTableAdders(view: EditorView) {
   };
   const row = make("row");
   const column = make("column");
+  const handle = (axis: Axis) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "nbr-table-handle";
+    button.dataset.axis = axis;
+    button.setAttribute("aria-label", axis === "row" ? "Row options" : "Column options");
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    button.innerHTML = GRIP.replace('width="10" height="16"', 'width="6" height="10"');
+    button.hidden = true;
+    document.body.append(button);
+    return button;
+  };
+  const handles = { row: handle("row"), column: handle("column") };
+  const pick = document.createElement("div");
+  pick.className = "nbr-table-pick";
+  pick.hidden = true;
+  const menu = document.createElement("div");
+  menu.className = "nbr-menu2 nbr-table-menu";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  document.body.append(pick, menu);
   let hovered: HTMLElement | null = null;
   let current: HTMLElement | null = null;
+  let cell: HTMLTableCellElement | null = null;
+  let open: { axis: Axis; grid: HTMLTableElement; index: number } | null = null;
   let hideTimer = 0;
+
+  const anchor = () => (open ? ((open.axis === "row" ? open.grid.rows[open.index]?.cells[0] : open.grid.rows[0]?.cells[open.index]) ?? null) : cell);
+  const placeHandles = () => {
+    const target = anchor();
+    const wrapper = target?.closest<HTMLElement>(".nb-table-scroll");
+    if (!target?.isConnected || !wrapper) {
+      handles.row.hidden = handles.column.hidden = true;
+      return;
+    }
+    const box = target.getBoundingClientRect();
+    const rect = wrapper.getBoundingClientRect();
+    handles.column.hidden = open?.axis === "row";
+    handles.row.hidden = open?.axis === "column";
+    Object.assign(handles.column.style, { left: `${box.left + box.width / 2 - 12 + window.scrollX}px`, top: `${rect.top - 6 + window.scrollY}px` });
+    Object.assign(handles.row.style, { left: `${rect.left - 6 + window.scrollX}px`, top: `${box.top + box.height / 2 - 12 + window.scrollY}px` });
+  };
+  const caretGrid = () => {
+    const { $from } = view.state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) if ($from.node(depth).type === N.table) return { node: $from.node(depth), start: $from.start(depth) };
+    return null;
+  };
+  const close = () => {
+    if (!open) return;
+    handles[open.axis].setAttribute("aria-expanded", "false");
+    open = null;
+    pick.hidden = menu.hidden = true;
+    menu.replaceChildren();
+    document.removeEventListener("keydown", onMenuKey, true);
+    document.removeEventListener("mousedown", onOutside, true);
+    placeHandles();
+  };
+  const act = (command: Command, land: (index: number, map: TableMap) => [number, number]) => {
+    if (!open) return;
+    const { axis, grid, index } = open;
+    close();
+    const from = grid.rows[axis === "row" ? index : 0]?.cells[axis === "row" ? 0 : index];
+    if (!from?.isConnected) return;
+    view.focus();
+    view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(view.posAtDOM(from, 0)))));
+    if (!command(view.state, view.dispatch)) return;
+    const table = caretGrid();
+    if (!table) return;
+    const map = TableMap.get(table.node);
+    const [rowIndex, columnIndex] = land(index, map);
+    focusCell(table, Math.min(rowIndex, map.height - 1), Math.min(columnIndex, map.width - 1));
+    cell = null;
+    placeHandles();
+  };
+  const show = (axis: Axis) => {
+    const grid = cell?.closest("table");
+    if (!cell || !grid) return;
+    close();
+    const index = axis === "row" ? (cell.parentElement as HTMLTableRowElement).rowIndex : cell.cellIndex;
+    open = { axis, grid, index };
+    const cells = axis === "row" ? [...grid.rows[index]!.cells] : [...grid.rows].map((line) => line.cells[index]!);
+    const first = cells[0]!.getBoundingClientRect();
+    const last = cells.at(-1)!.getBoundingClientRect();
+    Object.assign(pick.style, { left: `${first.left + window.scrollX}px`, top: `${first.top + window.scrollY}px`, width: `${last.right - first.left}px`, height: `${last.bottom - first.top}px` });
+    const choices: [string, () => void][] =
+      axis === "column"
+        ? [
+            ["Insert left", () => act(addColumnBefore, (at) => [0, at])],
+            ["Insert right", () => act(addColumnAfter, (at) => [0, at + 1])],
+            ...(grid.rows[0]!.cells.length > 1 ? ([["Delete", () => act(deleteColumn, (at) => [0, at])]] as [string, () => void][]) : []),
+          ]
+        : [
+            ...(index > 0 ? ([["Insert above", () => act(addRowBefore, (at) => [at, 0])]] as [string, () => void][]) : []),
+            ["Insert below", () => act(addRowAfter, (at) => [at + 1, 0])],
+            ...(index > 0 ? ([["Delete", () => act(deleteRow, (at) => [at, 0])]] as [string, () => void][]) : []),
+          ];
+    for (const [label, run] of choices) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.textContent = label;
+      item.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        run();
+      });
+      menu.append(item);
+    }
+    placeHandles();
+    const at = handles[axis].getBoundingClientRect();
+    Object.assign(menu.style, axis === "column" ? { left: `${at.left + window.scrollX}px`, top: `${at.bottom + 4 + window.scrollY}px` } : { left: `${at.right + 4 + window.scrollX}px`, top: `${at.top + window.scrollY}px` });
+    pick.hidden = menu.hidden = false;
+    handles[axis].setAttribute("aria-expanded", "true");
+    document.addEventListener("keydown", onMenuKey, true);
+    document.addEventListener("mousedown", onOutside, true);
+  };
+  const onOutside = (event: MouseEvent) => {
+    const target = event.target as Node | null;
+    if (!menu.contains(target) && !handles.row.contains(target) && !handles.column.contains(target)) close();
+  };
+  const onMenuKey = (event: KeyboardEvent) => {
+    const items = [...menu.querySelectorAll<HTMLElement>("button")];
+    const active = items.findIndex((item) => item.getAttribute("aria-selected") === "true");
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step && event.key !== "Escape" && !(event.key === "Enter" && active >= 0)) return close();
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return close();
+    if (event.key === "Enter") return items[active]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    items.forEach((item, at) => item.setAttribute("aria-selected", String(at === (active + step + items.length + (active < 0 && step < 0 ? 1 : 0)) % items.length)));
+  };
+  for (const axis of ["row", "column"] as const) {
+    handles[axis].addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      if (open?.axis === axis) close();
+      else show(axis);
+    });
+    handles[axis].addEventListener("mouseenter", () => clearTimeout(hideTimer));
+    handles[axis].addEventListener("mouseleave", () => leave());
+  }
 
   const tableAt = (wrapper: HTMLElement) => {
     const pos = view.posAtDOM(wrapper, 0);
@@ -3177,6 +3415,7 @@ function createTableAdders(view: EditorView) {
     return null;
   };
   const place = () => {
+    placeHandles();
     const wrapper = hovered ?? (view.hasFocus() ? caretTable() : null);
     if (!wrapper?.isConnected) {
       row.hidden = column.hidden = true;
@@ -3229,16 +3468,18 @@ function createTableAdders(view: EditorView) {
   const leave = () => {
     clearTimeout(hideTimer);
     hideTimer = window.setTimeout(() => {
-      hovered = null;
+      hovered = cell = null;
       place();
     }, 250);
   };
   const onMove = (event: MouseEvent) => {
     const wrapper = (event.target as Element | null)?.closest?.(".nb-table-scroll") as HTMLElement | null;
-    if (wrapper && view.dom.contains(wrapper)) {
+    if (wrapper && wrapper.closest(".ProseMirror") === view.dom) {
       clearTimeout(hideTimer);
-      if (hovered !== wrapper) {
+      const over = (event.target as Element).closest<HTMLTableCellElement>("td, th");
+      if (hovered !== wrapper || (over && over !== cell)) {
         hovered = wrapper;
+        cell = over ?? cell;
         place();
       }
     } else if (hovered) leave();
@@ -3246,7 +3487,16 @@ function createTableAdders(view: EditorView) {
   view.dom.addEventListener("mousemove", onMove);
   const onLeave = () => hovered && leave();
   view.dom.addEventListener("mouseleave", onLeave);
-  const onScroll = () => place();
+  const onType = () => {
+    if (!cell || open) return;
+    cell = null;
+    placeHandles();
+  };
+  view.dom.addEventListener("keydown", onType);
+  const onScroll = () => {
+    close();
+    place();
+  };
   window.addEventListener("resize", onScroll);
   return {
     update() {
@@ -3254,11 +3504,12 @@ function createTableAdders(view: EditorView) {
     },
     destroy() {
       clearTimeout(hideTimer);
+      close();
       view.dom.removeEventListener("mousemove", onMove);
       view.dom.removeEventListener("mouseleave", onLeave);
+      view.dom.removeEventListener("keydown", onType);
       window.removeEventListener("resize", onScroll);
-      row.remove();
-      column.remove();
+      for (const element of [row, column, handles.row, handles.column, pick, menu]) element.remove();
     },
   };
 }
@@ -3541,9 +3792,19 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
 
 type Spot = { x: number; y: number };
 type Click = { from: Spot; to: Spot; count: number; shift: boolean };
-type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string } | { cut: string } | { click: Click };
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string; after?: boolean } | { click: Click };
 let pressed: Spot | null = null;
 let onPoint: ((click: Click) => void) | null = null;
+let onEdge: ((key: KeyboardEventInit & { key: string }) => boolean) | null = null;
+let copied: { paste: string; html: string } | null = null;
+const clipKey = (key: KeyboardEventInit & { key: string }) => Boolean((key.metaKey || key.ctrlKey) && !key.altKey && !key.shiftKey && ["c", "x"].includes(key.key.toLowerCase()));
+
+function lineAround($pos: ResolvedPos): [number, number] {
+  if ($pos.parent.type !== N.code_block) return [$pos.start(), $pos.end()];
+  const text = $pos.parent.textContent;
+  const end = text.indexOf("\n", $pos.parentOffset);
+  return [$pos.start() + text.lastIndexOf("\n", $pos.parentOffset - 1) + 1, $pos.start() + (end < 0 ? text.length : end)];
+}
 let held: Held[] | null = null;
 let onHeld: ((item: Held) => void) | null = null;
 const plainKey = (item: Held) => ("key" in item && item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey ? item.key.key : null);
@@ -3601,7 +3862,9 @@ function installHold() {
     "keydown",
     (event) => {
       if (held === null || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(event.key)) return;
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && ["c", "v", "x"].includes(event.key.toLowerCase())) return event.stopPropagation();
+      const clip = clipKey(event);
+      const direct = clip && event.key.toLowerCase() === "c" && held.every((item) => "click" in item);
+      if (direct || ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "v")) return event.stopPropagation();
       if (!event.repeat) {
         held.push({ key: { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey } });
         onHeld?.(held.at(-1)!);
@@ -3615,24 +3878,17 @@ function installHold() {
     "paste",
     (event) => {
       if (held === null) return;
-      held.push({ paste: event.clipboardData?.getData("text/plain") ?? "", html: event.clipboardData?.getData("text/html") ?? "" });
+      const after = held.some((item) => "key" in item && clipKey(item.key));
+      held.push({ paste: event.clipboardData?.getData("text/plain") ?? "", html: event.clipboardData?.getData("text/html") ?? "", after });
       event.preventDefault();
       event.stopPropagation();
     },
     true,
   );
-  document.addEventListener(
-    "cut",
-    (event) => {
-      const text = window.getSelection()?.toString() ?? "";
-      if (held === null || !text) return;
-      event.clipboardData?.setData("text/plain", text);
-      held.push({ cut: text });
-      event.preventDefault();
-      event.stopPropagation();
-    },
-    true,
-  );
+  for (const type of ["copy", "cut"] as const)
+    document.addEventListener(type, (event) => {
+      copied = { paste: event.clipboardData?.getData("text/plain") || (window.getSelection()?.toString() ?? ""), html: event.clipboardData?.getData("text/html") ?? "" };
+    });
   for (const type of ["mousedown", "mouseup", "click"])
     document.addEventListener(
       type,
