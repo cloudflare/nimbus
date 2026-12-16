@@ -1145,32 +1145,17 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const release = () => {
     const items = held!;
-    if (!items.length) setHeld(null);
-    else
-      setTimeout(() => {
-        setHeld(null);
-        replay(items);
-      }, 30);
+    if (!items.length && !pressed) return setHeld(null);
+    const finish = (waited: number) => {
+      if (pressed && waited < 80) return void setTimeout(() => finish(waited + 1), 25);
+      setHeld(null);
+      replay(items);
+    };
+    setTimeout(() => finish(0), 30);
   };
-  const claim = () => {
-    if (held !== null) return () => {};
-    setHeld([]);
-    return release;
-  };
-  const showChange = (file: unknown, at: unknown) => {
-    if (typeof file !== "number" || typeof at !== "number") return false;
-    let found: { view: EditorView; end: number; size: number } | null = null;
-    for (const other of bus.members) {
-      const inner = other.view();
-      inner.state.doc.descendants((node, pos) => {
-        const source = parseSrc(node.attrs.src ?? null);
-        if (!source || source.file !== file || source.start > at || at > source.end || (found && found.size <= source.end - source.start)) return;
-        found = { view: inner, end: pos + node.nodeSize, size: source.end - source.start };
-      });
-    }
-    const change = found as { view: EditorView; end: number } | null;
-    const panel = change?.view.dom.closest<HTMLElement>("[role='tabpanel']");
-    if (!change || !panel?.hidden) return false;
+  const surface = (target: EditorView) => {
+    const panel = target.dom.closest<HTMLElement>("[role='tabpanel']");
+    if (!panel?.hidden) return false;
     let group = panel.parentElement;
     while (group && !group.querySelector("[role='tablist']")) group = group.parentElement;
     const panels = [...panel.parentElement!.children].filter((child) => child.getAttribute("role") === "tabpanel");
@@ -1179,9 +1164,44 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     tab.focus = () => {};
     tab.click();
     delete (tab as { focus?: unknown }).focus;
+    target.focus();
+    return true;
+  };
+  const plainText = (node: PMNode) => node.textBetween(0, node.content.size, undefined, "￼");
+  const textsBySource = () => {
+    const texts = new Map<string, string>();
+    for (const other of bus.members)
+      other.view().state.doc.descendants((node) => {
+        const source = node.isTextblock ? parseSrc(node.attrs.src ?? null) : null;
+        if (source) texts.set(`${source.file}:${source.start}`, plainText(node));
+      });
+    return texts;
+  };
+  const claim = () => {
+    if (held !== null) return () => {};
+    setHeld([]);
+    return release;
+  };
+  const showChange = (file: unknown, at: unknown, texts: Map<string, string>) => {
+    if (typeof file !== "number" || typeof at !== "number") return false;
+    let found: { view: EditorView; pos: number; node: PMNode; start: number; size: number } | null = null;
+    for (const other of bus.members) {
+      const inner = other.view();
+      inner.state.doc.descendants((node, pos) => {
+        const source = parseSrc(node.attrs.src ?? null);
+        if (!source || source.file !== file || source.start > at || at > source.end || (found && found.size <= source.end - source.start)) return;
+        found = { view: inner, pos, node, start: source.start, size: source.end - source.start };
+      });
+    }
+    const change = found as { view: EditorView; pos: number; node: PMNode; start: number } | null;
+    if (!change || !surface(change.view)) return false;
+    const old = change.node.isTextblock ? texts.get(`${file}:${change.start}`) : undefined;
+    const now = plainText(change.node);
+    let tail = 0;
+    if (old !== undefined) while (tail < old.length && tail < now.length && old[old.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
     const { doc } = change.view.state;
-    change.view.focus();
-    change.view.dispatch(change.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(change.end, doc.content.size)), -1)));
+    const caret = old === undefined ? change.pos + change.node.nodeSize : change.pos + 1 + now.length - tail;
+    change.view.dispatch(change.view.state.tr.setSelection(Selection.near(doc.resolve(Math.min(caret, doc.content.size)), -1)));
     return true;
   };
 
@@ -1199,6 +1219,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           const id = bus.inserts.pop();
           if (!id) return;
           bus.texts.delete(id);
+          const texts = textsBySource();
           const result = await post("revert", { undo: id });
           if (result.status !== "saved") {
             toast("That change can't be undone: the file changed since.");
@@ -1206,7 +1227,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           }
           if (typeof result.redo === "string") bus.redos.push(result.redo);
           await bus.reloadAll();
-          if (!showChange(result.file, result.at)) await refocus(mark);
+          if (!showChange(result.file, result.at, texts)) await refocus(mark);
         })
         .finally(() => {
           working--;
@@ -1229,6 +1250,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           await Promise.all([...bus.members].map((member) => member.flush()));
           const id = bus.redos.pop();
           if (!id) return;
+          const texts = textsBySource();
           const result = await post("redo", { redo: id });
           if (result.status !== "saved") {
             bus.redos.length = 0;
@@ -1236,7 +1258,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           }
           bus.record(result, undefined, true);
           await bus.reloadAll();
-          if (!showChange(result.file, result.at)) await refocus(mark);
+          if (!showChange(result.file, result.at, texts)) await refocus(mark);
         })
         .finally(() => {
           working--;
@@ -1246,14 +1268,21 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return true;
   };
 
-  const redoAny: Command = (state, dispatch) => (redoDepth(state) ? redo(state, dispatch) : redoInsert(state, dispatch));
+  const redoAny: Command = (state, dispatch) => {
+    if (!redoDepth(state)) return redoInsert(state, dispatch);
+    if (dispatch) surface(view);
+    return redo(state, dispatch);
+  };
 
   const undoAny: Command = (state, dispatch) => {
     const top = bus.inserts.at(-1);
     const unsaved = pendingTimer() || Boolean(saving);
     const mine = top !== undefined && bus.texts.get(top) === view;
+    const tucked = mine || unsaved || top === undefined ? undefined : [...bus.members].find((other) => other.view() === bus.texts.get(top));
+    if (tucked?.view().dom.closest<HTMLElement>("[role='tabpanel']")?.hidden && undoDepth(tucked.view().state)) return dispatch ? tucked.undo() : true;
     if (!undoDepth(state) || !(unsaved || mine || top === undefined)) return undoInsert(state, dispatch);
     if (dispatch && !unsaved && mine) rewind = top;
+    if (dispatch) surface(view);
     return undo(state, dispatch);
   };
 
@@ -1774,7 +1803,22 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     dropCursor(),
     placeholderPlugin,
     highlightPlugin,
+    new Plugin({
+      props: {
+        handleDOMEvents: {
+          focus: () => {
+            focusedAt = Date.now();
+            return false;
+          },
+        },
+        handleKeyDown(inner, event) {
+          const step = Date.now() - focusedAt < 200 ? motion(event) : null;
+          return Boolean(step && !step.erase && step.granularity !== "character" && step.granularity !== "line") && travel(inner, event);
+        },
+      },
+    }),
   ];
+  let focusedAt = 0;
 
   const view: EditorView = new EditorView(
     { mount: root },
@@ -2421,11 +2465,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   const replay = (items: Held[]) => {
-    for (const [index, item] of items.entries()) {
+    for (const [index, queued] of items.entries()) {
       if (held !== null) {
         held.push(...items.slice(index));
         return;
       }
+      const item: Exclude<Held, { cut: string }> = "cut" in queued ? { key: { key: "Backspace" } } : queued;
       const field = document.activeElement as HTMLElement | null;
       const titled = Boolean(field?.hasAttribute("data-nbr-prop") && field.isContentEditable);
       const nudge = !titled && "key" in item && (item.key.metaKey || item.key.ctrlKey) && item.key.shiftKey && (item.key.key === "ArrowUp" || item.key.key === "ArrowDown");
@@ -2433,26 +2478,49 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         parked.push(...items.slice(index));
         return;
       }
+      if ("cut" in queued && window.getSelection()?.toString() !== queued.cut) continue;
       if ("click" in item) {
-        const { x, y } = item.click;
-        const hit = document.elementFromPoint(x, y) as HTMLElement | null;
+        const { from, to, count, shift } = item.click;
+        const hit = document.elementFromPoint(from.x, from.y) as HTMLElement | null;
         const inner = [...bus.members].map((other) => other.view()).filter((candidate) => candidate.dom.contains(hit));
         const under = inner.find((candidate) => !inner.some((other) => other !== candidate && candidate.dom.contains(other.dom)));
         if (!hit || !under) continue;
         const control = hit.closest<HTMLElement>("button, summary, [role='tab']");
-        const title = hit.closest<HTMLElement>("[data-nbr-prop]");
-        const at = under.posAtCoords({ left: x, top: y });
         if (control) {
           control.focus();
           control.click();
-        } else if (title?.isContentEditable) {
-          const caret = document.caretRangeFromPoint(x, y);
-          title.focus();
-          if (caret) window.getSelection()?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.startContainer, caret.startOffset);
-        } else if (hit.isContentEditable && at) {
-          under.focus();
-          under.dispatch(under.state.tr.setSelection(Selection.near(under.state.doc.resolve(at.pos))));
+          if (count === 2) control.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+          continue;
         }
+        const title = hit.closest<HTMLElement>("[data-nbr-prop]");
+        const host = title?.isContentEditable ? title : hit.isContentEditable ? under.dom : null;
+        const point = (at: { x: number; y: number }) => {
+          const caret = document.caretRangeFromPoint(at.x, at.y);
+          return caret && host?.contains(caret.startContainer) ? ([caret.startContainer, caret.startOffset] as const) : null;
+        };
+        const first = point(from);
+        const chosen = window.getSelection();
+        if (!host || !first || !chosen) continue;
+        let ends = [first, point(to) ?? first] as const;
+        if (count === 2 && first[0] instanceof Text) {
+          const text = first[0].data;
+          const word = /[\p{L}\p{N}_]/u;
+          let [left, right] = [first[1], first[1]];
+          while (left > 0 && word.test(text[left - 1]!)) left--;
+          while (right < text.length && word.test(text[right]!)) right++;
+          if (left === right && right < text.length) right++;
+          ends = [[first[0], left], [first[0], right]];
+        }
+        if (host === title) title.focus();
+        else under.focus();
+        if (count > 2 && host === title) chosen.selectAllChildren(title);
+        else if (shift) chosen.extend(ends[1][0], ends[1][1]);
+        else chosen.setBaseAndExtent(ends[0][0], ends[0][1], ends[1][0], ends[1][1]);
+        if (host === title || !chosen.anchorNode || !chosen.focusNode) continue;
+        const { doc } = under.state;
+        const $anchor = doc.resolve(under.posAtDOM(chosen.anchorNode, chosen.anchorOffset));
+        const $head = doc.resolve(under.posAtDOM(chosen.focusNode, chosen.focusOffset));
+        under.dispatch(under.state.tr.setSelection(count > 2 ? TextSelection.create(doc, $anchor.start(), $anchor.end()) : TextSelection.between($anchor, $head)));
         continue;
       }
       const button = titled ? null : field?.closest<HTMLElement>("button, summary, [role='tab']");
@@ -2490,22 +2558,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         continue;
       }
       const event = new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true });
-      if (target.someProp("handleKeyDown", (handler) => handler(target, event))) continue;
-      const step = motion(key);
-      const chosen = window.getSelection();
-      const { selection } = target.state;
-      if (!step || !chosen || !(selection instanceof TextSelection)) continue;
-      if (step.erase && !selection.empty) {
-        target.dispatch(target.state.tr.deleteSelection().scrollIntoView());
-        continue;
-      }
-      chosen.modify(step.erase || key.shiftKey ? "extend" : "move", step.direction, step.granularity);
-      if (!chosen.anchorNode || !chosen.focusNode || !target.dom.contains(chosen.anchorNode) || !target.dom.contains(chosen.focusNode)) {
-        target.focus();
-        continue;
-      }
-      const next = TextSelection.create(target.state.doc, target.posAtDOM(chosen.anchorNode, chosen.anchorOffset), target.posAtDOM(chosen.focusNode, chosen.focusOffset));
-      target.dispatch((step.erase ? target.state.tr.setSelection(next).deleteSelection() : target.state.tr.setSelection(next)).scrollIntoView());
+      if (!target.someProp("handleKeyDown", (handler) => handler(target, event))) travel(target, key);
     }
   };
 
@@ -3461,7 +3514,9 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
   };
 }
 
-type Held = { key: KeyboardEventInit & { key: string } } | { paste: string } | { click: { x: number; y: number } };
+type Spot = { x: number; y: number };
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string } | { cut: string } | { click: { from: Spot; to: Spot; count: number; shift: boolean } };
+let pressed: Spot | null = null;
 let held: Held[] | null = null;
 let onHeld: ((item: Held) => void) | null = null;
 const plainKey = (item: Held) => ("key" in item && item.key.key.length === 1 && !item.key.metaKey && !item.key.ctrlKey && !item.key.altKey ? item.key.key : null);
@@ -3479,6 +3534,25 @@ function motion(key: KeyboardEventInit & { key: string }) {
   return null;
 }
 
+function travel(target: EditorView, key: KeyboardEventInit & { key: string }) {
+  const step = motion(key);
+  const chosen = window.getSelection();
+  const { selection } = target.state;
+  if (!step || !chosen || !(selection instanceof TextSelection)) return false;
+  if (step.erase && !selection.empty) {
+    target.dispatch(target.state.tr.deleteSelection().scrollIntoView());
+    return true;
+  }
+  chosen.modify(step.erase || key.shiftKey ? "extend" : "move", step.direction, step.granularity);
+  if (!chosen.anchorNode || !chosen.focusNode || !target.dom.contains(chosen.anchorNode) || !target.dom.contains(chosen.focusNode)) {
+    target.focus();
+    return true;
+  }
+  const next = TextSelection.create(target.state.doc, target.posAtDOM(chosen.anchorNode, chosen.anchorOffset), target.posAtDOM(chosen.focusNode, chosen.focusOffset));
+  target.dispatch((step.erase ? target.state.tr.setSelection(next).deleteSelection() : target.state.tr.setSelection(next)).scrollIntoView());
+  return true;
+}
+
 function installHold() {
   if (holding) return;
   holding = true;
@@ -3486,6 +3560,7 @@ function installHold() {
     "keydown",
     (event) => {
       if (held === null || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(event.key)) return;
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && ["c", "v", "x"].includes(event.key.toLowerCase())) return event.stopPropagation();
       if (!event.repeat) {
         held.push({ key: { key: event.key, code: event.code, metaKey: event.metaKey, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey } });
         onHeld?.(held.at(-1)!);
@@ -3505,15 +3580,30 @@ function installHold() {
     },
     true,
   );
-  let pressed = false;
-  for (const type of ["mousedown", "click"])
+  document.addEventListener(
+    "cut",
+    (event) => {
+      const text = window.getSelection()?.toString() ?? "";
+      if (held === null || !text) return;
+      event.clipboardData?.setData("text/plain", text);
+      held.push({ cut: text });
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  for (const type of ["mousedown", "mouseup", "click"])
     document.addEventListener(
       type,
       (event) => {
-        if (!event.isTrusted) return;
-        if (type === "mousedown") pressed = held !== null;
-        if (held === null) return;
-        if (type === "click" && pressed && event instanceof MouseEvent && !event.button) held.push({ click: { x: event.clientX, y: event.clientY } });
+        if (!event.isTrusted || !(event instanceof MouseEvent)) return;
+        const at = { x: event.clientX, y: event.clientY };
+        if (type === "mousedown") pressed = held !== null && !event.button ? at : null;
+        if (held === null || (type === "mouseup" && !pressed)) return void (type === "mouseup" && (pressed = null));
+        if (type === "mouseup" && pressed) {
+          held.push({ click: { from: pressed, to: at, count: event.detail, shift: event.shiftKey } });
+          pressed = null;
+        }
         event.preventDefault();
         event.stopPropagation();
       },
