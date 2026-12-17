@@ -3475,6 +3475,7 @@ function createTableAdders(view: EditorView) {
     placeHandles();
   };
   const show = (axis: Axis) => {
+    revive();
     const grid = cell?.closest("table");
     if (!cell || !grid) return;
     close();
@@ -3560,7 +3561,17 @@ function createTableAdders(view: EditorView) {
       if ($from.node(depth).type === N.table) return view.nodeDOM($from.before(depth)) as HTMLElement | null;
     return null;
   };
+  let noted: { table: number; row: number; column: number } | null = null;
+  const revive = () => {
+    const table = noted ? tables()[noted.table] : undefined;
+    if (hovered && !hovered.isConnected) hovered = table ?? null;
+    if (current && !current.isConnected) current = table ?? null;
+    if (cell && !cell.isConnected) cell = (noted && table?.querySelector("table")?.rows[noted.row]?.cells[noted.column]) ?? null;
+    const live = hovered ?? current;
+    if (live) noted = { table: tables().indexOf(live), row: cell ? (cell.parentElement as HTMLTableRowElement).rowIndex : -1, column: cell?.cellIndex ?? -1 };
+  };
   const place = () => {
+    revive();
     placeHandles();
     const wrapper = hovered ?? (view.hasFocus() ? caretTable() : null);
     if (!wrapper?.isConnected) {
@@ -3597,6 +3608,7 @@ function createTableAdders(view: EditorView) {
     else if (inner.left < outer.left) wrapper.scrollLeft -= outer.left - inner.left;
   };
   const add = (axis: "row" | "column") => {
+    revive();
     if (!current) return;
     const table = tableAt(current);
     if (!table) return;
