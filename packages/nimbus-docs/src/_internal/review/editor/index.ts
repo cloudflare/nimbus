@@ -1,5 +1,5 @@
 import type { Node as PMNode, Mark as PMMark, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type SelectionBookmark, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
@@ -253,7 +253,7 @@ function mergeGaps(doc: PMNode): [number, number][] {
 
 const gapPlugin = new Plugin({
   appendTransaction(transactions, _old, state) {
-    if (transactions.some((tr) => tr.getMeta("history$") || tr.getMeta("nbr-sync"))) return null;
+    if (pressing || transactions.some((tr) => tr.getMeta("history$") || tr.getMeta("nbr-sync"))) return null;
     const { from, to } = state.selection;
     const open = mergeGaps(state.doc).filter(([start, end]) => from < start || to > end);
     if (!open.length) return null;
@@ -262,6 +262,25 @@ const gapPlugin = new Plugin({
     return tr;
   },
 });
+
+type Caret = { before?: SelectionBookmark; after?: SelectionBookmark };
+
+function placeCaret(tr: Transaction, bookmark: SelectionBookmark) {
+  try {
+    tr.setSelection(bookmark.resolve(tr.doc));
+  } catch {
+    return;
+  }
+}
+
+const sameSize = (tr: Transaction) =>
+  tr.mapping.maps.every((map) => {
+    let same = true;
+    map.forEach((oldStart, oldEnd, newStart, newEnd) => {
+      if (oldEnd - oldStart !== newEnd - newStart) same = false;
+    });
+    return same;
+  });
 
 const uidKey = new PluginKey("nbr-uid");
 const uidPlugin = new Plugin({
@@ -1212,6 +1231,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   let saving: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const undoCarets = new Map<number, Caret>();
+  const redoCarets = new Map<number, Caret>();
   let rewind: string | true | null = null;
   let redoing = false;
   let lastFailure = "";
@@ -1992,7 +2013,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           return false;
         },
         blur: (_view, event) => {
-          if (event.relatedTarget) closeGaps();
+          if (event.relatedTarget && !pressing) closeGaps();
           schedule(0);
           setTimeout(() => {
             tableBar?.update();
@@ -2003,13 +2024,32 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         },
       },
       dispatchTransaction(tr) {
-        const before = view.state.doc;
-        const state = view.state.apply(tr);
+        const old = view.state;
+        const before = old.doc;
+        const past = tr.getMeta("history$") as { redo: boolean } | undefined;
+        const from = past?.redo ? redoCarets : undoCarets;
+        const depth = past?.redo ? redoDepth(old) : undoDepth(old);
+        const caret = past ? from.get(depth) : undefined;
+        const wanted = past?.redo ? caret?.after : caret?.before;
+        if (wanted) placeCaret(tr, wanted);
+        const state = old.apply(tr);
         view.updateState(state);
+        if (past) {
+          from.delete(depth);
+          if (past.redo) undoCarets.set(undoDepth(state), caret ?? {});
+          else redoCarets.set(redoDepth(state), { ...caret, before: caret?.before ?? state.selection.getBookmark() });
+        } else if (state.doc !== before && tr.getMeta("addToHistory") !== false) {
+          const next = undoDepth(state);
+          if (next === depth && next >= 100) undoCarets.clear();
+          undoCarets.set(next, { after: state.selection.getBookmark() });
+        } else if (tr.docChanged && !sameSize(tr)) {
+          undoCarets.clear();
+          redoCarets.clear();
+        }
         if (state.doc !== before && !tr.getMeta("nbr-sync")) {
-          const undone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === false;
+          const undone = past?.redo === false;
           rewind = undone ? (rewind ?? true) : null;
-          const redone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === true;
+          const redone = past?.redo === true;
           if (redone) bus.redos.pop();
           else if (!undone) bus.redos.length = 0;
           redoing = redone;
@@ -2053,10 +2093,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     timer = setTimeout(() => (view.composing ? schedule(delay) : void flush(true)), delay);
   }
 
-  function closeGaps() {
-    const open = mergeGaps(view.state.doc);
+  function closeGaps(all = true) {
+    const { from, to } = view.state.selection;
+    const open = mergeGaps(view.state.doc).filter(([start, end]) => all || from < start || to > end);
     if (!open.length) return;
-    const { from } = view.state.selection;
     const tr = view.state.tr;
     for (const [start, end] of open.reverse()) {
       tr.delete(start, end);
@@ -2064,6 +2104,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     }
     view.dispatch(tr);
   }
+
+  const settleGaps = () => {
+    if (!view.hasFocus()) return void (document.activeElement !== document.body && closeGaps());
+    const top = () => view.coordsAtPos(view.state.selection.head).top;
+    const was = top();
+    closeGaps(false);
+    window.scrollBy(0, top() - was);
+  };
+  releases.add(settleGaps);
 
   function computeOps(doc: PMNode): Op[] | string {
     const ops: Op[] = [];
@@ -2475,6 +2524,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
     const carry = options.carry?.(view.dom);
     view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
+    undoCarets.clear();
+    redoCarets.clear();
     window.scrollTo({ top: scroll });
     captureBaseline(view.state.doc);
     findInside();
@@ -3090,6 +3141,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         root.removeEventListener("keydown", edgeKey, true);
       }
       clearTimeout(timer);
+      releases.delete(settleGaps);
       bus.members.delete(member);
       for (const [id, owner] of bus.texts) if (owner === view) bus.texts.delete(id);
       fields.close();
@@ -3383,9 +3435,11 @@ function createTableAdders(view: EditorView) {
     }
     const box = target.getBoundingClientRect();
     const rect = wrapper.getBoundingClientRect();
-    handles.column.hidden = open?.axis === "row";
+    const left = Math.max(box.left, rect.left);
+    const right = Math.min(box.right, rect.right);
+    handles.column.hidden = open?.axis === "row" || right <= left;
     handles.row.hidden = open?.axis === "column";
-    Object.assign(handles.column.style, { left: `${box.left + box.width / 2 - 12 + window.scrollX}px`, top: `${rect.top - 6 + window.scrollY}px` });
+    Object.assign(handles.column.style, { left: `${(left + right) / 2 - 12 + window.scrollX}px`, top: `${rect.top - 6 + window.scrollY}px` });
     Object.assign(handles.row.style, { left: `${rect.left - 6 + window.scrollX}px`, top: `${box.top + box.height / 2 - 12 + window.scrollY}px` });
   };
   const caretGrid = () => {
@@ -3429,7 +3483,9 @@ function createTableAdders(view: EditorView) {
     const cells = axis === "row" ? [...grid.rows[index]!.cells] : [...grid.rows].map((line) => line.cells[index]!);
     const first = cells[0]!.getBoundingClientRect();
     const last = cells.at(-1)!.getBoundingClientRect();
-    Object.assign(pick.style, { left: `${first.left + window.scrollX}px`, top: `${first.top + window.scrollY}px`, width: `${last.right - first.left}px`, height: `${last.bottom - first.top}px` });
+    const frame = (grid.closest(".nb-table-scroll") ?? grid).getBoundingClientRect();
+    const start = Math.max(first.left, frame.left);
+    Object.assign(pick.style, { left: `${start + window.scrollX}px`, top: `${first.top + window.scrollY}px`, width: `${Math.min(last.right, frame.right) - start}px`, height: `${last.bottom - first.top}px` });
     const choices: [string, () => void][] =
       axis === "column"
         ? [
@@ -3922,6 +3978,8 @@ type Click = { from: Spot; to: Spot; count: number; shift: boolean };
 type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string; after?: boolean } | { click: Click } | { run: () => void };
 const deferred = new WeakMap<Element, () => (() => void) | null>();
 let pressed: Spot | null = null;
+let pressing = false;
+const releases = new Set<() => void>();
 let onPoint: ((click: Click) => void) | null = null;
 let onEdge: ((key: KeyboardEventInit & { key: string }) => boolean) | null = null;
 let copied: { paste: string; html: string } | null = null;
@@ -3986,6 +4044,14 @@ function travel(target: EditorView, key: KeyboardEventInit & { key: string }, vi
 function installHold() {
   if (holding) return;
   holding = true;
+  const release = () => {
+    if (!pressing) return;
+    pressing = false;
+    setTimeout(() => releases.forEach((settle) => settle()));
+  };
+  document.addEventListener("mousedown", (event) => void (pressing ||= event.isTrusted), true);
+  document.addEventListener("mouseup", release, true);
+  window.addEventListener("blur", release);
   document.addEventListener(
     "keydown",
     (event) => {
