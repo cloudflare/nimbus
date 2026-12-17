@@ -7,17 +7,17 @@
   "scripts": {
     "generate-registry": "tsx scripts/generate-registry.ts",
     "dev": "pnpm run generate-registry && astro dev",
-    "build": "pnpm run generate-registry && astro build",
+    "build": "pnpm run generate-registry && cf build",
     "preview": "astro preview",
     "typecheck": "astro check",
     "test": "node --import tsx --test \"registry/**/*.test.ts\" \"src/data/**/*.test.ts\"",
-    "preview:cf": "wrangler dev",
-    "predeploy": "pnpm --filter nimbus-docs build && astro check && pnpm run build",
-    "deploy": "wrangler deploy",
-    "build:workers": "WWW_NOINDEX=1 pnpm run predeploy && printf '%s\\n' \"${WORKERS_CI_COMMIT_SHA:?}\" > dist/client/_nimbus-preview-sha.txt && printf '\\n/*\\n  X-Robots-Tag: noindex\\n' >> dist/client/_headers"
+    "preview:cf": "astro preview",
+    "predeploy": "pnpm --filter @cloudflare/nimbus-docs build && pnpm run generate-registry && astro check",
+    "deploy": "cf deploy",
+    "build:workers": "WWW_NOINDEX=1 pnpm run predeploy && WWW_NOINDEX=1 pnpm exec cf build && node ../../scripts/worker-preview.mjs"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "~14.4.6",
+    "@astrojs/cloudflare": "15.0.0",
     "@astrojs/markdown-satteri": "^0.4.7",
     "@astrojs/react": "^6.0.6",
     "@astrojs/rss": "^4.0.19",
@@ -28,7 +28,7 @@
     "@iconify-json/ph": "^1.2.2",
     "@modelcontextprotocol/server": "^2.4.0",
     "@resvg/resvg-js": "^2.6.2",
-    "astro": "7.4.8",
+    "astro": "7.5.1",
     "clsx": "^2.1.1",
     "hast-util-from-html": "^2.1.0",
     "hast-util-sanitize": "^5.0.2",
@@ -40,6 +40,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "cf": "1.1.0",
     "@emnapi/runtime": "1.11.3",
     "@astrojs/check": "^0.9.12",
     "@astrojs/mdx": "~8.1.3",

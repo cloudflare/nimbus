@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "oldestSupportedVersion": "0.11.0",
   "appliesTo": {
+    "wrangler": ["cloudflare-cli"],
     "api": [
       "api-auth-details",
       "api-auth-scheme-names",
@@ -29,6 +30,21 @@
     ]
   },
   "entries": [
+    {
+      "id": "cloudflare-cli",
+      "introducedIn": "0.21.0",
+      "mode": "optional",
+      "changeset": "cloudflare-cli",
+      "summary": "Move this site to the Cloudflare CLI",
+      "affected": "Sites deployed with Wrangler. Wrangler remains supported. You can keep your current setup.",
+      "instructions": [
+        "Preview the changes from the site directory with npx cf@1.1.0 migrate --dry-run.",
+        "Static sites keep static output and use the 404-page asset fallback.",
+        "Server sites keep server output, nodejs_compat and request rendering.",
+        "Follow https://nimbus-docs.com/deploy/cloudflare/#move-from-wrangler-to-cf before switching CI."
+      ],
+      "verify": ["Compare the preview with your existing site and run cf deploy --prebuilt --dry-run."]
+    },
     {
       "id": "dependency-runtime-requirements",
       "introducedIn": "0.20.0",

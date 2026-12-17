@@ -1,13 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
-  ADAPTER_RECIPES,
+  CF_CONFIG, cfConfig,
   ASTRO_CONFIG_FILENAMES,
   alignRouteFiles,
   applyAdapterToConfig,
-  buildServerWranglerConfig,
   sanitizeWorkerName,
-  workersCompatibilityDate,
   type AdapterId,
 } from "@cloudflare/nimbus-docs/adapters";
 import { ScaffoldError } from "../scaffold.js";
@@ -16,6 +14,7 @@ import { ScaffoldError } from "../scaffold.js";
 // a fresh `git init` doesn't stage it. Cloudflare's `.wrangler/` is already in
 // the shipped .gitignore, so it needs nothing here.
 const IGNORE_ENTRIES_BY_ADAPTER: Partial<Record<AdapterId, string[]>> = {
+  cloudflare: [".cloudflare/"],
   vercel: [".vercel/"],
   netlify: [".netlify/"],
 };
@@ -31,7 +30,7 @@ const IGNORE_ENTRIES_BY_ADAPTER: Partial<Record<AdapterId, string[]>> = {
  * (`ASTRO_CONFIG_FILENAMES`); `.cjs` is intentionally absent, so the ESM
  * `import` the edit inserts can never be written into a CommonJS config.
  */
-export async function applyAdapter(dir: string, adapter: AdapterId, site: { docs: boolean } = { docs: true }): Promise<void> {
+export async function applyAdapter(dir: string, adapter: AdapterId, site: { docs: boolean; static?: boolean } = { docs: true }): Promise<void> {
   const configPath = ASTRO_CONFIG_FILENAMES.map((f) => join(dir, f)).find(existsSync);
   if (!configPath) {
     throw new ScaffoldError(
@@ -44,7 +43,8 @@ export async function applyAdapter(dir: string, adapter: AdapterId, site: { docs
   // collection only: generated API pages render on request only there, so an
   // API-only site keeps building them.
   const result = applyAdapterToConfig(readFileSync(configPath, "utf-8"), adapter, {
-    requestRendering: adapter === "cloudflare" ? true : site.docs && { collections: ["docs"] },
+    cf: adapter === "cloudflare" ? (site.static ? "static" : "server") : undefined,
+    requestRendering: site.static ? false : adapter === "cloudflare" ? true : site.docs && { collections: ["docs"] },
   });
   if (result.status !== "error" && result.requestRendering === "unresolved") {
     throw new ScaffoldError(
@@ -54,6 +54,7 @@ export async function applyAdapter(dir: string, adapter: AdapterId, site: { docs
   if (result.status === "applied") writeFileSync(configPath, result.source);
   // A fresh template is never pre-wired, but treat idempotent success as success.
   if (result.status !== "error") {
+    if (site.static) return;
     // The route files then say what `rendering` gives them.
     const routes = alignRouteFiles(dir);
     if (routes.skipped || routes.manual.length > 0) {
@@ -66,23 +67,10 @@ export async function applyAdapter(dir: string, adapter: AdapterId, site: { docs
   throw new ScaffoldError(`Could not enable the "${adapter}" adapter: ${result.message}`);
 }
 
-/**
- * Write the user-facing server `wrangler.jsonc` for an adapter that ships one
- * (Cloudflare today), via the same shared emitter and serialization the CLI
- * opt-in uses. Worker name and `compatibility_date` are freshly derived here
- * (from the dir name and the Workers runtime the project will install,
- * `workersCompatibilityDate`), so this file — unlike astro.config —
- * is not guaranteed byte-identical to a later `add adapter-<id>`. No-op for
- * adapters whose platform owns its own deploy config.
- */
-export async function writeServerWrangler(dir: string, adapter: AdapterId): Promise<void> {
-  const recipe = ADAPTER_RECIPES[adapter];
-  if (!recipe.serverWrangler) return;
-  const cfg = buildServerWranglerConfig(recipe, {
-    name: sanitizeWorkerName(basename(dir)),
-    compatibilityDate: await workersCompatibilityDate(dir),
-  })!;
-  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(cfg, null, 2) + "\n");
+export async function writeServerConfig(dir: string, adapter: AdapterId): Promise<void> {
+  if (adapter === "cloudflare") {
+    writeFileSync(join(dir, CF_CONFIG), cfConfig(sanitizeWorkerName(basename(dir)), true));
+  }
 }
 
 /** Append an adapter's platform build-output dir to the project's .gitignore. */

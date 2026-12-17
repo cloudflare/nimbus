@@ -6,20 +6,21 @@
   "description": "Nimbus demo: Sample Co's weather API docs, with a large, versioned API reference.",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
-    "preview": "wrangler dev",
+    "build": "cf build",
+    "preview": "astro preview",
     "check": "astro check",
-    "deploy": "wrangler deploy",
-    "build:workers": "DEMO_NOINDEX=1 pnpm --filter \"@nimbus/demo-weather...\" build && printf '\\n/*\\n  X-Robots-Tag: noindex\\n' >> dist/client/_headers",
+    "deploy": "cf deploy",
+    "build:workers": "DEMO_NOINDEX=1 pnpm --filter \"@nimbus/demo-weather...\" build && node ../../scripts/worker-preview.mjs",
     "generate-spec": "tsx spec/generate.ts",
     "fixture-api:routes": "node fixture-api/build-routes.mjs",
     "fixture-api:test": "node --import tsx --test \"fixture-api/test/**/*.test.ts\"",
     "fixture-api:dev": "wrangler dev --config fixture-api/wrangler.jsonc --port 8787",
     "fixture-api:deploy": "wrangler deploy --config fixture-api/wrangler.jsonc",
-    "screenshots": "node scripts/screenshots.mjs"
+    "screenshots": "node scripts/screenshots.mjs",
+    "predeploy": "pnpm --filter @cloudflare/nimbus-docs build && astro check"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "~14.4.6",
+    "@astrojs/cloudflare": "15.0.0",
     "@astrojs/react": "^6.0.6",
     "@astrojs/rss": "^4.0.19",
     "@cloudflare/nimbus-docs": "workspace:*",
@@ -29,7 +30,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@resvg/resvg-js": "^2.6.2",
     "@scalar/openapi-parser": "0.29.20",
-    "astro": "7.4.8",
+    "astro": "7.5.1",
     "clsx": "^2.1.1",
     "openapi-sampler": "1.7.10",
     "react": "^19.3.1",
@@ -38,6 +39,7 @@
     "tailwind-merge": "^3.7.0"
   },
   "devDependencies": {
+    "cf": "1.1.0",
     "@emnapi/runtime": "1.11.3",
     "@astrojs/check": "^0.9.12",
     "@tailwindcss/vite": "^4.3.5",

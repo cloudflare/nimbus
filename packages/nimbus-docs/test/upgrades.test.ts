@@ -61,6 +61,7 @@ test("only universally skippable entries are optional", () => {
       "branded-share-cards",
       "browser-documentation-search",
       "card-links",
+      "cloudflare-cli",
       "code-group-copy-first",
       "collection-urls-from-routes",
       "connect-mcp",

@@ -37,6 +37,7 @@ function fixture(installedCloudflareVersion: string | null, declared = "~14.3.0"
 
 /** An installed wrangler, so a new wrangler.jsonc's date never reaches the registry. */
 function installWrangler(dir: string): void {
+  writeFileSync(join(dir, "wrangler.jsonc"), "{}");
   mkdirSync(join(dir, "node_modules", "wrangler"), { recursive: true });
   writeFileSync(
     join(dir, "node_modules", "wrangler", "package.json"),

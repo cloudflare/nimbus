@@ -4,10 +4,10 @@
   "compatibility_date": "2026-05-29",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
-  "main": "entry.mjs",
+  "main": ".cloudflare/output/v1/workers/default/bundle/entry.mjs",
   "no_bundle": true,
   "rules": [{ "type": "ESModule", "globs": ["**/*.js", "**/*.mjs"] }],
-  "assets": { "binding": "ASSETS", "directory": "../client", "not_found_handling": "none" },
+  "assets": { "binding": "ASSETS", "directory": ".cloudflare/output/v1/workers/default/assets", "not_found_handling": "none" },
   "images": { "binding": "IMAGES" },
   "previews": {
       "images": { "binding": "IMAGES" }
