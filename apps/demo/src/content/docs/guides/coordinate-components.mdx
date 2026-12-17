@@ -1,0 +1,90 @@
+---
+title: API data in guides
+description: Requests, responses, fields and operations from the API reference, shown in a guide by coordinate.
+---
+
+Each example shows what a writer types, then what the reader sees. Everything in a component comes from the API reference, so it changes when the spec does. See [Show API data in guides](https://nimbus-docs.com/api-reference/guide-components/) to set it up.
+
+## A request and the fields a guide needs
+
+```mdx
+<ApiExample
+  coordinate="api:getDailyForecast"
+  response={["location.name", "units", "days.date", "days.temperature_max", "days.temperature_min", "days.condition.text"]}
+/>
+```
+
+<ApiExample coordinate="api:getDailyForecast" response={["location.name", "units", "days.date", "days.temperature_max", "days.temperature_min", "days.condition.text"]} />
+
+## A request and its whole response
+
+```mdx
+<ApiExample coordinate="api:getDailyForecast" />
+```
+
+<ApiExample coordinate="api:getDailyForecast" />
+
+## A request alone, in one language
+
+Without `samples`, an example shows every language, and the reader's choice carries across the site. With it, only the languages named.
+
+```mdx
+<ApiExample coordinate="api:createSubscription" samples={["curl"]} response={false} />
+```
+
+<ApiExample coordinate="api:createSubscription" samples={["curl"]} response={false} />
+
+## Parameters
+
+```mdx
+<ApiFields coordinate="api:getDailyForecast.query" />
+```
+
+<ApiFields coordinate="api:getDailyForecast.query" />
+
+## Some of a response's fields
+
+```mdx
+<ApiFields
+  coordinate="api:getDailyForecast.response.200.days"
+  fields={["date", "temperature_max", "temperature_min", "precipitation_probability"]}
+/>
+```
+
+<ApiFields coordinate="api:getDailyForecast.response.200.days" fields={["date", "temperature_max", "temperature_min", "precipitation_probability"]} />
+
+## An object's fields
+
+```mdx
+<ApiFields coordinate="api:getDailyForecast.response.200.days.condition" />
+```
+
+<ApiFields coordinate="api:getDailyForecast.response.200.days.condition" />
+
+## A response with several shapes
+
+An alert's fields depend on its `event`. The table groups them by shape, and a named field is picked from every shape that has it.
+
+```mdx
+<ApiFields coordinate="api:getAlert.response.200" fields={["event", "details"]} />
+```
+
+<ApiFields coordinate="api:getAlert.response.200" fields={["event", "details"]} />
+
+## Operations
+
+A link in a sentence stays an `api.ref:` link:
+
+```mdx
+Once your endpoint is up, [send a test event](api.ref:api:sendTestEvent) and watch it arrive.
+```
+
+Once your endpoint is up, [send a test event](api.ref:api:sendTestEvent) and watch it arrive.
+
+A list of operations uses the API pages' rows:
+
+```mdx
+<ApiOperations coordinates={["api:createSubscription", "api:sendTestEvent", "api:listDeliveries", "api:retryDelivery"]} />
+```
+
+<ApiOperations coordinates={["api:createSubscription", "api:sendTestEvent", "api:listDeliveries", "api:retryDelivery"]} />

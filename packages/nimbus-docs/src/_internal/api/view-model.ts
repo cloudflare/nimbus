@@ -407,8 +407,9 @@ function variantView(
   if (inlineFields || facts.kind === "variant") {
     // `seen` is the path of branches above; a repeat stays a label. The preview
     // passes `false` so a named union among these properties stays a label.
-    const fields = boundFields(topLevelFields(view, resolved, false, new Set([...seen, resolved]))).fields;
+    const { fields, truncated, total } = boundFields(topLevelFields(view, resolved, false, new Set([...seen, resolved])));
     if (fields.length > 0) out.fields = fields;
+    if (truncated) out.fieldsTruncated = { total };
   }
   if (v.name) unanchorVariant(out);
   return out;
@@ -604,6 +605,11 @@ function authView(view: ModelView, auth: OperationFacts["auth"]): ApiAuthView[][
       if (headerName) out.headerName = headerName;
       if (scheme?.bearerFormat) out.bearerFormat = scheme.bearerFormat;
       if (scheme?.type === "http" && typeof scheme.scheme === "string") out.httpScheme = scheme.scheme.toLowerCase();
+      if (scheme?.displayName) out.label = scheme.displayName;
+      if (scheme?.description) {
+        out.description = scheme.description;
+        out.descriptionHtml = renderMarkdown(scheme.description);
+      }
       return out;
     }),
   );

@@ -74,6 +74,7 @@ import {
   type MountContext,
 } from "./_internal/collection-mount.js";
 import {
+  componentCoordinates,
   renderEntryAsMarkdown,
   type RenderEntryAsMarkdownOptions,
 } from "./_internal/transform.js";
@@ -207,6 +208,13 @@ async function withPublishedMarkdownHref<T extends { markdownHref?: string }>(pa
   return rest as T;
 }
 
+async function coordinateTargetsOf({ body, filePath }: Parameters<typeof renderEntryAsMarkdown>[0]) {
+  const coordinates = body ? componentCoordinates(body, filePath) : [];
+  if (coordinates.length === 0) return undefined;
+  const { loadComponentTargets } = await import("./_internal/api/coordinate-components.js");
+  return loadComponentTargets(coordinates, runtimeCoordinateSources(undefined));
+}
+
 export async function getEntryMarkdown(
   entry: Parameters<typeof renderEntryAsMarkdown>[0],
   options: Omit<RenderEntryAsMarkdownOptions, "citationIndex"> = {},
@@ -218,6 +226,7 @@ export async function getEntryMarkdown(
   return renderEntryAsMarkdown(entry, {
     ...options,
     citationIndex: await loadCitationIndex(),
+    coordinateTargets: options.coordinateTargets ?? (await coordinateTargetsOf(entry)),
   });
 }
 
@@ -606,7 +615,7 @@ export async function renderIndexedEntryMarkdown(
 ): Promise<string> {
   const apiCollections = await loadApiCollections();
   if (!apiCollections.includes(item.collection)) {
-    return getEntryMarkdown(item.entry);
+    return getEntryMarkdown(item.entry, { base: options?.base });
   }
   const { renderApiPageMarkdown } = await import("./_internal/api/markdown.js");
   const { isPreparedApiPage } = await import("./_internal/api/prepared.js");
@@ -1986,6 +1995,95 @@ export async function getApiRoot(
   return page.kind === "api" ? page : null;
 }
 
+type CoordinateSource = import("./_internal/api/coordinate-components.js").CoordinateSource;
+type CoordinateSources = import("./_internal/api/coordinate-components.js").CoordinateSources;
+type CoordinateTarget = import("./_internal/api/coordinate-components.js").CoordinateTarget;
+type ApiOperationPage = import("./api/index.js").ApiOperationPage;
+
+const requestCoordinateSources = new WeakMap<Request, CoordinateSources>();
+
+function runtimeCoordinateSources(astro: RouteContext | undefined): CoordinateSources {
+  const shared = astro && requestCoordinateSources.get(astro.request);
+  if (shared) return shared;
+  const sources = new Map<string, Promise<CoordinateSource | undefined>>();
+  const read: CoordinateSources = (collection, version) => {
+    const key = `${collection}\0${version ?? ""}`;
+    let source = sources.get(key);
+    if (!source) sources.set(key, (source = coordinateSourceOf(astro, collection, version)));
+    return source;
+  };
+  if (astro) requestCoordinateSources.set(astro.request, read);
+  return read;
+}
+
+async function coordinateSourceOf(
+  astro: RouteContext | undefined,
+  collection: string,
+  version: string | undefined,
+): Promise<CoordinateSource | undefined> {
+  if (!(await loadApiCollections()).includes(collection)) return undefined;
+  const versions = await getApiVersions(collection);
+  const resolved = versions
+    ? (version === undefined ? versions.find((v) => v.isDefault) : versions.find((v) => v.version === version))?.version
+    : version === undefined
+      ? null
+      : undefined;
+  if (resolved === undefined) return undefined;
+  const entries = new Map<string, Awaited<ReturnType<typeof getVisibleEntries>>[number]>();
+  const { hasApiPageAssets, getApiAssetCoordinates } = await import("./_internal/api/page-assets-runtime.js");
+  const coordinates = (await hasApiPageAssets(collection))
+    ? new Set(await getApiAssetCoordinates(collection, resolved, astro?.request))
+    : new Set(
+        (await getVisibleEntries([collection], astro ? pageResolutionContext(astro).projection : undefined)).flatMap((entry) => {
+          const data = entry.data as { coordinate?: string; version?: string };
+          if (data.coordinate === undefined || (data.version ?? null) !== resolved) return [];
+          entries.set(data.coordinate, entry);
+          return [data.coordinate];
+        }),
+      );
+  const operations = new Map<string, Promise<ApiOperationPage | undefined>>();
+  return {
+    coordinates,
+    operation(coordinate) {
+      let operation = operations.get(coordinate);
+      if (!operation) {
+        operation = readApiPage(astro, collection, resolved, coordinate, entries.get(coordinate)).then((page) =>
+          page.kind === "operation" ? page : undefined,
+        );
+        operations.set(coordinate, operation);
+      }
+      return operation;
+    },
+  };
+}
+
+export async function getApiCoordinate(astro: RouteContext, coordinate: string): Promise<CoordinateTarget> {
+  const { resolveComponentCoordinate } = await import("./_internal/api/coordinate-components.js");
+  return resolveComponentCoordinate(coordinate, runtimeCoordinateSources(astro));
+}
+
+export async function highlightedResponse(response: import("./_internal/api/coordinate-components.js").ExampleResponse): Promise<string> {
+  if (response.highlightedHtml) return response.highlightedHtml;
+  const { highlightJson } = await import("./_internal/api/json-highlight.js");
+  return highlightJson(response.source);
+}
+
+export {
+  enumValue,
+  exampleResponse,
+  exampleSamples,
+  fieldHref,
+  fieldList,
+  fieldRows,
+  fieldType,
+  omittedNotes,
+  operationHref,
+  operationOf,
+  optionGroups,
+  sampleLang,
+} from "./_internal/api/coordinate-components.js";
+export type { CoordinateTarget, ExampleResponse, FieldOption, FieldRow } from "./_internal/api/coordinate-components.js";
+
 /**
  * The API sidebar, opened at one API page, for any route: a site's own pages
  * can show the same sidebar as its API pages. `href` is the page's nav `href`:
@@ -2225,34 +2323,11 @@ async function renderApiEntry(
     >;
   }
   const projection = astro ? pageResolutionContext(astro).projection : undefined;
-  const entry =
-    resolvedEntry ??
-    (await getVisibleEntries([collection], projection)).find(
-      (candidate) => {
-        const data = candidate.data as {
-          coordinate?: string;
-          version?: string;
-        };
-        return (
-          data.coordinate === coordinate &&
-          (data.version ?? null) === version
-        );
-      },
-    );
-  if (!entry) {
-    throw new Error(`Missing prepared API entry for "${coordinate}".`);
+  const read = await readPreparedApiEntry(collection, version, coordinate, projection, resolvedEntry);
+  if (read.kind === "projected") {
+    return { ...read.projected, page: await withPublishedMarkdownHref(read.projected.page) };
   }
-  const { isPreparedApiPage } = await import("./_internal/api/prepared.js");
-  const prepared = (entry.data as { prepared?: unknown }).prepared;
-  if (!isPreparedApiPage(prepared)) {
-    if (THIN_API_ENTRIES) {
-      const projected = await projectConfiguredApiPage(collection, version, coordinate);
-      return { ...projected, page: await withPublishedMarkdownHref(projected.page) };
-    }
-    throw new Error(
-      `nimbus-docs: API entry "${entry.id}" is missing prepared page data. Rebuild the content collection.`,
-    );
-  }
+  const { entry, prepared } = read;
   return {
     page: await withPublishedMarkdownHref(prepared.page),
     nav: await preparedEntryNav(entry, prepared.navEntryId, {
@@ -2263,6 +2338,51 @@ async function renderApiEntry(
       overview: prepared.page.kind === "api",
     }),
   };
+}
+
+async function readPreparedApiEntry(
+  collection: string,
+  version: string | null,
+  coordinate: string,
+  projection: ProjectionContext | undefined,
+  resolvedEntry?: Awaited<ReturnType<typeof getVisibleEntry>>,
+) {
+  const entry =
+    resolvedEntry ??
+    (await getVisibleEntries([collection], projection)).find((candidate) => {
+      const data = candidate.data as { coordinate?: string; version?: string };
+      return data.coordinate === coordinate && (data.version ?? null) === version;
+    });
+  if (!entry) {
+    throw new Error(`Missing prepared API entry for "${coordinate}".`);
+  }
+  const { isPreparedApiPage } = await import("./_internal/api/prepared.js");
+  const prepared = (entry.data as { prepared?: unknown }).prepared;
+  if (isPreparedApiPage(prepared)) return { kind: "prepared" as const, entry, prepared };
+  if (THIN_API_ENTRIES) {
+    return { kind: "projected" as const, projected: await projectConfiguredApiPage(collection, version, coordinate) };
+  }
+  throw new Error(
+    `nimbus-docs: API entry "${entry.id}" is missing prepared page data. Rebuild the content collection.`,
+  );
+}
+
+async function readApiPage(
+  astro: RouteContext | undefined,
+  collection: string,
+  version: string | null,
+  coordinate: string,
+  resolvedEntry?: Awaited<ReturnType<typeof getVisibleEntry>>,
+) {
+  const { hasApiPageAssets, getApiAssetPage } = await import("./_internal/api/page-assets-runtime.js");
+  if (await hasApiPageAssets(collection)) {
+    return astro
+      ? (await renderApiEntry(astro, collection, version, coordinate, resolvedEntry)).page
+      : (await getApiAssetPage(collection, version, coordinate)).page;
+  }
+  const projection = astro ? pageResolutionContext(astro).projection : undefined;
+  const read = await readPreparedApiEntry(collection, version, coordinate, projection, resolvedEntry);
+  return withPublishedMarkdownHref(read.kind === "projected" ? read.projected.page : read.prepared.page);
 }
 
 // A prepared entry's navigation: the version's prepared nav (on its nav entry),

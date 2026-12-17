@@ -1,0 +1,86 @@
+openapi: 3.1.0
+info:
+  title: Weather
+  version: "2"
+servers:
+  - url: https://api.example.test/v2
+paths:
+  /forecast:
+    get:
+      operationId: getForecast
+      summary: Get a forecast
+      tags: [Forecasts]
+      x-codeSamples:
+        - lang: python
+          label: "- Python\n\n# Injected"
+          source: print(1)
+      parameters:
+        - name: latitude
+          in: query
+          required: true
+          description: "Latitude | in degrees.\r\n# Not a heading"
+          schema:
+            type: number
+        - name: units
+          in: query
+          deprecated: true
+          schema:
+            type: string
+            enum: [metric, imperial]
+            default: metric
+        - name: mode
+          in: query
+          description: 'Fast\|slow, already escaped.'
+          schema:
+            type: string
+            enum: ["a  b", "a b", "a|b", 'a\|b']
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  location:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                  days:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        date:
+                          type: string
+                        high:
+                          type: number
+              example:
+                location:
+                  name: Oslo
+                days:
+                  - date: "2026-01-14"
+                    high: -1
+  /zones:
+    get:
+      operationId: zones.list
+      summary: List zones
+      tags: [Zones]
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+  /ping:
+    get:
+      operationId: ping
+      summary: Ping
+      deprecated: true
+      tags: [Service]
+      responses:
+        "200":
+          description: OK
