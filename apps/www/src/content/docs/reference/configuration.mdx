@@ -117,7 +117,7 @@ Links you write keep the path you wrote; Nimbus only adds Astro's `base`, so lea
 
 With `trailingSlash: "always"` or `"never"`, the other shape gets a 404 in `astro dev`, and often a redirect or 404 in production. `nimbus/internal-link` doesn't check trailing slashes.
 
-On Cloudflare, a static site with `trailingSlash: "always"` and `build.format: "file"` writes `guides.html` but links `/guides/`, and Cloudflare redirects `/guides/` to `/guides` by default. The build and `nimbus-docs check` warn about it; set `"assets": { "html_handling": "force-trailing-slash" }` in `wrangler.jsonc` to serve `/guides/` directly.
+On Cloudflare, a static site with `trailingSlash: "always"` and `build.format: "file"` writes `guides.html` but links `/guides/`, and Cloudflare redirects `/guides/` to `/guides` by default. The build and `nimbus-docs check` warn about it; set `worker.assets.htmlHandling` to `"force-trailing-slash"` in `cloudflare.config.ts` or use `"assets": { "html_handling": "force-trailing-slash" }` in `wrangler.jsonc` to serve `/guides/` directly.
 
 ## Integration options
 

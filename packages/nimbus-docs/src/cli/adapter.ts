@@ -12,8 +12,10 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { parse as parseJsonc, type ParseError } from "jsonc-parser";
 import { parse as parseYaml } from "yaml";
 
+import { CF_CONFIG, CF_GUIDE, CF_PINS, CF_SCRIPTS, cfConfig, cfNodeError, cloudflareProject } from "../_internal/cloudflare-project.js";
 import { alignRouteFiles } from "../_internal/route-files.js";
 import {
+  CF_ADAPTER,
   ADAPTER_IDS,
   ADAPTER_RECIPES,
   ASTRO_CONFIG_FILENAMES,
@@ -115,6 +117,7 @@ export interface DeclinedBuildScripts {
 }
 
 export type AdapterInstallErrorCode =
+  | "manual-cloudflare-config"
   | "non-astro-project"
   | "monorepo-root"
   | "cjs-config"
@@ -130,6 +133,7 @@ export type AdapterInstallErrorCode =
 export type DepInstaller = (
   deps: string[],
   cwd: string,
+  dev?: boolean,
 ) => Promise<{ ok: boolean; message?: string }>;
 
 export interface AdapterInstallOptions {
@@ -137,7 +141,13 @@ export interface AdapterInstallOptions {
   installDeps: DepInstaller;
 }
 
-export function cloudflareRequestRenderingAgentRecipe(): string {
+export function cloudflareRequestRenderingAgentRecipe(cwd = process.cwd()): string {
+  const project = cloudflareProject(cwd);
+  if (project.warning) return project.warning + "\n";
+  const recipe = project.wrangler ? ADAPTER_RECIPES.cloudflare : CF_ADAPTER;
+  const config = project.wrangler
+    ? "Ensure the project has a server-compatible Wrangler config. Preserve custom Wrangler settings and use nodejs_compat without a static assets directory."
+    : `Use astro@${CF_PINS.astro} and local dev dependency cf@${CF_PINS.cf}. Keep existing session choices or default to session: false. In cloudflare.config.ts preserve the Worker name, date and bindings, add nodejs_compat and set worker.assets.notFoundHandling to "none". Build with cf build and deploy with cf deploy. See ${CF_GUIDE}.`;
   return `# Finish Nimbus Cloudflare request rendering
 
 Work in the current repository. Make the smallest safe change and do not modify unrelated files.
@@ -149,8 +159,8 @@ Ensure the site uses the Cloudflare Astro adapter with server output, and defaul
 ## Steps
 
 1. Inspect the active Astro config in Astro's resolution order: astro.config.mjs, astro.config.js, astro.config.ts, then astro.config.mts.
-2. If Cloudflare server output is not wired yet, install \`${ADAPTER_RECIPES.cloudflare.installSpec}\`, import its default export, set Astro \`output: "server"\`, and set \`adapter: cloudflare({ prerenderEnvironment: "node" })\`. Preserve unrelated config and fail rather than replacing another adapter.
-3. Ensure the project has a server-compatible Wrangler config. Preserve custom Wrangler settings; use \`nodejs_compat\` and do not configure a static assets directory for Nimbus server output.
+2. If Cloudflare server output is not wired yet, install \`${recipe.installSpec}\`, import its default export, set Astro \`output: "server"\`, and set \`adapter: ${recipe.adapterExpression}\`. Preserve unrelated config and fail rather than replacing another adapter.
+3. ${config}
 4. Find the default Nimbus integration imported from \`@cloudflare/nimbus-docs\`, then locate the config object passed as its first argument. Follow local imports if that config lives in another file.
 5. If the object has no \`rendering\` property, add \`rendering: { default: "request" }\`. If it already has a rendering policy, preserve it and report what it does instead of overwriting user intent.
 6. Run \`${invocation("check --fix")}\` so the route files match \`rendering\`: request-rendered routes drop \`export const prerender\` and \`getStaticPaths\`. Apply by hand any edit it prints for a customized route file.
@@ -228,7 +238,9 @@ export async function installAdapter(
   options: AdapterInstallOptions,
 ): Promise<AdapterInstallOutcome> {
   const { cwd } = options;
-  const recipe = ADAPTER_RECIPES[adapter];
+  const project = cloudflareProject(cwd);
+  const cf = adapter === "cloudflare" && !project.wrangler;
+  const recipe = cf ? CF_ADAPTER : ADAPTER_RECIPES[adapter];
   const pkg = readPackageJson(cwd);
   const config = resolveAstroConfig(cwd);
 
@@ -283,6 +295,59 @@ export async function installAdapter(
     };
   }
 
+  const refuse = (message: string, code: AdapterInstallErrorCode = "existing-adapter"): AdapterInstallOutcome => ({
+    status: "error", code, message,
+  });
+  if (adapter === "cloudflare" && project.warning) return refuse(project.warning);
+  const mode = cf ? { cf: "server" as const } : {};
+  const preflight = applyAdapterToConfig(config.source, adapter, mode);
+  if (preflight.status === "error") {
+    return { status: "error", code: preflight.code, message: preflight.message };
+  }
+  const provider = join(cwd, CF_CONFIG);
+  const deps = { ...(pkg?.devDependencies as Record<string, string>), ...(pkg?.dependencies as Record<string, string>) };
+  const scripts = (pkg?.scripts ?? {}) as Record<string, string>;
+  let original: string | undefined;
+  let server: string | undefined;
+  if (cf) {
+    const error = cfNodeError();
+    if (error) return refuse(error);
+    const manual = `Merge the server example manually. Preserve your Worker settings and use nodejs_compat with assets.notFoundHandling "none". ${CF_GUIDE}`;
+    if (project.cf) {
+      if (!lstatSync(provider).isFile()) return refuse(manual, "manual-cloudflare-config");
+      original = readFileSync(provider, "utf8");
+      // Only the exact generated file is ours to replace. Even comments
+      // indicate local changes. Never import a project's config here.
+      const name = /name: "([^"]+)"/.exec(original)?.[1];
+      const date = /compatibilityDate: "([^"]+)"/.exec(original)?.[1];
+      if (!name || !date || !isValidWorkerName(name) || !isValidCompatibilityDate(date)) return refuse(manual, "manual-cloudflare-config");
+      server = cfConfig(name, true, date);
+      if (original !== server && original !== cfConfig(name, false, date)) return refuse(manual, "manual-cloudflare-config");
+      // A failed final Astro write can leave the generated server config
+      // and scripts in place. Only resume an unwired site with that footprint.
+      const resume = original === server && !config.source.includes(recipe.pkg) &&
+        Object.entries(CF_SCRIPTS).every(([key, value]) => scripts[key] === value);
+      if (!resume && (!config.source.includes('adapter: ' + recipe.adapterExpression + ',') ||
+          !config.source.includes('session: false,'))) return refuse(manual, "manual-cloudflare-config");
+    } else {
+      // A declared dependency alone can be the first successful install
+      // of a previous attempt. installMissingDeps validates its major.
+      if (config.source.includes(recipe.pkg) || deps.wrangler ||
+          Object.entries(CF_SCRIPTS).some(([key, value]) =>
+            scripts[key] && scripts[key] !== value && !(key === "build" && scripts[key] === "astro build"))) {
+        return refuse(manual, "manual-cloudflare-config");
+      }
+      server = cfConfig(sanitizeWorkerName(basename(cwd)), true);
+    }
+    const cli = deps.cf && resolveCatalogRange(cwd, "cf", deps.cf);
+    if (deps.cf && (!cli || !isSupportedDeclaredRange(cwd, "cf", cli, "^1.1.0"))) {
+      return refuse(`Install cf@${CF_PINS.cf} as a local dev dependency, then retry adding the Cloudflare adapter. ${CF_GUIDE}`);
+    }
+    const astro = resolveCatalogRange(cwd, "astro", deps.astro ?? "");
+    if (!astro || !isSupportedDeclaredRange(cwd, "astro", astro, "^7.5.0")) {
+      return refuse(`Update Astro to ${CF_PINS.astro} before adding the Cloudflare adapter. ${CF_GUIDE}`);
+    }
+  }
   let priorAdapter: string | undefined;
   try {
     priorAdapter = readNimbusJson(cwd)?.serverOutput?.adapter;
@@ -290,20 +355,17 @@ export async function installAdapter(
   }
   const warnings = detectRedirectConflicts(cwd);
 
-  // Fail-fast: prove the edit is possible on the current config BEFORE we
-  // install anything, so an already-unfixable config (missing marker, foreign
-  // adapter, dirty output) doesn't leave an installed-but-unused package behind.
-  // A mutation *during* install is re-checked against fresh bytes below.
-  const preflight = applyAdapterToConfig(config.source, adapter);
-  if (preflight.status === "error") {
-    return { status: "error", code: preflight.code, message: preflight.message };
-  }
-
   // Deps first, config second: a failed install leaves the config untouched
   // (still byte-identical static), never a `server` config missing its adapter.
   const depResult = await installMissingDeps(recipe, cwd, pkg, options.installDeps);
   if (!depResult.ok) {
     return { status: "error", code: "deps-failed", message: depResult.message! };
+  }
+  if (cf && !deps.cf) {
+    const spec = `cf@${CF_PINS.cf}`;
+    const result = await options.installDeps([spec], cwd, true);
+    if (!result.ok) return { status: "error", code: "deps-failed", message: result.message ?? `Install ${spec} and retry.` };
+    depResult.installed.push(spec);
   }
   warnings.push(
     ...detectIncompatibleAdapterVersions(recipe, cwd),
@@ -338,9 +400,36 @@ export async function installAdapter(
         `regular Astro config and re-run.`,
     };
   }
-  const edit = applyAdapterToConfig(fresh.source, adapter);
+  const edit = applyAdapterToConfig(fresh.source, adapter, mode);
   if (edit.status === "error") {
     return { status: "error", code: edit.code, message: edit.message };
+  }
+
+  try {
+    if (cf && server) {
+      const current = cloudflareProject(cwd);
+      if (current.wrangler || current.cf !== project.cf || fresh.source !== config.source ||
+          (current.cf && (!lstatSync(provider).isFile() || readFileSync(provider, "utf8") !== original))) {
+        return refuse("Cloudflare or Astro configuration changed during installation. Inspect the diff and retry.");
+      }
+      if (!project.cf) {
+        const updated = readPackageJson(cwd);
+        if (!updated || JSON.stringify(updated.scripts ?? {}) !== JSON.stringify(scripts)) {
+          return refuse("Package scripts changed during installation. Inspect the diff and retry.");
+        }
+        updated.scripts = { ...scripts, ...CF_SCRIPTS };
+        writeFileAtomic(join(cwd, "package.json"), JSON.stringify(updated, null, 2) + "\n");
+        const ignore = join(cwd, ".gitignore");
+        const previous = existsSync(ignore) ? readFileSync(ignore, "utf8") : "";
+        if (!previous.split(/\r?\n/).includes(".cloudflare/")) writeFileAtomic(ignore, previous + "\n.cloudflare/\n");
+      }
+      if (original !== server) {
+        writeFileAtomic(provider, server, original === undefined ? { overwrite: false } : { expectedContent: original });
+      }
+    }
+  } catch (err) {
+    return { status: "error", code: "write-failed",
+      message: `Could not finish Cloudflare setup. Inspect package.json, .gitignore and ${provider} before retrying. ${(err as Error).message}` };
   }
 
   if (edit.status === "noop") {
@@ -361,14 +450,14 @@ export async function installAdapter(
   }
 
   try {
-    writeFileAtomic(fresh.path, edit.source);
+    writeFileAtomic(fresh.path, edit.source, { expectedContent: fresh.source });
   } catch (err) {
     return {
       status: "error",
       code: "write-failed",
       message:
         `Installed ${adapter} but couldn't write ${fresh.path}: ` +
-        `${(err as Error).message}. Your site still builds as static; ` +
+        `${(err as Error).message}. Check the provider settings and scripts before retrying. To finish manually, ` +
         `flip \`output\` to "server" and add \`adapter: ${recipe.adapterExpression}\` ` +
         `by hand, or fix the permissions and re-run.`,
     };
@@ -405,6 +494,9 @@ function detectAdapterSwitch(
 ): string[] {
   const wranglerConfigs = findWranglerConfigs(cwd);
   const warnings: string[] = [];
+  if (next !== "cloudflare" && cloudflareProject(cwd).cf) {
+    warnings.push("Review cloudflare.config.ts and the cf scripts before deploying to the new host.");
+  }
   if (prior && prior !== next && ADAPTER_IDS.includes(prior as AdapterId)) {
     const priorRecipe = ADAPTER_RECIPES[prior as AdapterId];
     const staleDeps = [priorRecipe.pkg, ...priorRecipe.extraDeps.map(depName)];

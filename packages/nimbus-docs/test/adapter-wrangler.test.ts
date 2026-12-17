@@ -53,7 +53,7 @@ function project(dir: string, options: { wrangler?: boolean } = {}): void {
   writeFileSync(join(dir, "astro.config.ts"), STARTER_CONFIG);
   writeFileSync(
     join(dir, "package.json"),
-    JSON.stringify({ name: "docs", dependencies: { astro: "^7.0.0" } }),
+    JSON.stringify({ name: "docs", dependencies: { astro: "7.5.1" } }),
   );
   // The installed wrangler a new config's compatibility date comes from, so
   // no test reaches the registry.
@@ -181,31 +181,18 @@ test("isNimbusServerWrangler recognizes only the emitted server shape", () => {
 
 // ---- installAdapter wrangler management ------------------------------------
 
-test("cloudflare with no wrangler.jsonc writes the server config", async () => {
+test("explicit Cloudflare opt-in creates cf settings, independent of hoisted Wrangler", async () => {
   const dir = scratch();
   project(dir);
-  const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
-  assert.equal(res.status, "applied");
-  if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "written");
-  const w = readWrangler(dir);
-  assert.deepEqual(w.compatibility_flags, ["nodejs_compat"]);
-  assert.ok(!("directory" in (w.assets as object)), "no static assets.directory");
-  assert.ok(!("main" in w));
-  // The installed runtime's date, not today's.
-  assert.equal(w.compatibility_date, "2025-01-01");
-});
-
-test("cloudflare dates a new config by the wrangler the install just added", async () => {
-  const dir = scratch();
-  project(dir, { wrangler: false });
-  const installing: DepInstaller = async () => {
-    installWrangler(dir, "1.20250202.1");
+  const installs: string[] = [];
+  const res = await installAdapter("cloudflare", { cwd: dir, installDeps: async (specs) => {
+    installs.push(...specs);
     return { ok: true };
-  };
-  const res = await installAdapter("cloudflare", { cwd: dir, installDeps: installing });
+  } });
   assert.equal(res.status, "applied");
-  assert.equal(readWrangler(dir).compatibility_date, "2025-02-02");
+  assert.deepEqual(installs, ["@astrojs/cloudflare@15.0.0", "cf@1.1.0"]);
+  assert.match(readFileSync(join(dir, "cloudflare.config.ts"), "utf8"), /nodejs_compat/);
+  assert.ok(!existsSync(join(dir, "wrangler.jsonc")));
 });
 
 for (const filename of ["wrangler.json", "wrangler.toml"]) {
@@ -275,16 +262,9 @@ test("cloudflare preserves root configs when worker and env resolution differ", 
 
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
 
-  assert.equal(res.status, "applied");
-  if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "skipped-foreign");
-  assert.equal(res.wrangler?.path, join(dir, "wrangler.jsonc"));
-  assert.equal(readFileSync(join(dir, "wrangler.json"), "utf8"), json);
-  assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), jsonc);
-  assert.equal(readFileSync(join(dir, "wrangler.toml"), "utf8"), toml);
-  const warning = res.warnings.join("\n");
-  assert.match(warning, /worker build resolves wrangler\.jsonc/);
-  assert.match(warning, /environment loading resolves wrangler\.toml/);
+  assert.equal(res.status, "error");
+  assert.equal(readFileSync(join(dir, "astro.config.ts"), "utf8"), STARTER_CONFIG);
+  assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), JSON.stringify(STATIC_WRANGLER, null, 2));
 });
 
 test("ancestor wrangler.json does not block the project build config", async () => {
@@ -350,11 +330,8 @@ test("ancestor-only configs do not block creating the project build config", asy
 
   assert.equal(res.status, "applied");
   if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "written");
-  assert.equal(res.wrangler?.path, join(dir, "wrangler.jsonc"));
-  assert.ok(existsSync(join(dir, "wrangler.jsonc")));
-  const warning = res.warnings.join("\n");
-  assert.match(warning, /Wrangler resolves \.\.\/wrangler\.json outside this project/);
+  assert.ok(existsSync(join(dir, "cloudflare.config.ts")));
+  assert.ok(!existsSync(join(dir, "wrangler.jsonc")));
   assert.equal(readFileSync(join(root, "wrangler.json"), "utf8"), far);
   assert.equal(readFileSync(join(parent, "wrangler.json"), "utf8"), near);
 });
@@ -367,11 +344,9 @@ test("a directory named wrangler.json causes conflicting root config refusal", a
 
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
 
-  assert.equal(res.status, "applied");
-  if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "skipped-foreign");
+  assert.equal(res.status, "error");
+  assert.equal(readFileSync(join(dir, "astro.config.ts"), "utf8"), STARTER_CONFIG);
   assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), JSON.stringify(STATIC_WRANGLER, null, 2));
-  assert.match(res.warnings.join("\n"), /environment loading resolves wrangler\.json/);
 });
 
 test("cloudflare never replaces a symlinked wrangler.jsonc", async () => {
@@ -417,15 +392,9 @@ test("managed wrangler.jsonc is preserved when TOML controls Astro env", async (
 
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
 
-  assert.equal(res.status, "applied");
-  if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "skipped-foreign");
-  assert.equal(
-    readFileSync(join(dir, "wrangler.jsonc"), "utf8"),
-    JSON.stringify(STATIC_WRANGLER, null, 2),
-  );
-  assert.equal(readFileSync(join(dir, "wrangler.toml"), "utf8"), toml);
-  assert.match(res.warnings.join("\n"), /environment loading resolves wrangler\.toml/);
+  assert.equal(res.status, "error");
+  assert.equal(readFileSync(join(dir, "astro.config.ts"), "utf8"), STARTER_CONFIG);
+  assert.equal(readFileSync(join(dir, "wrangler.jsonc"), "utf8"), JSON.stringify(STATIC_WRANGLER, null, 2));
 });
 
 test("cloudflare reports partial success when wrangler.jsonc cannot be written", async () => {
@@ -441,9 +410,10 @@ test("cloudflare reports partial success when wrangler.jsonc cannot be written",
   assert.ok(res.warnings.some((warning) => /only partially configured/.test(warning)));
 });
 
-test("atomic Wrangler creation ignores a predictable temp-path symlink", async () => {
+test("atomic Wrangler update ignores a predictable temp-path symlink", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(STATIC_WRANGLER));
   const victim = join(dir, "victim.txt");
   const before = "keep me\n";
   writeFileSync(victim, before);
@@ -453,7 +423,7 @@ test("atomic Wrangler creation ignores a predictable temp-path symlink", async (
 
   assert.equal(res.status, "applied");
   if (res.status !== "applied") return;
-  assert.equal(res.wrangler?.action, "written");
+  assert.equal(res.wrangler?.action, "rewritten");
   assert.equal(readFileSync(victim, "utf8"), before);
   assert.ok(lstatSync(join(dir, "wrangler.jsonc")).isFile());
 });
@@ -552,6 +522,7 @@ test("cloudflare sanitizes invalid identity values in the printed merge", async 
 test("cloudflare re-run over an already-server wrangler is a silent no-op", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(STATIC_WRANGLER));
   await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
   const after = readFileSync(join(dir, "wrangler.jsonc"), "utf8");
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
@@ -563,16 +534,16 @@ test("cloudflare re-run over an already-server wrangler is a silent no-op", asyn
   );
 });
 
-test("cloudflare no-op config still reports a newly written wrangler", async () => {
+test("an existing adapter without provider config needs manual guidance", async () => {
   const dir = scratch();
   project(dir);
+  writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(STATIC_WRANGLER));
   await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
   rmSync(join(dir, "wrangler.jsonc"));
   const res = await installAdapter("cloudflare", { cwd: dir, installDeps: okInstaller });
-  assert.equal(res.status, "noop");
-  if (res.status !== "noop") return;
-  assert.equal(res.wrangler?.action, "written");
-  assert.ok(existsSync(join(dir, "wrangler.jsonc")));
+  assert.equal(res.status, "error");
+  assert.ok(!existsSync(join(dir, "wrangler.jsonc")));
+  assert.ok(!existsSync(join(dir, "cloudflare.config.ts")));
 });
 
 test("non-cloudflare adapters never touch wrangler.jsonc", async () => {

@@ -1,3 +1,4 @@
+import { cloudflareProject } from "./cloudflare-project.js";
 import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
@@ -41,7 +42,7 @@ interface UpgradeManifest {
   schemaVersion: 1;
   oldestSupportedVersion: string;
   /** Entry ids that can only matter to sites using a feature; other sites skip them. */
-  appliesTo?: { api?: string[] };
+  appliesTo?: { wrangler?: string[]; api?: string[] };
   entries: UpgradeEntry[];
 }
 
@@ -54,6 +55,7 @@ export function runningNimbusVersion(): string {
 /** What a site uses, for skipping upgrade entries that can't apply to it. */
 export interface SiteScope {
   api: boolean;
+  wrangler?: boolean;
 }
 
 // Imports that can't carry a site's API: Astro, Zod and Nimbus itself.
@@ -65,11 +67,13 @@ const NON_API_IMPORT = /^(?:astro(?::|\/|$)|@astrojs\/|zod$|@cloudflare\/nimbus-
  * unclear shows every review.
  */
 export function siteScope(projectRoot: string, srcDirOverride?: string): SiteScope {
+  const { wrangler, warning } = cloudflareProject(projectRoot);
+  const provider = wrangler && !warning ? { wrangler: true } : {};
   // An API can be configured without any content collection (`bundle: false`),
   // so an `api` key in the Astro config also keeps API reviews.
-  if (configDeclaresApi(projectRoot)) return { api: true };
+  if (configDeclaresApi(projectRoot)) return { ...provider, api: true };
   const { srcDir } = resolveMigrationSrcDir(projectRoot, srcDirOverride);
-  if (!srcDir) return { api: true };
+  if (!srcDir) return { ...provider, api: true };
   for (const name of ["content.config.ts", "content.config.mts", "content.config.js", "content.config.mjs"]) {
     const file = path.join(srcDir, name);
     if (!fs.existsSync(file)) continue;
@@ -77,9 +81,9 @@ export function siteScope(projectRoot: string, srcDirOverride?: string): SiteSco
     const usesApiCollection = (node: ts.Node) =>
       (ts.isIdentifier(node) && node.text === "apiCollection") ||
       (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === "apiCollection");
-    return { api: moduleMayDeclareApi(file, new ModuleScan(projectRoot, usesApiCollection)) };
+    return { ...provider, api: moduleMayDeclareApi(file, new ModuleScan(projectRoot, usesApiCollection)) };
   }
-  return { api: true };
+  return { ...provider, api: true };
 }
 
 /**
@@ -292,6 +296,7 @@ export function selectUpgradeEntries(fromVersion: string, targetVersion: string,
     : fromVersion;
   return UPGRADE_MANIFEST.entries
     .filter((entry) => gt(entry.introducedIn, fromBoundary) && lte(entry.introducedIn, withoutPrerelease(targetVersion)))
+    .filter((entry) => !scope || scope.wrangler || !UPGRADE_MANIFEST.appliesTo?.wrangler?.includes(entry.id))
     .filter((entry) => !scope || scope.api || !UPGRADE_MANIFEST.appliesTo?.api?.includes(entry.id))
     .sort((a, b) => compare(a.introducedIn, b.introducedIn) || a.id.localeCompare(b.id));
 }

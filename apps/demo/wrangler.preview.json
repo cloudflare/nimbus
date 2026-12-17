@@ -5,10 +5,10 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "routes": [{ "pattern": "demo.nimbus-docs.com", "custom_domain": true, "previews_enabled": true }],
   "preview_urls": false,
-  "main": "entry.mjs",
+  "main": ".cloudflare/output/v1/workers/default/bundle/entry.mjs",
   "no_bundle": true,
   "rules": [{ "type": "ESModule", "globs": ["**/*.js", "**/*.mjs"] }],
-  "assets": { "binding": "ASSETS", "directory": "../client" },
+  "assets": { "binding": "ASSETS", "directory": ".cloudflare/output/v1/workers/default/assets" },
   "images": { "binding": "IMAGES" },
   "previews": {
     "images": { "binding": "IMAGES" }

@@ -67,6 +67,7 @@ import {
   type MountWarning,
   type UnreadRoute,
 } from "./_internal/collection-routes.js";
+import { cloudflareProject } from "./_internal/cloudflare-project.js";
 import { cloudflareRequestSignalWarning, cloudflareTrailingSlashWarning } from "./_internal/cloudflare-trailing-slash.js";
 import { copyMarkdownImages } from "./_internal/markdown-images-copy.js";
 import { setMarkdownImageSlicePrefix } from "./_internal/markdown-images.js";
@@ -1283,7 +1284,14 @@ export function nimbus(
         const projectRoot = fileURLToPath(astroConfig.root);
         // Collection URLs come from route files; resolved first, since every
         // URL built below depends on them.
-        if (command === "dev") addWatchFile(collectionRoutesSentinel(projectRoot));
+        if (command === "dev") {
+          // Start watching an existing file. A first write into a newly
+          // created directory can be missed during Vite's initial scan.
+          const sentinel = collectionRoutesSentinel(projectRoot);
+          fs.mkdirSync(path.dirname(sentinel), { recursive: true });
+          if (!fs.existsSync(sentinel)) fs.writeFileSync(sentinel, "", { flag: "wx" });
+          addWatchFile(sentinel);
+        }
         const routeScan = findCollectionRoutes(srcDir, projectRoot);
         unreadRoutesForBuild = routeScan.unread;
         const mountDecision = decideMounts(routeScan.found);
@@ -1732,7 +1740,7 @@ export function nimbus(
               warn: (message) => {
                 if (
                   adapterNameForBuild === "@astrojs/cloudflare" ||
-                  ["wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
+                  ["cloudflare.config.ts", "wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
                     fs.existsSync(path.join(projectRoot, file)),
                   )
                 )
@@ -3087,7 +3095,7 @@ export function nimbus(
           await import("./_internal/markdown-processor-decorator.js");
         const { markdownSourcePlugin } =
           await import("./_internal/markdown-source-vite-plugin.js");
-        const { devContentStorePlugin } =
+        const { devContentStorePlugin, devContentImportsPlugin } =
           await import("./_internal/dev-content-store.js");
         const authoredLinkBase = astroConfig.base || "/";
         // One authored-source pipeline for `.md` (processor) and `.mdx` (Vite):
@@ -3247,6 +3255,7 @@ export function nimbus(
                     );
                 },
               },
+              ...(command === "dev" ? [devContentImportsPlugin(projectRoot)] : []),
               ...(command === "dev" &&
               (astroConfig.experimental?.collectionStorage ?? "single-file") === "single-file"
                 ? [devContentStorePlugin(path.join(projectRoot, ".astro", "data-store.json"))]
@@ -3282,9 +3291,9 @@ export function nimbus(
               }) as import("./_internal/virtual-config.js").VitePluginLike,
               {
                 name: "nimbus-docs:page-assets-staging",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   // A slice stages only the families and nav lists of the
                   // API collections it holds: the others were prepared for
                   // citations at config:setup, but their collections are
@@ -3334,9 +3343,9 @@ export function nimbus(
               {
                 name: "nimbus-docs:agent-endpoint-assets",
                 enforce: "pre",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   if (!outputOptions.dir) return;
                   const outputRoot = path.resolve(
                     projectRoot,
@@ -3492,6 +3501,8 @@ export function nimbus(
         logger,
       }) => {
         if (building) {
+          const { warning } = cloudflareProject(projectRootForBuild);
+          if (warning) logger?.warn(warning);
           const trailingSlashWarning = cloudflareTrailingSlashWarning(projectRootForBuild, {
             output: buildOutput,
             trailingSlash: astroConfig.trailingSlash,
@@ -3547,7 +3558,9 @@ export function nimbus(
             throw new Error(`nimbus-docs: ${message}`);
           }
           if (baseline.fromVersion) {
+            const project = cloudflareProject(migrationRoot);
             const reviews = selectUpgradeEntries(baseline.fromVersion, baseline.targetVersion, {
+              wrangler: project.wrangler && !project.warning,
               api: (config.api?.length ?? 0) > 0,
             });
             const requiredReviews = reviews.filter((entry) => entry.mode !== "optional");

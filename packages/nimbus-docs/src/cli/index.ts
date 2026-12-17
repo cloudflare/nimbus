@@ -29,6 +29,7 @@ import { join, relative } from "node:path";
 import mri from "mri";
 import * as p from "@clack/prompts";
 
+import { CF_PINS } from "../_internal/cloudflare-project.js";
 import { ADAPTER_IDS, type AdapterId } from "../_internal/adapters.js";
 import { DEFAULT_RENDERING_NOTE } from "../_internal/route-modes.js";
 import {
@@ -726,9 +727,10 @@ async function runAdapterInstall(
   const spinner = progress();
   const outcome = await installAdapter(adapter, {
     cwd,
-    installDeps: async (deps, at) => {
+    installDeps: async (deps, at, dev) => {
       const pm = detectPackageManager(at);
-      const { bin, args } = pmAddCommand(pm, deps);
+      const { bin, args } = pmAddCommand(pm, deps, { exact: dev || deps.includes(`@astrojs/cloudflare@${CF_PINS.adapter}`) });
+      if (dev) args.push("-D");
       const display = `${bin} ${args.map(quoteForDisplay).join(" ")}`;
       spinner.start(display);
       try {
@@ -785,6 +787,7 @@ async function runAdapterInstall(
 
 /** Refusals a coding agent can finish with the recipe; the rest stay errors. */
 const AGENT_FINISHES = new Set<AdapterInstallErrorCode>([
+  "manual-cloudflare-config",
   "missing-marker",
   "no-output",
   "dirty-output",

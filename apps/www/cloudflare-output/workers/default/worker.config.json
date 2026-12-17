@@ -1,0 +1,43 @@
+{
+  "name": "nimbus-docs",
+  "compatibilityDate": "2026-05-29",
+  "compatibilityFlags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "notFoundHandling": "none"
+  },
+  "observability": {
+    "enabled": false,
+    "headSamplingRate": 1,
+    "logs": {
+      "enabled": true,
+      "headSamplingRate": 1,
+      "invocationLogs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": false,
+      "headSamplingRate": 1,
+      "persist": true
+    }
+  },
+  "previewUrls": false,
+  "env": {
+    "IMAGES": {
+      "type": "images"
+    },
+    "ASSETS": {
+      "type": "assets"
+    }
+  },
+  "manifest": {
+    "type": "partial",
+    "mainModule": "entry.mjs",
+    "modules": {
+      "_astro/onig.Du5pRr7Y.wasm": {
+        "type": "wasm"
+      }
+    }
+  }
+}

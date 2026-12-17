@@ -27,7 +27,7 @@ export function detectDeploySignals(projectRoot: string): DeploySignals {
   const has = (name: string) => fs.existsSync(path.join(projectRoot, name));
   return {
     cloudflare:
-      has("wrangler.jsonc") || has("wrangler.json") || has("wrangler.toml"),
+      has("cloudflare.config.ts") || has("wrangler.jsonc") || has("wrangler.json") || has("wrangler.toml"),
     netlify: has("netlify.toml"),
   };
 }

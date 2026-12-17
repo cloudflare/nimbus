@@ -7,6 +7,8 @@ sidebar:
   label: Partial builds
 ---
 
+The multi-Worker examples below use Wrangler. For a single site, follow [Deploy to Cloudflare](/deploy/cloudflare).
+
 A site with several products or a large API reference rebuilds everything for every change. A partial build takes one collection, or a set, and builds only that: its pages, its agent files, its search index. Each slice is a static site of its own; your host routes each slice's path prefix to it, so visitors see one hostname.
 
 The unit is a collection: a product's guides, an API reference, or any part you keep separate. Set the collections up first as you would without slices, as a [new collection](/writing/collections) or an [API reference](/api-reference/openapi/setup).
