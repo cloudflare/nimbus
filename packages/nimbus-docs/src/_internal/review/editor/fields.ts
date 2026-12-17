@@ -91,6 +91,28 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     fields = [];
   }
 
+  const beside = (event: MouseEvent) => {
+    const target = event.target;
+    if (event.button || event.shiftKey || !(target instanceof HTMLElement) || target.isContentEditable || target.closest("a, button, summary, input, textarea, select, [role='tab']")) return;
+    const onLine = fields.filter(({ element }) => {
+      const box = element.getBoundingClientRect();
+      const near = element.parentElement === target || element.parentElement?.parentElement === target;
+      return near && element.isContentEditable && event.clientY >= box.top && event.clientY <= box.bottom;
+    });
+    if (onLine.length !== 1) return;
+    const { element } = onLine[0]!;
+    const box = element.getBoundingClientRect();
+    const caret = document.caretRangeFromPoint(Math.min(Math.max(event.clientX, box.left + 1), box.right - 1), event.clientY);
+    const selection = window.getSelection();
+    event.preventDefault();
+    element.focus();
+    if (caret && element.contains(caret.startContainer)) return selection?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.startContainer, caret.startOffset);
+    selection?.selectAllChildren(element);
+    if (event.clientX < box.left) selection?.collapseToStart();
+    else selection?.collapseToEnd();
+  };
+  if (!region) document.addEventListener("mousedown", beside, true);
+
   async function fetchEntries(ids: number[] = files()): Promise<PropEntry[] | null> {
     const wanted = [...new Set(ids)];
     if (region || !wanted.length) return null;
@@ -395,6 +417,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     detach,
     close: () => {
       closed = true;
+      document.removeEventListener("mousedown", beside, true);
       for (const field of fields) if (!flatText(field.element.textContent)) field.element.textContent = field.entry.value;
       detach();
     },
