@@ -22,10 +22,11 @@ Nothing reaches `astro build` or `astro preview`, and Nimbus never commits or st
 - **Components.** The same menu inserts the Nimbus components your site registers in `src/components.ts`: callouts, steps, cards, tabs and install commands. Inside a step, card or tab, choose **New step**, **New card** or **New tab**, or press <kbd>Enter</kbd> on an empty line at its end. The new one starts with its title selected.
 - **Removing components.** Inside a step, card or tab, choose **Delete step**, **Delete card** or **Delete tab**, or clear its title and press <kbd>Backspace</kbd>. **Delete block** removes the whole component. You can also press <kbd>Backspace</kbd> on the line after a component to select it, then <kbd>Backspace</kbd> again. <kbd>⌘</kbd> <kbd>Z</kbd> brings it back.
 - **Titles and labels.** Click the page title, a step, card or callout title, or a tab label to rename it. <kbd>Enter</kbd> or <kbd>Tab</kbd> in a title moves to the text below it. The sidebar and table of contents follow.
-- **Tables.** Hover a table for a **+** below it to add a row and one beside it to add a column.
-- **Undo.** <kbd>⌘</kbd> <kbd>Z</kbd> takes back your last change: typed text, a renamed title or label, or a component you added or removed.
+- **Moving and removing blocks.** Hover a block for a grip beside it. Drag the grip to move the block, or press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>↑</kbd> or <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>↓</kbd> with the cursor in it. Click the grip to select the block, then press <kbd>Backspace</kbd> or click the bin to remove it.
+- **Tables.** Hover a table for a **+** below it to add a row and one beside it to add a column. Hover a cell for a handle on its column and its row, and click one to insert or delete there.
+- **Undo and redo.** <kbd>⌘</kbd> <kbd>Z</kbd> takes back your last change: typed text, a renamed title or label, a block you moved, or a component you added or removed. <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Z</kbd> puts it back.
 
-Components can't be moved in review mode. Text a component computes, such as an install command, stays as it is.
+Single steps, cards and tabs can't be reordered in review mode. Text a component computes, such as an install command, stays as it is.
 
 ## What gets written
 
