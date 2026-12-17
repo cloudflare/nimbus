@@ -153,6 +153,8 @@ html[data-nbr-dragging], html[data-nbr-dragging] * { cursor: grabbing !important
 .nbr-toolbar2[hidden], .nbr-toolbar2 [hidden], .nbr-menu2[hidden] { display: none; }
 [data-nbr-gone] { display: none !important; }
 html[data-nbr-still] *, html[data-nbr-still] *::before, html[data-nbr-still] *::after { transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .nbr-pm .ProseMirror-gapcursor:after { animation: none; } .nbr-table-add { transition: none; } }
+.nbr-live { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 [data-nbr-preview="typed"] > span { box-shadow: 1px 0 currentColor; }
 .nbr-menu2 { flex-direction: column; min-width: 220px; max-height: 320px; overflow: auto; }
 .nbr-menu2 button[aria-selected="true"] { background: var(--nb-muted, #f2f2f2); }
@@ -1973,7 +1975,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       domParser: loaded.parser,
       clipboardParser: clipboardParser,
       transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
-      attributes: { class: "nbr-pm", spellcheck: "false" },
+      attributes: { class: "nbr-pm", spellcheck: "false", ...(options.region ? {} : { role: "textbox", "aria-multiline": "true", "aria-label": "Page content" }) },
       handleKeyDown: (_view, event) => menu.key(view, event),
       handleKeyPress: (pressView, event) => {
         const { $from, $to, empty } = pressView.state.selection;
@@ -3149,6 +3151,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       tableBar?.destroy();
       grip?.destroy();
       menu.destroy();
+      if (!options.region) live?.remove();
       view.destroy();
     },
     flush: async () => {
@@ -3450,6 +3453,7 @@ function createTableAdders(view: EditorView) {
   const close = () => {
     if (!open) return;
     handles[open.axis].setAttribute("aria-expanded", "false");
+    announce("");
     open = null;
     pick.hidden = menu.hidden = true;
     menu.replaceChildren();
@@ -3520,6 +3524,7 @@ function createTableAdders(view: EditorView) {
     const top = below + size.height > page.clientHeight - 8 ? Math.max(8, (axis === "column" ? at.top - 4 : at.bottom) - size.height) : below;
     Object.assign(menu.style, { left: `${left + window.scrollX}px`, top: `${top + window.scrollY}px` });
     handles[axis].setAttribute("aria-expanded", "true");
+    menu.setAttribute("aria-label", handles[axis].getAttribute("aria-label")!);
     document.addEventListener("keydown", onMenuKey, true);
     document.addEventListener("mousedown", onOutside, true);
   };
@@ -3536,7 +3541,9 @@ function createTableAdders(view: EditorView) {
     event.stopPropagation();
     if (event.key === "Escape") return close();
     if (event.key === "Enter") return items[active]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-    items.forEach((item, at) => item.setAttribute("aria-selected", String(at === (active + step + items.length + (active < 0 && step < 0 ? 1 : 0)) % items.length)));
+    const next = (active + step + items.length + (active < 0 && step < 0 ? 1 : 0)) % items.length;
+    items.forEach((item, at) => item.setAttribute("aria-selected", String(at === next)));
+    announce(items[next]!.textContent);
   };
   for (const axis of ["row", "column"] as const) {
     handles[axis].addEventListener("mousedown", (event) => {
@@ -3992,6 +3999,17 @@ const deferred = new WeakMap<Element, () => (() => void) | null>();
 let pressed: Spot | null = null;
 let pressing = false;
 const releases = new Set<() => void>();
+let live: HTMLElement | null = null;
+
+function announce(text: string) {
+  if (!live?.isConnected) {
+    live = document.createElement("div");
+    live.className = "nbr-live";
+    live.setAttribute("role", "status");
+    document.body.append(live);
+  }
+  if (live.textContent !== text) live.textContent = text;
+}
 let onPoint: ((click: Click) => void) | null = null;
 let onEdge: ((key: KeyboardEventInit & { key: string }) => boolean) | null = null;
 let copied: { paste: string; html: string } | null = null;
@@ -4144,6 +4162,7 @@ function createMenu(onBlocked: (message: string) => void) {
   const element = document.createElement("div");
   element.className = "nbr-menu2";
   element.setAttribute("role", "listbox");
+  element.setAttribute("aria-label", "Blocks");
   element.hidden = true;
   document.body.append(element);
 
@@ -4275,9 +4294,11 @@ function createMenu(onBlocked: (message: string) => void) {
     const above = selected.offsetTop;
     const below = above + selected.offsetHeight - element.clientHeight;
     element.scrollTop = Math.max(below, Math.min(above, scrolled));
+    announce(open.visible[open.index]!.label);
   };
 
   const close = () => {
+    if (open) announce("");
     open = null;
     element.hidden = true;
   };

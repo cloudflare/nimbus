@@ -149,6 +149,7 @@ export function reviewClient(
   pill.setAttribute("role", "button");
   pill.tabIndex = 0;
   pill.setAttribute("aria-pressed", "false");
+  pill.setAttribute("aria-label", "Review");
   const dot = document.createElement("span");
   dot.className = "nbr-dot";
   const label = document.createElement("span");
@@ -160,7 +161,7 @@ export function reviewClient(
     pill.append(shortcut);
   }
 
-  const OWN_UI = ".nbr-pill, .nbr-toast, .nbr-toolbar2, .nbr-menu2, .nbr-table-add, .nbr-table-handle, .nbr-table-pick, .nbr-grip, .nbr-drop, .nbr-ghost, astro-dev-toolbar";
+  const OWN_UI = ".nbr-pill, .nbr-toast, .nbr-live, .nbr-toolbar2, .nbr-menu2, .nbr-table-add, .nbr-table-handle, .nbr-table-pick, .nbr-grip, .nbr-drop, .nbr-ghost, astro-dev-toolbar";
   const flat = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
   const signature = (element: Element) =>
     [
@@ -413,6 +414,7 @@ export function reviewClient(
     pill.classList.toggle("nbr-on", on);
     pill.setAttribute("aria-pressed", String(on));
     label.textContent = on ? "Reviewing" : "Review";
+    pill.setAttribute("aria-label", label.textContent);
   };
 
   const leave = async () => {
