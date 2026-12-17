@@ -160,7 +160,7 @@ export function reviewClient(
     pill.append(shortcut);
   }
 
-  const OWN_UI = ".nbr-pill, .nbr-toast, .nbr-toolbar2, .nbr-menu2, .nbr-table-add, .nbr-grip, .nbr-drop, .nbr-ghost, astro-dev-toolbar";
+  const OWN_UI = ".nbr-pill, .nbr-toast, .nbr-toolbar2, .nbr-menu2, .nbr-table-add, .nbr-table-handle, .nbr-table-pick, .nbr-grip, .nbr-drop, .nbr-ghost, astro-dev-toolbar";
   const flat = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
   const signature = (element: Element) =>
     [
