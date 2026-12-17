@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { applyOps, type ApplyOp } from "../src/_internal/review/apply.ts";
 import { parseLike, type MdastNode } from "../src/_internal/review/lookup.ts";
 import { propsFor, writeProp } from "../src/_internal/review/props.ts";
 import { configureReview, recordCompile, reviewableFile, reviewState, type ReviewFile } from "../src/_internal/review/state.ts";
 import { insertComponent, insertItem, moveBlock, removeComponent } from "../src/_internal/review/structure.ts";
-import { joinJournal, journal, scriptValue } from "../src/_internal/review/server.ts";
+import { joinJournal, journal, readBody, scriptValue } from "../src/_internal/review/server.ts";
 import { parseReviewShortcut } from "../src/_internal/review/shortcut.ts";
 import { validateNimbusConfig } from "../src/_internal/validate.ts";
 
@@ -538,5 +540,20 @@ describe("review config", () => {
     assert.deepEqual(parseReviewShortcut("Mod+Shift+E"), { mod: true, meta: false, ctrl: false, alt: false, shift: true, code: "KeyE", key: "E" });
     assert.deepEqual(parseReviewShortcut("option + cmd + 1"), { mod: false, meta: true, ctrl: false, alt: true, shift: false, code: "Digit1", key: "1" });
     assert.equal(typeof parseReviewShortcut("Ctrl+Ctrl+E"), "string");
+  });
+
+  it("reads a request body whose characters span chunks, and stops at the size limit", async () => {
+    const bytes = Buffer.from(JSON.stringify({ value: "naïve — 日本" }));
+    const split = bytes.indexOf(Buffer.from("日")) + 1;
+    const request = new PassThrough();
+    const read = readBody(request as unknown as IncomingMessage);
+    request.write(bytes.subarray(0, split));
+    request.end(bytes.subarray(split));
+    assert.deepEqual(await read, { value: "naïve — 日本" });
+
+    const large = new PassThrough();
+    const refused = assert.rejects(readBody(large as unknown as IncomingMessage), /too large/);
+    large.end(Buffer.alloc(2_000_001, "a"));
+    await refused;
   });
 });

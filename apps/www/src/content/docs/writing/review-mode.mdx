@@ -32,7 +32,9 @@ Single steps, cards and tabs can't be reordered in review mode. Text a component
 
 Only the characters you changed. A save keeps the file's own style: its list markers, emphasis, heading style, table padding and line endings.
 
-Each save is checked before it's written. Nimbus re-reads the result and writes it only if the page comes out as you edited it. If the file changed on disk since the page loaded, or the edit can't be written as Markdown, nothing is written and the page shows the file as it is.
+Each save is checked before it's written. Nimbus re-reads the result and writes it only if the page comes out as you edited it.
+
+If the file changed on disk somewhere you didn't edit, both changes are kept. If it changed where you were editing, your edit isn't saved and the page shows the file as it is. Any part of an edit that can't be written as Markdown is undone, and the rest is saved.
 
 ## Change the shortcut
 

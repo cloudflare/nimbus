@@ -207,11 +207,18 @@ export function reviewClient(
   };
   const remountComponents = () => document.dispatchEvent(new Event("nimbus:remount"));
 
+  const fragment = (hash: string) => {
+    try {
+      return decodeURIComponent(hash);
+    } catch {
+      return hash;
+    }
+  };
   const rebindHeadingLinks = (editorRoot: Element) => {
     const ids = new Set([...editorRoot.querySelectorAll("h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]")].map((heading) => heading.id));
     const regions = new Set<Element>();
     for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
-      if (editorRoot.contains(link) || link.closest(OWN_UI) || !ids.has(decodeURIComponent(link.hash.slice(1)))) continue;
+      if (editorRoot.contains(link) || link.closest(OWN_UI) || !ids.has(fragment(link.hash.slice(1)))) continue;
       let region: Element = link;
       while (region.parentElement && !region.parentElement.contains(editorRoot) && region.parentElement !== document.body) region = region.parentElement;
       regions.add(region);

@@ -406,7 +406,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     for (const member of bus.members) member.shift(entry.file, [moved]);
     field.entry = { ...entry, value, raw: String(result.raw), start: Number(result.start), end: Number(result.end) };
     field.expected = String(result.raw);
-    if (entry.kind === "frontmatter" && entry.name === "title") document.title = document.title.replace(entry.value, value);
+    if (entry.kind === "frontmatter" && entry.name === "title") document.title = document.title.replace(entry.value, () => value);
     onSaved?.();
   }
 

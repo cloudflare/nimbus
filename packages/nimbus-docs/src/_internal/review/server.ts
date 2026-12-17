@@ -136,14 +136,21 @@ function loopback(server: DevServer): boolean {
   return !host || host === "127.0.0.1" || host === "::1" || host === "::ffff:127.0.0.1" || host === "localhost";
 }
 
-function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+export function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let data = "";
-    req.on("data", (chunk) => {
+    let full = false;
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => {
+      if (full) return;
       data += chunk;
-      if (data.length > 2_000_000) reject(new Error("too large"));
+      if (data.length <= 2_000_000) return;
+      full = true;
+      data = "";
+      reject(new Error("too large"));
     });
     req.on("end", () => {
+      if (full) return;
       try {
         resolve(JSON.parse(data || "{}"));
       } catch (error) {
@@ -184,6 +191,10 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
   server.middlewares.use((req, res, next) => {
     if (!req.url?.startsWith("/_nimbus/review/")) return next();
     const action = req.url.slice("/_nimbus/review/".length).split("?")[0]!;
+    if (req.method !== "POST") return send(res, 405, { status: "method" });
+    if (!loopback(server)) return send(res, 403, { status: "network" });
+    const origin = req.headers.origin;
+    if (!origin || !req.headers.host || URL.parse(origin)?.host !== req.headers.host) return send(res, 403, { status: "origin" });
     const body = readBody(req);
     body.catch(() => {});
     const run = () =>
@@ -196,11 +207,6 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
 
   async function handle(req: IncomingMessage, res: ServerResponse, pending: Promise<Record<string, unknown>>) {
     if (!req.url) return send(res, 404, { status: "unknown" });
-    if (req.method !== "POST") return send(res, 405, { status: "method" });
-    if (!loopback(server)) return send(res, 403, { status: "network" });
-    const host = req.headers.host;
-    const origin = req.headers.origin;
-    if (!origin || !host || URL.parse(origin)?.host !== host) return send(res, 403, { status: "origin" });
     let body: Record<string, unknown>;
     try {
       body = await pending;
