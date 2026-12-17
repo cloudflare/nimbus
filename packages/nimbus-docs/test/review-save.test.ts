@@ -208,6 +208,16 @@ describe("review saves", () => {
     assert.match((grown as { text: string }).text, /\n\|---\|---\|---\|\n/);
   });
 
+  it("saves a code example that holds table delimiter rows as typed", () => {
+    const code = (value: string) => ({ type: "code", lang: "md", meta: null, value });
+    for (const value of ["| :--- | ---: |", ":---: | ---", "| Left | Right |\n| :-- | --: |\n| a | b |"]) {
+      const { file, tree } = open("fence.md", "Intro.\n\n```md\nold\n```\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n");
+      const result = applyOps(file.id, [replace(file, tree.children![1]!, code("old"), [code(value)])]);
+      assert.equal(result.status, "saved", value);
+      assert.equal((result as { text: string }).text, `Intro.\n\n\`\`\`md\n${value}\n\`\`\`\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n`);
+    }
+  });
+
   it("refuses an edit to a block that changed on disk, even when an identical block remains", () => {
     const text = "Hello.\n\nHello.\n";
     const { file, tree } = open("twins.md", text);

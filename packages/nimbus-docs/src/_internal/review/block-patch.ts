@@ -124,16 +124,18 @@ export function insertBlocks(source: string, offset: number, anchorStart: number
   const prefix = contentPrefix(source, anchorStart);
   const blank = prefix.replace(/[ \t]+$/, "");
   const eol = /\r\n/.test(source) ? "\r\n" : "\n";
-  const body = indent(matchDelimiters("", source)(serializeBlocks(nodes, mdx, sourceStyle(source))), prefix).replace(/\r?\n/g, eol);
-  return [`${source.slice(0, offset)}${eol}${blank}${eol}${prefix}${body}${source.slice(offset)}`];
+  const text = serializeBlocks(nodes, mdx, sourceStyle(source));
+  return [...new Set([matchDelimiters("", source)(text), text])].map((shaped) => `${source.slice(0, offset)}${eol}${blank}${eol}${prefix}${indent(shaped, prefix).replace(/\r?\n/g, eol)}${source.slice(offset)}`);
 }
 
 export function fillBlocks(source: string, element: number, close: number, nodes: PatchNode[], mdx: boolean): string[] {
   const outer = linePrefix(source, element);
   const prefix = `${outer}  `;
   const eol = /\r\n/.test(source) ? "\r\n" : "\n";
-  const body = indent(matchDelimiters("", source)(serializeBlocks(nodes, mdx, sourceStyle(source))), prefix).replace(/\r?\n/g, eol);
-  return [`${source.slice(0, close).replace(/[ \t\r\n]*$/, "")}${eol}${prefix}${body}${eol}${outer}${source.slice(close)}`];
+  const text = serializeBlocks(nodes, mdx, sourceStyle(source));
+  return [...new Set([matchDelimiters("", source)(text), text])].map(
+    (shaped) => `${source.slice(0, close).replace(/[ \t\r\n]*$/, "")}${eol}${prefix}${indent(shaped, prefix).replace(/\r?\n/g, eol)}${eol}${outer}${source.slice(close)}`,
+  );
 }
 
 export function patchUnit(source: string, start: number, end: number, before: PatchNode[], after: PatchNode[], mdx: boolean): string[] {
@@ -161,12 +163,16 @@ export function patchUnit(source: string, start: number, end: number, before: Pa
   const crlf = /\r\n/.test(source) ? (text: string) => text.replace(/\r?\n/g, "\r\n") : (text: string) => text;
   const delimiters = matchDelimiters(span, source);
   const inner = contentPrefix(source, start);
-  const oldText = crlf(indent(delimiters(serializeBlocks(before, mdx, style)), inner));
-  const newText = crlf(indent(delimiters(serializeBlocks(after, mdx, style)), inner));
-  const patched = threeWay(span, oldText, newText);
-  const aligned = patched === undefined ? undefined : matchSiblingIndent(span, patched);
-  const escaped = patched === undefined ? undefined : escapeLineStarts(span, patched);
-  const middles = [...new Set([aligned, patched, escaped, newText].filter((text): text is string => text !== undefined))];
+  const middles = [
+    ...new Set(
+      [delimiters, (text: string) => text].flatMap((shape) => {
+        const oldText = crlf(indent(shape(serializeBlocks(before, mdx, style)), inner));
+        const newText = crlf(indent(shape(serializeBlocks(after, mdx, style)), inner));
+        const patched = threeWay(span, oldText, newText);
+        return patched === undefined ? [newText] : [matchSiblingIndent(span, patched), patched, escapeLineStarts(span, patched), newText];
+      }),
+    ),
+  ];
   const tight = /^[ \t]*\r?\n(?![ \t>]*\r?\n)/.test(source.slice(end));
   const blank = crlf(`\n${prefix.replace(/[ \t]+$/, "")}`);
   const candidates = middles.map((middle) => splice(start, end, middle));

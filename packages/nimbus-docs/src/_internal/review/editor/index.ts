@@ -218,11 +218,71 @@ const pickedBlock = new Plugin<number | null>({
 let uidCounter = 0;
 const freshUid = () => `u${Date.now().toString(36)}${(++uidCounter).toString(36)}`;
 
+const merges = (node: PMNode) => node.type === N.bullet_list || node.type === N.ordered_list || node.type === N.blockquote;
+
+const isBlank = (node: PMNode): boolean => {
+  if (isEmptyParagraph(node)) return true;
+  if (!merges(node) && node.type !== N.list_item) return false;
+  let blank = true;
+  node.forEach((child) => {
+    if (!isBlank(child)) blank = false;
+  });
+  return blank;
+};
+
+function mergeGaps(doc: PMNode): [number, number][] {
+  const found: [number, number][] = [];
+  const scan = (parent: PMNode, offset: number) => {
+    let before: PMNode | null = null;
+    let from = -1;
+    parent.forEach((child, childOffset) => {
+      const pos = offset + childOffset;
+      if (before && isBlank(child)) {
+        if (from < 0) from = pos;
+      } else if (merges(child)) {
+        if (before?.type === child.type && from >= 0) found.push([from, pos]);
+        before = child;
+        from = -1;
+      } else before = null;
+      if (child.type === N.container) scan(child, pos + 1);
+    });
+  };
+  scan(doc, 0);
+  return found;
+}
+
+const gapPlugin = new Plugin({
+  appendTransaction(transactions, _old, state) {
+    if (transactions.some((tr) => tr.getMeta("history$") || tr.getMeta("nbr-sync"))) return null;
+    const { from, to } = state.selection;
+    const open = mergeGaps(state.doc).filter(([start, end]) => from < start || to > end);
+    if (!open.length) return null;
+    const tr = state.tr;
+    for (const [start, end] of open.reverse()) tr.delete(start, end);
+    return tr;
+  },
+});
+
 const uidKey = new PluginKey("nbr-uid");
 const uidPlugin = new Plugin({
   key: uidKey,
   appendTransaction(transactions, _old, state) {
     if (!transactions.some((tr) => tr.docChanged)) return null;
+    const joined = state.tr;
+    const seam = (parent: PMNode, offset: number) => {
+      let previous: PMNode | null = null;
+      parent.forEach((child, childOffset) => {
+        const pos = offset + childOffset;
+        if (previous?.type === child.type && merges(child)) {
+          const joinAt = joined.mapping.map(pos);
+          if (joined.doc.resolve(joinAt).nodeBefore?.type === child.type) joined.join(joinAt);
+        }
+        if (child.type === N.container) seam(child, pos + 1);
+        previous = child;
+      });
+    };
+    seam(state.doc, 0);
+    if (joined.docChanged) return joined;
     const tr = state.tr;
     const keeper = new Map<string, { size: number; pos: number }>();
     const collect = (parent: PMNode, offset: number) =>
@@ -238,25 +298,16 @@ const uidPlugin = new Plugin({
     collect(state.doc, 0);
     let changed = false;
     const visit = (parent: PMNode, offset: number) => {
-      let previous: { node: PMNode; pos: number } | null = null;
       parent.forEach((child, childOffset) => {
         const pos = offset + childOffset;
         if (child.type.spec.attrs?.uid) {
           const uid = child.attrs.uid as string | null;
           if (!uid || keeper.get(uid)!.pos !== pos) {
-            tr.setNodeMarkup(tr.mapping.map(pos), null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src });
-            changed = true;
-          }
-        }
-        if (previous && previous.node.type === child.type && (child.type === N.bullet_list || child.type === N.ordered_list)) {
-          const joinAt = tr.mapping.map(pos);
-          if (tr.doc.resolve(joinAt).nodeBefore?.type === child.type) {
-            tr.join(joinAt);
+            tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src });
             changed = true;
           }
         }
         if (child.type === N.container) visit(child, pos + 1);
-        previous = { node: child, pos };
       });
     };
     visit(state.doc, 0);
@@ -907,6 +958,12 @@ function guardChrome(root: HTMLElement, editable: (target: Element) => boolean) 
 function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<ReviewEditor>) {
   const live = new Map<string, { editors: Promise<ReviewEditor>[]; uses: number }>();
   return {
+    table: (node: PMNode): NodeView => {
+      const dom = document.createElement("div");
+      dom.className = "nb-table-scroll";
+      const contentDOM = dom.appendChild(document.createElement("table")).appendChild(document.createElement("tbody"));
+      return { dom, contentDOM, update: (next) => next.type === node.type };
+    },
     island: (node: PMNode): NodeView => {
       const key = node.attrs.html as string;
       const dom = (loaded.islands.get(key) as HTMLElement | undefined) ?? document.createElement("div");
@@ -1810,6 +1867,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       });
     }),
     selectionGuard,
+    gapPlugin,
     uidPlugin,
     rules,
     new Plugin({
@@ -1853,7 +1911,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       ArrowDown: chainCommands(stepBlock(1), tableVertical(1), enterTable(1), vertical(true)),
       ArrowUp: chainCommands(stepBlock(-1), tableVertical(-1), enterTable(-1), vertical(false)),
       Escape: (state, dispatch) => {
-        void flush();
+        void flush(true);
         if (intoBlock(state, dispatch)) return true;
         if (!state.selection.empty && !(state.selection instanceof NodeSelection)) dispatch?.(state.tr.setSelection(TextSelection.create(state.doc, state.selection.head)));
         return true;
@@ -1933,7 +1991,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
           if ((event.target as Element).closest("a")) event.preventDefault();
           return false;
         },
-        blur: () => {
+        blur: (_view, event) => {
+          if (event.relatedTarget) closeGaps();
           schedule(0);
           setTimeout(() => {
             tableBar?.update();
@@ -1944,9 +2003,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         },
       },
       dispatchTransaction(tr) {
+        const before = view.state.doc;
         const state = view.state.apply(tr);
         view.updateState(state);
-        if (tr.docChanged && !tr.getMeta("nbr-sync")) {
+        if (state.doc !== before && !tr.getMeta("nbr-sync")) {
           const undone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === false;
           rewind = undone ? (rewind ?? true) : null;
           const redone = (tr.getMeta("history$") as { redo?: boolean } | undefined)?.redo === true;
@@ -1990,7 +2050,19 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   function schedule(delay = 600) {
     clearTimeout(timer);
     scheduled = true;
-    timer = setTimeout(() => (view.composing ? schedule(delay) : void flush()), delay);
+    timer = setTimeout(() => (view.composing ? schedule(delay) : void flush(true)), delay);
+  }
+
+  function closeGaps() {
+    const open = mergeGaps(view.state.doc);
+    if (!open.length) return;
+    const { from } = view.state.selection;
+    const tr = view.state.tr;
+    for (const [start, end] of open.reverse()) {
+      tr.delete(start, end);
+      if (from >= start && from <= end) tr.setSelection(Selection.near(tr.doc.resolve(start), -1));
+    }
+    view.dispatch(tr);
   }
 
   function computeOps(doc: PMNode): Op[] | string {
@@ -2000,7 +2072,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (!base) return undefined;
       const current: PMNode[] = [];
       parent.forEach((child) => current.push(child));
-      const filled = current.some((child) => !isEmptyParagraph(child));
+      const filled = current.some((child) => !isBlank(child));
       const unchanged = current.map((child) => {
         const original = base.nodes.get(child.attrs.uid);
         const source = original && parseSrc(original.attrs.src);
@@ -2013,7 +2085,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         const [bi, ci] = boundaries[k]!;
         const [bj, cj] = boundaries[k + 1]!;
         const baseSegment = base.uids.slice(bi + 1, bj).map((uid) => base.nodes.get(uid)!);
-        const currentSegment = current.slice(ci + 1, cj).filter((node) => !isEmptyParagraph(node));
+        const currentSegment = current.slice(ci + 1, cj).filter((node) => !isBlank(node));
         if (!baseSegment.length && !currentSegment.length) continue;
         if ([...baseSegment, ...currentSegment].some((node) => node.type === N.island || node.type === N.container)) {
           const containers = [...baseSegment, ...currentSegment].filter((node) => node.type === N.container || node.type === N.island);
@@ -2085,12 +2157,21 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return failure ?? ops;
   }
 
-  async function flush(): Promise<void> {
+  async function flush(lazy = false): Promise<void> {
     clearTimeout(timer);
     scheduled = false;
     if (saving) {
       await saving;
-      return flush();
+      return flush(lazy);
+    }
+    if (mergeGaps(view.state.doc).length) {
+      if (lazy) {
+        scheduled = true;
+        return;
+      }
+      closeGaps();
+      clearTimeout(timer);
+      scheduled = false;
     }
     let doc = view.state.doc;
     let ops = computeOps(doc);
@@ -2359,7 +2440,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     let index = -1;
     let best = Number.POSITIVE_INFINITY;
     doc.forEach((child, _offset, childIndex) => {
-      if (child.textContent === oldText && Math.abs(childIndex - oldIndex) < best) {
+      if (child.textContent === oldText && (oldText || child.isTextblock) && Math.abs(childIndex - oldIndex) < best) {
         best = Math.abs(childIndex - oldIndex);
         index = childIndex;
       }
@@ -2632,6 +2713,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       }
       if ("click" in item) {
         point(item.click, false);
+        continue;
+      }
+      if ("run" in item) {
+        item.run();
         continue;
       }
       const button = titled ? null : field?.closest<HTMLElement>("button, summary, [role='tab']");
@@ -3369,9 +3454,14 @@ function createTableAdders(view: EditorView) {
       menu.append(item);
     }
     placeHandles();
-    const at = handles[axis].getBoundingClientRect();
-    Object.assign(menu.style, axis === "column" ? { left: `${at.left + window.scrollX}px`, top: `${at.bottom + 4 + window.scrollY}px` } : { left: `${at.right + 4 + window.scrollX}px`, top: `${at.top + window.scrollY}px` });
     pick.hidden = menu.hidden = false;
+    const at = handles[axis].getBoundingClientRect();
+    const size = menu.getBoundingClientRect();
+    const page = document.documentElement;
+    const left = Math.max(8, Math.min(axis === "column" ? at.left : at.right + 4, page.clientWidth - size.width - 8));
+    const below = axis === "column" ? at.bottom + 4 : at.top;
+    const top = below + size.height > page.clientHeight - 8 ? Math.max(8, (axis === "column" ? at.top - 4 : at.bottom) - size.height) : below;
+    Object.assign(menu.style, { left: `${left + window.scrollX}px`, top: `${top + window.scrollY}px` });
     handles[axis].setAttribute("aria-expanded", "true");
     document.addEventListener("keydown", onMenuKey, true);
     document.addEventListener("mousedown", onOutside, true);
@@ -3441,6 +3531,14 @@ function createTableAdders(view: EditorView) {
     const map = TableMap.get(node);
     const target = table.start + map.map[rowIndex * map.width + columnIndex]! + 1;
     view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView());
+    const landed = view.domAtPos(target).node;
+    const box = (landed instanceof Element ? landed : landed.parentElement)?.closest("td, th");
+    const wrapper = box?.closest<HTMLElement>(".nb-table-scroll");
+    if (!box || !wrapper) return;
+    const inner = box.getBoundingClientRect();
+    const outer = wrapper.getBoundingClientRect();
+    if (inner.right > outer.right) wrapper.scrollLeft += inner.right - outer.right;
+    else if (inner.left < outer.left) wrapper.scrollLeft -= outer.left - inner.left;
   };
   const add = (axis: "row" | "column") => {
     if (!current) return;
@@ -3457,6 +3555,33 @@ function createTableAdders(view: EditorView) {
     if (axis === "row") focusCell(fresh, after.height - 1, 0);
     else focusCell(fresh, 0, after.width - 1);
   };
+  const tables = () => [...view.dom.querySelectorAll<HTMLElement>(".nb-table-scroll")].filter((each) => each.closest(".ProseMirror") === view.dom);
+  for (const axis of ["row", "column"] as const) {
+    deferred.set(axis === "row" ? row : column, () => {
+      const index = current ? tables().indexOf(current) : -1;
+      return index < 0
+        ? null
+        : () => {
+            const wrapper = tables()[index];
+            if (!wrapper) return;
+            hovered = current = wrapper;
+            add(axis);
+          };
+    });
+    deferred.set(handles[axis], () => {
+      const wrapper = cell?.closest<HTMLElement>(".nb-table-scroll");
+      const index = wrapper ? tables().indexOf(wrapper) : -1;
+      if (!cell || index < 0) return null;
+      const at = [(cell.parentElement as HTMLTableRowElement).rowIndex, cell.cellIndex] as const;
+      return () => {
+        const next = tables()[index]?.querySelector("table")?.rows[at[0]]?.cells[at[1]];
+        if (!next) return;
+        hovered = tables()[index]!;
+        cell = next;
+        show(axis);
+      };
+    });
+  }
   for (const [button, axis] of [[row, "row"], [column, "column"]] as const) {
     button.addEventListener("mousedown", (event) => {
       event.preventDefault();
@@ -3498,6 +3623,7 @@ function createTableAdders(view: EditorView) {
     place();
   };
   window.addEventListener("resize", onScroll);
+  view.dom.addEventListener("scroll", onScroll, true);
   return {
     update() {
       place();
@@ -3508,6 +3634,7 @@ function createTableAdders(view: EditorView) {
       view.dom.removeEventListener("mousemove", onMove);
       view.dom.removeEventListener("mouseleave", onLeave);
       view.dom.removeEventListener("keydown", onType);
+      view.dom.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", onScroll);
       for (const element of [row, column, handles.row, handles.column, pick, menu]) element.remove();
     },
@@ -3792,7 +3919,8 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
 
 type Spot = { x: number; y: number };
 type Click = { from: Spot; to: Spot; count: number; shift: boolean };
-type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string; after?: boolean } | { click: Click };
+type Held = { key: KeyboardEventInit & { key: string } } | { paste: string; html: string; after?: boolean } | { click: Click } | { run: () => void };
+const deferred = new WeakMap<Element, () => (() => void) | null>();
 let pressed: Spot | null = null;
 let onPoint: ((click: Click) => void) | null = null;
 let onEdge: ((key: KeyboardEventInit & { key: string }) => boolean) | null = null;
@@ -3899,9 +4027,14 @@ function installHold() {
         if (held === null || (type === "mouseup" && !pressed)) return void (type === "mouseup" && (pressed = null));
         if (type === "mouseup" && pressed) {
           const click = { from: pressed, to: at, count: event.detail, shift: event.shiftKey };
+          const control = document.elementFromPoint(pressed.x, pressed.y)?.closest("button");
+          const run = control ? deferred.get(control)?.() : null;
           pressed = null;
-          if (held.every((item) => "click" in item)) onPoint?.(click);
-          held.push({ click });
+          if (run) held.push({ run });
+          else {
+            if (held.every((item) => "click" in item)) onPoint?.(click);
+            held.push({ click });
+          }
         }
         event.preventDefault();
         event.stopPropagation();
