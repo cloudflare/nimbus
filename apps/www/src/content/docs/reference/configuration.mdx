@@ -48,6 +48,7 @@ export default defineConfig({
 | `versions`                       | object            | Versioning manifest — each version is its own content collection.             |
 | `rendering`                      | object            | Build or request rendering policy for canonical content collection routes.    |
 | `agents`                         | object            | Agent services and discovery. `agents.mcp` serves a remote MCP server; `agents.discovery: false` leaves origin-root discovery to another site. |
+| `review`                         | object            | `review.enabled: false` removes [review mode](/writing/review-mode) from `astro dev`. Default `true`. `review.shortcut` sets the keys that toggle it (default `"Mod+Shift+E"`), or `false` for the button only. |
 | `sources`                        | object            | Git repositories collections and API specs read. See [Content from other sources](/content-sources/git). |
 | `api` | array | API references generated from specs, one entry each. See [OpenAPI options](/api-reference/openapi/options). |
 | `apiReferences` | array | API references on other Nimbus sites that this site cites. See [Cite API pages](/api-reference/citations#cite-an-api-hosted-elsewhere). |
