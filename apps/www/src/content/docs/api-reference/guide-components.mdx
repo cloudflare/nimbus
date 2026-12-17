@@ -1,0 +1,113 @@
+---
+title: Show API data in guides
+description: Put an operation's request, response, fields or a list of operations in a guide, by coordinate, so it follows the spec.
+sidebar:
+  order: 1.5
+  label: In guides
+---
+
+A guide can show part of the API reference with three components: `ApiExample`, `ApiFields` and `ApiOperations`. Each takes [coordinates](/api-reference/citations/), the names [Citations](/api-reference/citations/) use, not copied values. When the spec changes, the guide changes with it.
+
+The [weather demo](https://demo.nimbus-docs.com/guides/coordinate-components/) shows every example on this page live.
+
+## Install
+
+Add the components you need:
+
+```sh
+npx nimbus-docs add api-example api-fields api-operations
+```
+
+Then register them in `src/components.ts`, so MDX can use them without an import:
+
+```ts title="src/components.ts"
+import { ApiExample } from "./components/ui/api-example";
+import { ApiFields } from "./components/ui/api-fields";
+import { ApiOperations } from "./components/ui/api-operations";
+
+export const components = {
+  // …
+  ApiExample,
+  ApiFields,
+  ApiOperations,
+};
+```
+
+They're yours to restyle, like every component in `src/components/ui/`.
+
+## Show a request and its response
+
+`ApiExample` shows an operation's code samples and its example response, as on its API page:
+
+```mdx
+<ApiExample coordinate="api:getDailyForecast" />
+```
+
+Two props narrow it:
+
+| Prop | Shows |
+| --- | --- |
+| `samples={["curl"]}` | Only the languages named, in that order. Without it, every language, and the reader's choice carries across the site. |
+| `response={["days.date", "days.temperature_max"]}` | Only those fields of the example response. |
+| `response={false}` | No response. |
+
+A sample name matches a sample's id, language or label.
+
+## Show fields
+
+`ApiFields` shows fields as a table. Each name links to the field on its API page:
+
+```mdx
+<ApiFields coordinate="api:getDailyForecast.query" />
+```
+
+The coordinate names the fields:
+
+| Coordinate | Fields |
+| --- | --- |
+| `api:getDailyForecast.query` | A parameter group: `path`, `query`, `header` or `cookie`. |
+| `api:createSubscription` | The request body. |
+| `api:getDailyForecast.response.200` | A response. |
+| `api:getDailyForecast.response.200.days` | An object field's own fields. |
+
+`fields={["date", "temperature_max"]}` keeps only the named fields, with the fields beneath them. A name can be a dotted path, such as `condition.text`.
+
+When a body or response has several shapes, the table groups the fields by shape. A named field is picked from every shape that has it.
+
+## List operations
+
+`ApiOperations` lists operations as the API pages do, with method and path:
+
+```mdx
+<ApiOperations coordinates={["api:createSubscription", "api:sendTestEvent"]} />
+```
+
+A single operation in a sentence stays a [citation](/api-reference/citations/).
+
+## In Markdown
+
+Each page's Markdown, for readers and agents, renders the same content as text:
+
+- `ApiExample`: the samples as code blocks, then the response.
+- `ApiFields`: a Markdown table.
+- `ApiOperations`: a list of links.
+
+## When the spec changes
+
+A component reads the spec as it is at build time, so a changed type, description or default shows up on the next build.
+
+- **Removed or renamed:** a guide that names an operation, field or sample the spec no longer has fails the build.
+- **Response paths:** `response` paths are checked against the response's example, not its schema.
+- **Deprecated:** a deprecated field reads "deprecated" in its table row, and a deprecated operation's name is struck through.
+- **Versions:** a coordinate without a version follows the default version. `api@v1:getForecast` pins one.
+
+## Mistakes fail the build
+
+An unknown coordinate, field, response path or sample name fails the build. Most errors suggest the nearest name, or list what exists.
+
+On a page rendered on request, two cases are checked when the page is requested instead:
+
+- A page of a hidden version.
+- The names a component is given, on a site that replaces that component's Markdown renderer.
+
+Each component is a block: put it on its own line, not inside a sentence or table.

@@ -25,6 +25,8 @@ import {
 import path from "node:path";
 
 import { entryRouteUrl } from "./astro-slug.js";
+import type { CitationIndex } from "./api/citations.js";
+import { CoordinateIndex } from "./api/coordinate-document.js";
 import { isPreparedApiPage } from "./api/prepared.js";
 import { renderApiMarkdownDocument } from "./api/markdown-document.js";
 import {
@@ -77,7 +79,9 @@ import { orderPageCollections } from "./page-collections.js";
 import { registerAgentEndpointAssetReader } from "./agent-endpoint-asset-reader.js";
 import {
   absoluteMarkdownLinks,
+  componentCoordinates,
   renderEntryAsMarkdown,
+  usesCoordinateComponents,
 } from "./transform.js";
 import {
   MCP_PAGE_INDEX_VERSION,
@@ -86,6 +90,7 @@ import {
 } from "./mcp/page-index.js";
 import type { SidebarPosition } from "./llms-order.js";
 import { toDocumentHref, toRouteKey, withBase } from "./url.js";
+import { loadComponentTargets, type CoordinateSources } from "./api/coordinate-components.js";
 import type {
   GeneratedMarkdownComponentTransform,
   GeneratedMarkdownPartialResolver,
@@ -215,6 +220,7 @@ export interface BakeAgentEndpointAssetsOptions {
   /** The remote MCP endpoint, when the site serves one; `llms.txt` names it. */
   mcpUrl?: string;
   citationIndex?: ReadonlyMap<string, string>;
+  coordinateSources?: CoordinateSources;
   componentMap?: Record<string, GeneratedMarkdownComponentTransform>;
   partialResolver?: GeneratedMarkdownPartialResolver;
   decidePublic?: (entry: PreparedMarkdownEntry) => AgentEndpointVisibilityDecision;
@@ -1680,10 +1686,12 @@ export async function bakeAgentEndpointAssets(
   const indexPages: McpPageRecord[] = [];
   const componentRevisions = componentFingerprint(options.componentMap);
   const partialResolverRevision = options.partialResolver?.revision ?? "";
+  // An index that can say when it changed is asked; a plain map is listed.
   const citationFingerprint = digest(
-    JSON.stringify(
-      [...(options.citationIndex ?? [])].sort(([a], [b]) => compare(a, b)),
-    ),
+    (options.citationIndex as CitationIndex | undefined)?.digest ??
+      JSON.stringify(
+        [...(options.citationIndex ?? [])].sort(([a], [b]) => compare(a, b)),
+      ),
   );
   const renderers = Object.fromEntries(
     Object.entries(options.componentMap ?? {}).map(([name, value]) => [
@@ -1691,14 +1699,17 @@ export async function bakeAgentEndpointAssets(
       value.render,
     ]),
   );
-  const basedCitationIndex = options.citationIndex
-    ? new Map(
-        [...options.citationIndex].map(([coordinate, url]) => [
-          coordinate,
-          withAssetBase(base, url),
-        ]),
-      )
-    : undefined;
+  const basedCitationIndex =
+    options.citationIndex instanceof CoordinateIndex
+      ? options.citationIndex.withBase(withAssetBase(base, "/"))
+      : options.citationIndex
+        ? new Map(
+            [...options.citationIndex].map(([coordinate, url]) => [
+              coordinate,
+              withAssetBase(base, url),
+            ]),
+          )
+        : undefined;
   // Dev reuses a page's Markdown while its body, file path and the inputs every
   // page shares are unchanged. That trusts each component's and the partial
   // resolver's `revision` to change whenever its output does.
@@ -1735,7 +1746,7 @@ export async function bakeAgentEndpointAssets(
     const pageKey = `${entry.collection}\0${entry.id}`;
     const cached = reusable?.get(pageKey);
     const reused =
-      cached?.body === entry.body && cached.filePath === entry.filePath
+      cached?.body === entry.body && cached.filePath === entry.filePath && !usesCoordinateComponents(cached.expanded)
         ? cached
         : undefined;
     const expanded =
@@ -1745,19 +1756,30 @@ export async function bakeAgentEndpointAssets(
         getPartial,
         resolvePartialId: options.partialResolver?.resolve,
       }));
-    const markdown =
-      reused?.markdown ??
-      absoluteMarkdownLinks(
+    const render = async () => {
+      const coordinates = componentCoordinates(expanded, entry.filePath);
+      const sources = options.coordinateSources;
+      if (coordinates.length > 0 && !sources) throw new Error("nimbus-docs: no API was loaded to render coordinate components.");
+      return absoluteMarkdownLinks(
         renderEntryAsMarkdown(
           { body: expanded, filePath: entry.filePath },
           {
             citationIndex: basedCitationIndex,
             componentMap: renderers,
             base,
+            coordinateTargets:
+              coordinates.length > 0 && sources ? await loadComponentTargets(coordinates, sources) : undefined,
           },
         ),
         options.site,
       );
+    };
+    const markdown =
+      reused?.markdown ??
+      (await render().catch((error: unknown) => {
+        if (!usesCoordinateComponents(expanded) || !(error instanceof Error)) throw error;
+        throw new Error(`${error.message} Used in ${entry.filePath ?? `${entry.collection}:${entry.id}`}.`, { cause: error });
+      }));
     rendered?.pages.set(pageKey, {
       body: entry.body,
       filePath: entry.filePath,

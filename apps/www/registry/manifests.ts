@@ -382,6 +382,33 @@ export const MANIFESTS = {
     ],
   },
 
+  "api-example": {
+    type: "registry:ui",
+    title: "ApiExample",
+    description:
+      "An operation's request and response from the API reference, in a guide: `<ApiExample coordinate=\"api:getDailyForecast\" />`. `samples` picks languages, `response` picks fields of the example or `false` for none. The language choice is shared with the reference's code rails.",
+    registryDependencies: ["api-code-rail", "api-sidebar", "layer-card"],
+    docs: "Register it in src/components.ts to use it in MDX. See https://nimbus-docs.com/api-reference/guide-components/",
+  },
+
+  "api-fields": {
+    type: "registry:ui",
+    title: "ApiFields",
+    description:
+      "Fields from the API reference as a table, in a guide: a parameter group, a request body, a response or an object field, `fields` keeping only the named ones. Each name links to its field; a union's options are grouped.",
+    registryDependencies: [],
+    docs: "Register it in src/components.ts to use it in MDX. See https://nimbus-docs.com/api-reference/guide-components/",
+  },
+
+  "api-operations": {
+    type: "registry:ui",
+    title: "ApiOperations",
+    description:
+      "A list of operations from the API reference, in a guide, rendered like the reference's own operation lists: `<ApiOperations coordinates={[\"api:getAlert\", \"api:listAlerts\"]} />`.",
+    registryDependencies: ["api-layout"],
+    docs: "Register it in src/components.ts to use it in MDX. See https://nimbus-docs.com/api-reference/guide-components/",
+  },
+
   diagram: {
     type: "registry:lib",
     title: "Diagram UI",
