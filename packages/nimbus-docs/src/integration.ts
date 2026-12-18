@@ -3579,6 +3579,7 @@ export function nimbus(
             const reviews = selectUpgradeEntries(baseline.fromVersion, baseline.targetVersion, {
               wrangler: project.wrangler && !project.warning,
               api: (config.api?.length ?? 0) > 0,
+              apiReferences: (config.apiReferences?.length ?? 0) > 0,
             });
             const requiredReviews = reviews.filter((entry) => entry.mode !== "optional");
             if (requiredReviews.length > 0) {
