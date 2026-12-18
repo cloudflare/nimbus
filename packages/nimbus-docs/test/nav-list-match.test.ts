@@ -46,6 +46,13 @@ test("matchNavList ranks all words in the title above path-only matches", () => 
   );
 });
 
+test("matchNavList ranks a title starting with the query above a shorter one holding its words", () => {
+  assert.deepEqual(
+    matchNavList([row("Zones List", "/a"), row("List Zones Holds", "/b")], "list zones").map((r) => r.title),
+    ["List Zones Holds", "Zones List"],
+  );
+});
+
 test("matchNavList keeps list order between equal matches", () => {
   const twins = [row("List tags", "/a/tags"), row("List tags", "/b/tags")];
   assert.deepEqual(
@@ -75,11 +82,11 @@ test("apiNavList labels each row with its sidebar ancestors", () => {
   } as ApiNav;
   const rows = JSON.parse(apiNavList(nav, {}).body) as NavListRow[];
   assert.deepEqual(
-    rows.map((r) => [r.title, r.group]),
+    rows.map((r) => [r.title, r.ancestors]),
     [
       ["Zones", undefined],
-      ["List Zones", "Zones"],
-      ["List tags", "Zero Trust › Access › Tags"],
+      ["List Zones", ["Zones"]],
+      ["List tags", ["Zero Trust", "Access", "Tags"]],
     ],
   );
 });

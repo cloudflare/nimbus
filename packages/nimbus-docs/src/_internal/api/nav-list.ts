@@ -24,7 +24,7 @@ export function apiNavList(
         title: item.label,
         ...(item.method ? { method: item.method } : {}),
         ...(path ? { path } : {}),
-        ...(ancestors.length ? { group: ancestors.join(" › ") } : {}),
+        ...(ancestors.length ? { ancestors } : {}),
         url: item.href,
       });
     item.children.forEach((child) => visit(child, [...ancestors, item.label]));
