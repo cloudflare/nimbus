@@ -1,5 +1,59 @@
 # @cloudflare/nimbus-docs
 
+## 0.21.0
+
+### Minor Changes
+
+- [#463](https://github.com/cloudflare/nimbus/pull/463) [`516fe1a`](https://github.com/cloudflare/nimbus/commit/516fe1aeabac917c04edd9230d2d95839db58268) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - New `api-example`, `api-fields` and `api-operations` components show an operation's request and response, its fields, or a list of operations in a guide, by coordinate. Install them with `nimbus-docs add`.
+  - A page's Markdown renders them as code blocks, tables and links.
+  - An unknown coordinate, field or sample name fails the build.
+
+- [#464](https://github.com/cloudflare/nimbus/pull/464) [`761f492`](https://github.com/cloudflare/nimbus/commit/761f49277d0c8e6343d338594d11e234a63ed015) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - New Cloudflare sites build and deploy with the local Cloudflare CLI (`cf`). Use Node 24.22.0 or a newer 24.x patch. Existing Wrangler sites can keep their setup or follow the [migration guide](https://nimbus-docs.com/deploy/cloudflare/#move-from-wrangler-to-cf) when ready.
+
+- [#329](https://github.com/cloudflare/nimbus/pull/329) [`8bf3b4d`](https://github.com/cloudflare/nimbus/commit/8bf3b4db9dc8ee3a78dab3258a04e510d9b5e366) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - `/nimbus-api/coordinates.json` is now a small index, with one file per API version beside it. Publishers and the sites that cite them upgrade together.
+  - A site that cites another API reads only the versions it cites: the default, plus `apiReferences[].versions`.
+  - Builds resolve citations from each version's file directly, so an API with many coordinates no longer adds a large lookup table to the build.
+
+- [#329](https://github.com/cloudflare/nimbus/pull/329) [`8bf3b4d`](https://github.com/cloudflare/nimbus/commit/8bf3b4db9dc8ee3a78dab3258a04e510d9b5e366) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - Nimbus serves `/nimbus-api/coordinates.json` itself, so new sites have no `src/pages/nimbus-api/coordinates.json.ts`. An existing site's file keeps serving the path and wins; `nimbus-docs check` says when it's the starter's unchanged copy, which can be deleted.
+
+- [#447](https://github.com/cloudflare/nimbus/pull/447) [`bb1c445`](https://github.com/cloudflare/nimbus/commit/bb1c445cab2d7d443f0a9025ccb69c1a06fb427d) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - Review mode: in `astro dev`, press ⇧⌘E (Ctrl+Shift+E on Windows and Linux) to edit a docs page where it renders, and Nimbus writes the change into its `.md` or `.mdx` source.
+  - `review.shortcut` changes the keys, and `review: { enabled: false }` removes review mode.
+  - Components on a page that client-side navigation or a re-render removes are released.
+  - The tabs underline follows its label when the label changes size.
+
+### Patch Changes
+
+- [#473](https://github.com/cloudflare/nimbus/pull/473) [`acd01a5`](https://github.com/cloudflare/nimbus/commit/acd01a5490f4fba0fd58190b4ea2c6f2c0167341) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - Only sites with an API or `apiReferences` are asked to review the API coordinates change. Other sites upgrade and build without running `migrate`.
+
+- [#446](https://github.com/cloudflare/nimbus/pull/446) [`d56a280`](https://github.com/cloudflare/nimbus/commit/d56a2801d4718ba2ec35aca840ab7c5bfd2c125d) Thanks [@wking-io](https://github.com/wking-io)! - Build the Pagefind search index when a site installs cross-spawn 8, which
+  exports named functions only. Nimbus now depends on cross-spawn 8, which fixes
+  a Windows command-injection advisory.
+
+- [#441](https://github.com/cloudflare/nimbus/pull/441) [`e641ab1`](https://github.com/cloudflare/nimbus/commit/e641ab132c7d8ceb6d40b3cb60e80b85cdd177c6) Thanks [@ematipico](https://github.com/ematipico)! - - An API field list's `{ 3 properties }` toggles open and close as soon as the page shows, before its JavaScript loads, and without it.
+  - Screen readers name each toggle after its field or union option, as in "settings, 3 properties", rather than "3 properties" alone. They reach it after the field's description, and so does Tab.
+  - Safari's Tab key reaches the toggles.
+  - In browsers without CSS `anchor-scope` (Chrome before 131, Firefox before 147, Safari before 26), a toggle sits under its field's description instead of at the end of the signature line.
+
+- [#467](https://github.com/cloudflare/nimbus/pull/467) [`319ff60`](https://github.com/cloudflare/nimbus/commit/319ff60d526dd4a89f0df9fe76530993198c6720) Thanks [@benbalter](https://github.com/benbalter)! - - The API home search shows each result's sidebar section above its title, so pages that share a title read differently. `NavListRow` gains `ancestors`, the labels of the row's sidebar ancestors.
+
+- [#453](https://github.com/cloudflare/nimbus/pull/453) [`49a001e`](https://github.com/cloudflare/nimbus/commit/49a001e1c8634654111fc2c17ad70bfbf2779d74) Thanks [@yushuosun](https://github.com/yushuosun)! - Declare UTF-8 for prerendered agent source MDX endpoints in generated _headers without overriding site-owner policies.
+
+- [#471](https://github.com/cloudflare/nimbus/pull/471) [`cf63377`](https://github.com/cloudflare/nimbus/commit/cf63377141f0f50df81a29d2fef0509440ffca30) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - `PackageManagers`, its Markdown output and the CLI's update hint spell commands in full: `npm install` instead of `npm i`, and `--save-dev` (npm, pnpm) or `--dev` (yarn, bun) instead of `-D` and `-d`.
+
+- [#439](https://github.com/cloudflare/nimbus/pull/439) [`61c184c`](https://github.com/cloudflare/nimbus/commit/61c184cb31bf51d2edb5234fdfc9d9504f1f304f) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - On server output, a prerendered 404 page builds without Astro's `Astro.request.headers` warning.
+
+- [#451](https://github.com/cloudflare/nimbus/pull/451) [`d419503`](https://github.com/cloudflare/nimbus/commit/d419503c721058fb5a539b5a9c51505cd241815d) Thanks [@yushuosun](https://github.com/yushuosun)! - Preserve unrelated URL fragments when changing a query-backed choice such as the code sample language.
+
+- [#467](https://github.com/cloudflare/nimbus/pull/467) [`319ff60`](https://github.com/cloudflare/nimbus/commit/319ff60d526dd4a89f0df9fe76530993198c6720) Thanks [@benbalter](https://github.com/benbalter)! - - The API home search and the on-demand sidebar filter rank their matches: an exact title first, then titles that start with the query, then titles holding every word, then pages where some words match only the method or path.
+
+- [#438](https://github.com/cloudflare/nimbus/pull/438) [`15bbbb3`](https://github.com/cloudflare/nimbus/commit/15bbbb3c56c488f2e3e4c477e1cc09158d91b1f4) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - API pages carry each security scheme's `x-displayName` and `description`. Markdown names a scheme by its display name with its key beside it, and prints its description as its own block, so its links, lists and code keep working.
+  - A parameter whose schema is marked `deprecated` shows as deprecated, and Try it's request plan carries the same flag: a `content` schema counts. The parameter's own `deprecated: false` still wins. A parameter or field is deprecated when any `allOf` branch marks it so.
+  - An image in a description whose source the sanitizer drops (such as `cid:`) shows as its alt text, or as the HTML that was written when it has none, instead of an empty image. An image after a `<source srcset>` in a `<picture>` stays an image.
+
+- [#440](https://github.com/cloudflare/nimbus/pull/440) [`5939ce4`](https://github.com/cloudflare/nimbus/commit/5939ce4157356907aac5708b0b05abf28212028f) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - An inline scalar union option's description renders as Markdown, like a field's, instead of showing its backticks and links as text.
+
+- [#448](https://github.com/cloudflare/nimbus/pull/448) [`622eedd`](https://github.com/cloudflare/nimbus/commit/622eeddaf5573ee74ec18c8cbcabcc3ff4aad121) Thanks [@yushuosun](https://github.com/yushuosun)! - Show the usual unknown-command message instead of a TypeError for unknown commands such as `toString`.
+
 ## 0.20.2
 
 ### Patch Changes
