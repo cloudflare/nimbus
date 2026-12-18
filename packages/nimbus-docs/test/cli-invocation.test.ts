@@ -38,7 +38,7 @@ const INSTALLED: Record<Manager, string> = {
 };
 
 const ADD: Record<Manager, string> = {
-  npm: "npm i",
+  npm: "npm install",
   pnpm: "pnpm add",
   yarn: "yarn add",
   bun: "bun add",
@@ -150,6 +150,14 @@ test("getCommand dlx never inserts a stray `--` for any PM", () => {
     assert.ok(!cmd.includes(" -- "), `${mgr}: ${cmd}`);
     assert.ok(!BARE_BIN.test(cmd), `${mgr}: ${cmd}`);
   }
+});
+
+test("getCommand add spells the verb and the dev flag in full", () => {
+  assert.deepEqual(
+    MANAGERS.map((mgr) => getCommand(mgr, "add", "x", { dev: true })),
+    ["npm install --save-dev x", "yarn add --dev x", "pnpm add --save-dev x", "bun add --dev x"],
+  );
+  assert.equal(getCommand("npm", "add", "x"), "npm install x");
 });
 
 test("getCommand exec runs the installed CLI under every PM, matching invocation()", () => {
