@@ -2062,3 +2062,65 @@ describe("a dotted name is the field's whole name", () => {
     assert.doesNotMatch(markdown, /`exact`/);
   });
 });
+
+describe("response headers", () => {
+  const spec = `
+openapi: 3.1.0
+info: { title: T, version: "1" }
+paths:
+  /things:
+    post:
+      operationId: createThing
+      responses:
+        "200":
+          description: Created.
+          headers:
+            Content-Type: { schema: { type: string } }
+            X-Request-Id: { description: Request ID., schema: { type: string } }
+            RateLimit: { $ref: "#/components/headers/RateLimit" }
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string } } }
+        "429":
+          description: Too many requests.
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending the request again.
+              schema: { type: integer, example: 60 }
+components:
+  headers:
+    RateLimit:
+      description: Requests left in this window.
+      required: true
+      schema: { type: integer }
+`;
+
+  test("list under their response, required first, without Content-Type", async () => {
+    const page = getApiPageProps(await buildApiModel({ collection: "rh", spec }), "createThing") as ApiOperationPage;
+    const ok = page.responses.find((r) => r.status === "200")!;
+    assert.deepEqual(ok.headers?.map((h) => [h.name, h.type, h.required]), [
+      ["RateLimit", "integer", true],
+      ["X-Request-Id", "string", false],
+    ]);
+    assert.equal(ok.headers?.[0]?.coordinate, "createThing.response.200.header.RateLimit");
+    assert.deepEqual(ok.fields.map((f) => f.name), ["id"]);
+    const limited = page.responses.find((r) => r.status === "429")!;
+    assert.equal(limited.headers?.[0]?.name, "Retry-After");
+    assert.match(limited.headers?.[0]?.descriptionHtml ?? "", /Seconds to wait/);
+    assert.equal(page.parameters.length, 0);
+    roundTrips(page);
+  });
+
+  test("render in the Markdown and can be cited", async () => {
+    const model = await buildApiModel({ collection: "rh", spec });
+    const markdown = renderApiPageMarkdown(getApiPageProps(model, "createThing"));
+    assert.match(markdown, /`Retry-After`[^\n]*integer/);
+    assert.match(markdown, /Headers:\n\n[^#]*`X-Request-Id`[^#]*\nBody:\n\n- `id`/);
+    assert.doesNotMatch(markdown, /`Content-Type`/);
+    const targets = new Map(fieldCitations(unwrapModel(model)).map((t) => [t.coordinate, t]));
+    assert.equal(
+      targets.get("createThing.response.429.header.Retry-After")?.anchor,
+      coordinateAnchor("createThing.response.429.header.Retry-After"),
+    );
+  });
+});

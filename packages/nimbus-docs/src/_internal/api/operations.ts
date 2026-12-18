@@ -337,7 +337,8 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
   // operation-wins so an override does not mint the coordinate twice.
   const allParams = dedupeParameters(sharedParams, op.parameters ?? []);
   for (const param of allParams) {
-    request.push(addParameter(ctx, coord, param, parameterSource(sourceBase, param, op.parameters, sharedParams), rawOp, site.rawSharedParams));
+    const rawSchema = ctx.resolver.rawParameterSchema(rawOp?.parameters, site.rawSharedParams, param.name, param.in);
+    request.push(addParameter(ctx, coord, param, parameterSource(sourceBase, param, op.parameters, sharedParams), rawSchema));
   }
 
   // Every declared media type renders. The primary (deterministic precedence)
@@ -431,6 +432,18 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
     extraMedia.forEach((entry, i) => {
       addResponseMedia(ctx, { opCoord: coord, status, respCoord, respSource }, entry, extraTokens[i]!, rawResponse);
     });
+    // OpenAPI ignores a response header named Content-Type: the media type says it.
+    for (const [name, header] of Object.entries(response.headers ?? {})) {
+      if (!isPlainObject(header) || name.toLowerCase() === "content-type") continue;
+      addParameter(
+        ctx,
+        respCoord,
+        { ...header, name, in: "header" },
+        pointerAt(respSource, "headers", name),
+        ctx.resolver.rawResponseHeaderSchema(rawResponse, name),
+        "response",
+      );
+    }
     // The first-class error catalogue (`errors.<code>`) is deliberately NOT
     // minted yet. Its identity is semantic (an error code from the spec's
     // error schema, e.g. `errors.card_declined`), not the HTTP status — and
@@ -574,14 +587,14 @@ function parameterSource(
 
 function addParameter(
   ctx: ParseContext,
-  opCoord: Coordinate,
+  parentCoord: Coordinate,
   param: OpenApiParameter,
   source: string,
-  rawOp: Record<string, unknown> | undefined,
-  rawSharedParams: unknown[] | undefined,
+  rawSchema: OpenApiSchema | undefined,
+  role: FieldRole = "request",
 ): Coordinate {
   const location = param.in as ParameterLocation;
-  const coord = parameterCoordinate(opCoord, location, param.name);
+  const coord = parameterCoordinate(parentCoord, location, param.name);
   ctx.registry.register(coord, "parameter", { source });
   // Fold `allOf` first, as a field's schema is, so a wrapped array or object
   // keeps its type and fields.
@@ -599,7 +612,6 @@ function addParameter(
     example: parameterExample(param),
   };
   if (param.name.includes(".")) facts.name = param.name;
-  const rawSchema = ctx.resolver.rawParameterSchema(rawOp?.parameters, rawSharedParams, param.name, location);
   const union = schema
     ? ctx.resolver.unionPreferRaw(rawSchema, schema, itemsOf(schema), coord)
     : undefined;
@@ -607,14 +619,14 @@ function addParameter(
   // The parameter object's own value wins over its schema's.
   const extensions = extensionValues(ctx.extensions, param, schema);
   if (extensions) facts.extensions = extensions;
-  ctx.node(coord, "parameter", opCoord, facts, source);
+  ctx.node(coord, "parameter", parentCoord, facts, source);
 
   // An object (or array of objects) parameter lists its fields, as a body does.
   if (schema) {
     if (walkFields(ctx.resolver, schema, new Set(), (fieldPath, fieldSchema, required, _topLevelName, parentPath, rawField, kind, repeat) => {
       const parent = parentPath ? parameterFieldCoordinate(coord, parentPath) : coord;
       addField(ctx, parameterFieldCoordinate(coord, fieldPath), parent, fieldSchema, required, kind, source, rawField, repeat);
-    }, rawSchema, "request")) warnFieldCeiling(ctx.registry, coord, source, `parameter ${param.name}`);
+    }, rawSchema, role)) warnFieldCeiling(ctx.registry, coord, source, `${role === "request" ? "parameter" : "header"} ${param.name}`);
   }
   return coord;
 }
