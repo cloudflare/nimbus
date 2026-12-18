@@ -93,6 +93,9 @@ export function docNeedsRawDoc(doc: OpenApiDocument): boolean {
       if (has(primaryMediaSchema(op.requestBody?.content))) return true;
       for (const response of Object.values(op.responses ?? {})) {
         if (has(primaryMediaSchema(response?.content))) return true;
+        for (const header of Object.values(response?.headers ?? {})) {
+          if (has(header?.schema)) return true;
+        }
       }
     }
     return false;
@@ -373,6 +376,21 @@ export class SchemaResolver {
       ? (resolved.content as Record<string, { schema?: OpenApiSchema }> | undefined)
       : undefined;
     return content?.[mediaType]?.schema;
+  }
+
+  /** The raw (ref-preserving) schema of one response header, following a $ref
+   *  to the response or the header first. Best-effort: absent raw data falls
+   *  back to the dereferenced schema, like `rawContentSchema`. */
+  rawResponseHeaderSchema(holder: unknown, name: string): OpenApiSchema | undefined {
+    const resolved = this.rawDeref(holder as OpenApiSchema | undefined);
+    const headers = isPlainObject(resolved)
+      ? (resolved.headers as Record<string, unknown> | undefined)
+      : undefined;
+    const header = this.rawDeref(headers?.[name] as OpenApiSchema | undefined) ?? headers?.[name];
+    if (!isPlainObject(header)) return undefined;
+    return isPlainObject(header.schema)
+      ? (header.schema as OpenApiSchema)
+      : this.rawContentSchema(header);
   }
 
   private unionOf(schema: OpenApiSchema | undefined): UnionShape | undefined {

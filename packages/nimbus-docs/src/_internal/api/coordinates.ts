@@ -180,6 +180,15 @@ export function responseFieldCoordinate(
   return joinPath(op, "response", status, path);
 }
 
+/** Response header = `<op>.response.<status>.header.<name>`. */
+export function responseHeaderCoordinate(
+  op: Coordinate,
+  status: string,
+  name: string,
+): Coordinate {
+  return joinPath(op, "response", status, "header", name);
+}
+
 /** Non-primary response media node = `<op>.response.<status>.<mediaToken>` (the
  *  primary keeps the response's own coordinates, as on the request side). */
 export function responseMediaCoordinate(

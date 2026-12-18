@@ -94,6 +94,9 @@ function* fieldLists(operation: ApiOperationPage): Generator<FieldList> {
   yield { coordinate: operation.coordinate, fields: operation.body, union: operation.bodyUnion, total: operation.bodyTruncated?.total };
   for (const response of operation.responses) {
     yield { coordinate: response.coordinate, fields: response.fields, union: response.bodyUnion, total: response.truncated?.total };
+    if (response.headers?.length) {
+      yield { coordinate: `${response.coordinate}.header`, fields: response.headers };
+    }
   }
 }
 

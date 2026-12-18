@@ -129,8 +129,13 @@ export interface OpenApiRequestBody {
   content?: Record<string, OpenApiMediaType>;
 }
 
+/** A response header: the Header Object follows the Parameter Object's shape
+ *  without `name` or `in` (its location is always header). */
+export type OpenApiHeader = Omit<OpenApiParameter, "name" | "in">;
+
 export interface OpenApiResponse {
   description?: string;
+  headers?: Record<string, OpenApiHeader | undefined>;
   content?: Record<string, OpenApiMediaType>;
 }
 
