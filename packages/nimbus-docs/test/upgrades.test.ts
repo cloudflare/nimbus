@@ -46,6 +46,7 @@ test("only universally skippable entries are optional", () => {
       "api-collections-from-config",
       "api-field-toggles",
       "api-home",
+      "api-home-search-sections",
       "api-page-layout",
       "api-page-polish",
       "api-parameter-examples-and-home-toc",

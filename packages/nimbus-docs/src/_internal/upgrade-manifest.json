@@ -11,6 +11,7 @@
       "api-code-sample-before-paint",
       "api-code-sample-ids",
       "api-collections-from-config",
+      "api-home-search-sections",
       "api-page-layout",
       "api-page-polish",
       "api-parameter-examples-and-home-toc",
@@ -1557,6 +1558,23 @@
       "verify": [
         "The publisher's /nimbus-api/coordinates.json reports version 3 and each file it names loads.",
         "Build each citing site and check an operation link, a field link and a link to another version, with no warning about the manifest."
+      ]
+    },
+    {
+      "id": "api-home-search-sections",
+      "introducedIn": "0.20.3",
+      "mode": "optional",
+      "changeset": "home-search-groups",
+      "summary": "Optionally show each result's sidebar section above its title in the API home's filter, so endpoints that share a title read differently.",
+      "affected": "Sites with the api-layout registry component.",
+      "instructions": [
+        "No action is needed: without the change, the filter shows its results without section labels, best match first.",
+        "Upgrade @cloudflare/nimbus-docs first: this release adds ancestors to the rows of the page list.",
+        "api-layout is a registry component, which nimbus-docs diff doesn't cover. If it is unmodified, update it with nimbus-docs add api-layout --overwrite.",
+        "If it is customized, in src/components/ui/api-layout/ApiHome.astro's render function, read ancestors from each row and, when it is present, add a div with the order-first class and the text ancestors.join(\" › \") right after the row's [data-slot=api-operation-name] element."
+      ],
+      "verify": [
+        "Typing a title that several endpoints in different sections share into the API home's filter shows each one's section above its title."
       ]
     }
   ]

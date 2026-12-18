@@ -8,6 +8,8 @@ export interface NavListRow {
   title: string;
   method?: string;
   path?: string;
+  /** The labels of the row's ancestors in the sidebar, outermost first. */
+  ancestors?: string[];
   /** Root-relative, without the site base. */
   url: string;
 }
@@ -28,13 +30,38 @@ export function loadNavList(url: string): Promise<NavListRow[]> {
   return list;
 }
 
-/** Rows whose method, path and title together contain every word of `query`. */
+/**
+ * Rows whose method, path and title together contain every word of `query`,
+ * best first: an exact title, then a title starting with the query, then
+ * titles holding every word, then rows where some words match only the
+ * method or path. Title matches tie toward the shorter title; everything
+ * else keeps list order.
+ */
 export function matchNavList(rows: NavListRow[], query: string): NavListRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
-  return rows.filter((row) => {
-    const text =
-      `${row.method ?? ""} ${row.path ?? ""} ${row.title}`.toLowerCase();
-    return words.every((word) => text.includes(word));
+  const phrase = words.join(" ");
+  const scored: { row: NavListRow; rank: number; index: number }[] = [];
+  rows.forEach((row, index) => {
+    const title = row.title.toLowerCase();
+    const text = `${row.method ?? ""} ${row.path ?? ""}`.toLowerCase() + ` ${title}`;
+    if (!words.every((word) => text.includes(word))) return;
+    const rank =
+      title === phrase
+        ? 0
+        : title.startsWith(phrase)
+          ? 1
+          : words.every((word) => title.includes(word))
+            ? 2
+            : 3;
+    scored.push({ row, rank, index });
   });
+  return scored
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (a.rank < 3 ? a.row.title.length - b.row.title.length : 0) ||
+        a.index - b.index,
+    )
+    .map(({ row }) => row);
 }
