@@ -7,6 +7,7 @@ on:
       - "packages/nimbus-starter-source/**"
       - "apps/www/package.json"
       - "scripts/webmcp-check.mjs"
+      - "scripts/review-check.mjs"
       - "scripts/fixtures/webmcp/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -18,6 +19,7 @@ on:
       - "packages/nimbus-starter-source/**"
       - "apps/www/package.json"
       - "scripts/webmcp-check.mjs"
+      - "scripts/review-check.mjs"
       - "scripts/fixtures/webmcp/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -53,3 +55,4 @@ jobs:
           }
       - run: pnpm --filter @cloudflare/nimbus-docs build
       - run: pnpm webmcp:check
+      - run: pnpm review:check

@@ -127,6 +127,10 @@ Pushes to `main` build but never update production; only the release deploy does
 | Preview URLs      | `<name>.nimbus-docs.com`; `workers.dev` off           | `<name>.demo.nimbus-docs.com` (`previews_enabled` on the custom domain); `workers.dev` off |
 | Build watch paths | Default (include `*`, exclude nothing)                | Default                                                    |
 
+The apps use `cf build`. Release jobs compare both Build Output v1 manifests against each app’s `cloudflare-output/` and run `cf deploy --prebuilt --dry-run` before deployment. Review any change to Worker identity, domains, bindings, mode or adapter version before updating these files. Older releases without them require their original workflow.
+
+Keep the existing Workers Builds preview command while it uses Wrangler. In the disposable checkout only, `build:workers` marks the cf assets noindex and writes a preview config from `wrangler.preview.json` for the prebuilt bundle. The separate fixture API and static fork previews also use explicit Wrangler configs. Production deployment stays disabled in Workers Builds.
+
 Build command for `nimbus-docs` (www):
 
 ```sh

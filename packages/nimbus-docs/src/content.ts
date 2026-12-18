@@ -287,12 +287,25 @@ function wrapNimbusMarkdown<T extends Loader>(
   if (existing) return existing as T;
 
   const globFilesOf = nimbusGlobFiles.get(loader);
+  const reviewing = transparentProxy(
+    loader,
+    new Map<string, unknown>([
+      [
+        "load",
+        async (context: Parameters<Loader["load"]>[0]) => {
+          if (loader.name === "glob-loader" && (context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview)
+            for (const [id, entry] of context.store.entries()) if (entry.filePath?.endsWith(".md")) context.store.delete(id);
+          return Reflect.apply(Reflect.get(loader, "load", loader) as Loader["load"], loader, [context]);
+        },
+      ],
+    ]),
+  );
   const wrappedLoad: Loader["load"] = async (context) => {
     const base = context.config.base || "/";
     const globFiles =
       typeof globFilesOf === "function" ? globFilesOf(context.config.root) : globFilesOf;
     const normalizeAuthoredLinks = getAuthoredLinkNormalizer();
-    const prepared = prepareMarkdownLoader(loader, {
+    const prepared = prepareMarkdownLoader(reviewing, {
       generation: NIMBUS_MARKDOWN_GENERATION,
       base,
       role,

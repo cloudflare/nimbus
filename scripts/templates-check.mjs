@@ -110,16 +110,14 @@ async function verifyRuntime(site, lane, port, expectedHomepageMarkdown, base = 
           args: [
             ...SCAFFOLD_PM_PREFIX,
             "exec",
-            "wrangler",
-            "dev",
-            "--config",
-            "dist/server/wrangler.json",
-            "--ip",
+            "astro",
+            "preview",
+            "--host",
             "127.0.0.1",
             "--port",
             String(port),
           ],
-          env: {},
+          env: { ASTRO_TELEMETRY_DISABLED: "1" },
         };
   const child = spawnCommand(command.bin, command.args, {
     cwd: site,
@@ -280,8 +278,7 @@ async function verifyRuntime(site, lane, port, expectedHomepageMarkdown, base = 
       rmSync(
         join(
           site,
-          "dist",
-          "client",
+          ".cloudflare/output/v1/workers/default/assets",
           base,
           "_nimbus",
           "agent-endpoint-assets",
@@ -527,17 +524,25 @@ assert.equal(
 );
 assert.match(readFileSync(join(site, "AGENT.md"), "utf8"), /dist\/docs-for-agents\.md/);
 run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "typecheck"], { cwd: site });
+const assets = join(site, ".cloudflare/output/v1/workers/default/assets");
 run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+if (LANE === "static" || LANE === "cloudflare") {
+  run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "exec", "cf", "deploy", "--prebuilt", "--dry-run"], { cwd: site });
+  const worker = JSON.parse(readFileSync(join(assets, "../worker.config.json"), "utf8"));
+  assert.deepEqual(Object.keys(worker.env), ["ASSETS"]);
+  assert.equal(Boolean(worker.manifest), LANE === "cloudflare");
+}
+
 
 if (LANE === "static") {
   const { JSDOM } = createRequire(join(ROOT, "packages", "nimbus-docs", "package.json"))("jsdom");
-  const readPage = (slug) => new JSDOM(readFileSync(join(site, "dist", "integrity", slug, "index.html"), "utf8")).window.document;
+  const readPage = (slug) => new JSDOM(readFileSync(join(assets, "integrity", slug, "index.html"), "utf8")).window.document;
   const plain = readPage("plain");
   const composed = readPage("composed");
   const readGenerated = () =>
     ["plain", "composed"].flatMap(slug =>
       ["md", "mdx"].map(extension =>
-        readFileSync(join(site, "dist", "integrity", slug, `index.${extension}`), "utf8"),
+        readFileSync(join(assets, "integrity", slug, `index.${extension}`), "utf8"),
       ),
     );
   const generated = readGenerated();
@@ -554,7 +559,7 @@ if (LANE === "static") {
   assert.ok(generated.some(source => source.includes("<!-- Generated Markdown can contain HTML comments and literal {braces}. -->")));
   assert.ok(generated.some(source => source.includes('<a href="/untouched">{notAnExpression}</a>')));
   assert.ok(generated.every(source => source.includes("[literal citation](api.ref:api:untouched)")), "generated sources keep fenced citation examples literal");
-  const composedMarkdown = readFileSync(join(site, "dist", "integrity", "composed", "index.md"), "utf8");
+  const composedMarkdown = readFileSync(join(assets, "integrity", "composed", "index.md"), "utf8");
   assert.ok(composedMarkdown.includes("> ```yaml\n> paths:\n>   /events:\n>     get:\n>       summary: Indented\n> ```"), "generated Markdown keeps code indentation and quotes every line inside <Aside>");
   assert.match(composedMarkdown, /^npx @cloudflare\/nimbus-docs list$/m, "generated Markdown keeps the <PackageManagers> package");
   // Reuse the content cache: prepared links and content must not change on a
@@ -573,6 +578,7 @@ if (LANE === "static") {
 }
 
 const staticRouteCandidates = [
+  join(assets, "custom-static", "index.html"),
   join(site, "dist", "custom-static", "index.html"),
   join(site, "dist", "client", "custom-static", "index.html"),
 ];
@@ -671,7 +677,7 @@ if (LANE === "static") {
     writeFileSync(configPath, config.replace('output: "static",', `output: "static",\n  ${options}`));
     run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
   };
-  const read = (file) => new JSDOM(readFileSync(join(site, "dist", file), "utf8")).window.document;
+  const read = (file) => new JSDOM(readFileSync(join(assets, "docs", file), "utf8")).window.document;
   const hrefs = (document, selector) => [...document.querySelectorAll(selector)].map((node) => node.getAttribute("href"));
 
   buildWith(`base: "/docs", trailingSlash: "never", build: { format: "file" },`);

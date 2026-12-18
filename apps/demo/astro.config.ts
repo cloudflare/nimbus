@@ -87,6 +87,7 @@ export default defineConfig({
   // Tailwind v4 — replaces the PostCSS plugin, which doesn't build under
   // Astro 7's Vite 8 bundler).
   vite: {
+    build: { sourcemap: "hidden" },
     // `build:workers` (Workers Builds previews) sets DEMO_NOINDEX=1.
     define: { "import.meta.env.DEMO_NOINDEX": JSON.stringify(process.env.DEMO_NOINDEX === "1") },
     plugins: [tailwindcss()],

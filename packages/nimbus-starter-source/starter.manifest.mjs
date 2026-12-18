@@ -42,7 +42,7 @@
  *   starter's shape. `nimbus-docs outdated` and `diff` compare them against
  *   upstream like `src/`; the CLI mirrors this list (a nimbus-docs test keeps
  *   them equal). Package-manager files and files the scaffolder rewrites
- *   (package.json, wrangler.jsonc, nimbus.json, …) differ on every site and
+ *   (package.json, cloudflare.config.ts, wrangler.jsonc, nimbus.json, …) differ on every site and
  *   stay out; their changes ship as upgrade entries.
  * @property {string[]} declinedBuildScripts Dependency names whose install
  *   scripts the generator declines in the shipped template's

@@ -1,14 +1,19 @@
 import { isSatteriProcessor, satteri } from "@astrojs/markdown-satteri";
 import type { Features, HastPluginInput, MdastPluginInput } from "satteri";
+import { isTrustedPlugin } from "../markdown/trusted.js";
+import { reviewStamp } from "./review/hooks.js";
 
 export function createDefaultMarkdownProcessor(options: {
   hastPlugins?: HastPluginInput[];
   mdastPlugins?: MdastPluginInput[];
   features?: Features;
 }): ReturnType<typeof satteri> {
+  const sitePlugins = [...(options.hastPlugins ?? []), ...(options.mdastPlugins ?? [])].some(
+    (plugin) => !isTrustedPlugin(plugin),
+  );
   return satteri({
     hastPlugins: options.hastPlugins ?? [],
-    mdastPlugins: options.mdastPlugins ?? [],
+    mdastPlugins: [...(options.mdastPlugins ?? []), reviewStamp({ sitePlugins })],
     features: { ...options.features },
   });
 }

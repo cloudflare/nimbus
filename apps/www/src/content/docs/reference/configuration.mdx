@@ -48,6 +48,7 @@ export default defineConfig({
 | `versions`                       | object            | Versioning manifest — each version is its own content collection.             |
 | `rendering`                      | object            | Build or request rendering policy for canonical content collection routes.    |
 | `agents`                         | object            | Agent services and discovery. `agents.mcp` serves a remote MCP server; `agents.discovery: false` leaves origin-root discovery to another site. |
+| `review`                         | object            | `review.enabled: false` removes [review mode](/writing/review-mode) from `astro dev`. Default `true`. `review.shortcut` sets the keys that toggle it (default `"Mod+Shift+E"`), or `false` for the button only. |
 | `sources`                        | object            | Git repositories collections and API specs read. See [Content from other sources](/content-sources/git). |
 | `api` | array | API references generated from specs, one entry each. See [OpenAPI options](/api-reference/openapi/options). |
 | `apiReferences` | array | API references on other Nimbus sites that this site cites. See [Cite API pages](/api-reference/citations#cite-an-api-hosted-elsewhere). |
@@ -117,7 +118,7 @@ Links you write keep the path you wrote; Nimbus only adds Astro's `base`, so lea
 
 With `trailingSlash: "always"` or `"never"`, the other shape gets a 404 in `astro dev`, and often a redirect or 404 in production. `nimbus/internal-link` doesn't check trailing slashes.
 
-On Cloudflare, a static site with `trailingSlash: "always"` and `build.format: "file"` writes `guides.html` but links `/guides/`, and Cloudflare redirects `/guides/` to `/guides` by default. The build and `nimbus-docs check` warn about it; set `"assets": { "html_handling": "force-trailing-slash" }` in `wrangler.jsonc` to serve `/guides/` directly.
+On Cloudflare, a static site with `trailingSlash: "always"` and `build.format: "file"` writes `guides.html` but links `/guides/`, and Cloudflare redirects `/guides/` to `/guides` by default. The build and `nimbus-docs check` warn about it; set `worker.assets.htmlHandling` to `"force-trailing-slash"` in `cloudflare.config.ts` or use `"assets": { "html_handling": "force-trailing-slash" }` in `wrangler.jsonc` to serve `/guides/` directly.
 
 ## Integration options
 

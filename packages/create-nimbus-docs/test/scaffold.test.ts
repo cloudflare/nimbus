@@ -42,7 +42,7 @@ function makeTemplate(pkgJson = `{ "name": "template", "version": "0.0.0" }`): s
   fs.writeFileSync(path.join(dir, "package.json"), pkgJson);
   fs.writeFileSync(
     path.join(dir, "astro.config.ts"),
-    `import { defineConfig } from "astro/config";\nexport default defineConfig({\n  // nimbus:adapter\n});\n`,
+    `import { defineConfig } from "astro/config";\nexport default defineConfig({\n  // nimbus:adapter\n  output: "static",\n});\n`,
   );
   fs.writeFileSync(path.join(dir, "gitignore"), "node_modules\ndist\n");
   // The build-scripts config copy-template.mjs generates, so the workerd append
@@ -69,14 +69,6 @@ function makeTemplate(pkgJson = `{ "name": "template", "version": "0.0.0" }`): s
 
 function makeCwd(): string {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-cwd-"));
-  // A wrangler the scaffold target resolves from its parent, the way a
-  // workspace hoists it: a new wrangler.jsonc takes its compatibility date
-  // from this workerd, and no test reaches the registry.
-  fs.mkdirSync(path.join(cwd, "node_modules", "wrangler"), { recursive: true });
-  fs.writeFileSync(
-    path.join(cwd, "node_modules", "wrangler", "package.json"),
-    JSON.stringify({ name: "wrangler", version: "4.150.0", dependencies: { workerd: "1.20250101.1" } }),
-  );
   return cwd;
 }
 
@@ -284,7 +276,7 @@ test("preview mode fails loud when bundled templates are missing", async () => {
   }
 });
 
-test("cloudflare target declines workerd's build script alongside wrangler", async () => {
+test("cloudflare target declines workerd's build script alongside cf", async () => {
   const cwd = makeCwd();
   const tmpl = makeTemplate();
   try {
@@ -294,14 +286,20 @@ test("cloudflare target declines workerd's build script alongside wrangler", asy
     );
     const target = path.join(cwd, "my-docs");
 
-    // wrangler was injected (it pulls workerd, a third build-script package).
+    // cf was injected (it pulls workerd, a third build-script package).
     const pkg = JSON.parse(
       fs.readFileSync(path.join(target, "package.json"), "utf8"),
     );
-    assert.ok(pkg.devDependencies?.wrangler, "wrangler injected for cloudflare");
-    // Its compatibility date is the resolved wrangler's workerd date, not today's.
-    const wrangler = JSON.parse(fs.readFileSync(path.join(target, "wrangler.jsonc"), "utf8"));
-    assert.equal(wrangler.compatibility_date, "2025-01-01");
+    assert.equal(pkg.devDependencies?.cf, "1.1.0");
+    assert.equal(pkg.devDependencies?.wrangler, undefined);
+    const provider = fs.readFileSync(path.join(target, "cloudflare.config.ts"), "utf8");
+    assert.match(provider, /notFoundHandling: "404-page"/);
+    assert.doesNotMatch(provider, /compatibilityFlags/);
+    const astro = fs.readFileSync(path.join(target, "astro.config.ts"), "utf8");
+    assert.match(astro, /output: "static"/);
+    assert.match(astro, /imageService: "compile"/);
+    assert.match(astro, /session: false/);
+
 
     // workerd is declined in BOTH schemes, without a blanket approval.
     const ws = fs.readFileSync(path.join(target, "pnpm-workspace.yaml"), "utf8");

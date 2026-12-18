@@ -14,7 +14,8 @@ import path from "node:path";
 
 import { satisfies } from "semver";
 
-import { ADAPTER_IDS, ADAPTER_RECIPES, supportedRangeOf } from "../_internal/adapters.js";
+import { cloudflareProject, cfNodeError, CF_PINS } from "../_internal/cloudflare-project.js";
+import { CF_ADAPTER, ADAPTER_IDS, ADAPTER_RECIPES, supportedRangeOf } from "../_internal/adapters.js";
 import { readBuildEnv } from "../_internal/dotenv.js";
 import { readInstalledVersion } from "../_internal/installed-version.js";
 import { deriveFootprint, type FeatureRecipe } from "../_internal/footprint.js";
@@ -27,7 +28,6 @@ import type { CheckFinding, Note, ScopeReport } from "./finding.js";
 import { lineOf, relFile } from "./loc.js";
 import {
   depInstalled,
-  fileExists,
   hasPackageJson,
   readDependencyNames,
 } from "./probe.js";
@@ -62,7 +62,7 @@ export function checkEnv(cwd: string, parsed: ConfigParseResult): ScopeReport {
     checkPagefind(cwd, findings, parsed);
     checkMcpSdk(cwd, findings, parsed);
     checkOpenApiParser(cwd, findings, parsed);
-    checkWrangler(cwd, findings);
+    checkCloudflare(cwd, findings);
     checkAdapterVersions(cwd, findings);
     const features = deriveFootprint(readDependencyNames(cwd));
     findings.push(
@@ -285,11 +285,31 @@ function checkMcpSdk(
   });
 }
 
-const WRANGLER_CONFIGS = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"];
-
-function checkWrangler(cwd: string, findings: CheckFinding[]): void {
-  const isCloudflare = WRANGLER_CONFIGS.some((f) => fileExists(cwd, f));
-  if (!isCloudflare) return;
+function checkCloudflare(cwd: string, findings: CheckFinding[]): void {
+  const project = cloudflareProject(cwd);
+  if (project.warning) {
+    findings.push({ scope: "env", code: "nimbus/cloudflare-config", severity: "warn",
+      message: project.warning, fixable: false });
+    return;
+  }
+  if (project.cf) {
+    const nodeError = cfNodeError();
+    if (nodeError) findings.push({ scope: "env", code: "nimbus/cf-node", severity: "warn",
+      message: nodeError, fixable: false });
+    const declared = readDependencyNames(cwd);
+    const cli = declared.has("cf") && readInstalledVersion(cwd, "cf");
+    if (cli && !satisfies(cli, "^1.1.0")) {
+      findings.push({ scope: "env", code: "nimbus/cf-version", severity: "warn",
+        message: `Found cf@${cli}. Install cf@${CF_PINS.cf} for this Cloudflare setup.`, fixable: false });
+    }
+    for (const [name, pin] of [["cf", CF_PINS.cf], ["@astrojs/cloudflare", CF_PINS.adapter]] as const) {
+      if (declared.has(name) && depInstalled(cwd, name)) continue;
+      findings.push({ scope: "env", code: name === "cf" ? "nimbus/cf-missing" : "nimbus/adapter-missing",
+        severity: "warn", message: `Install ${name}@${pin} locally for cloudflare.config.ts.`, fixable: false });
+    }
+    return;
+  }
+  if (!project.wrangler) return;
   if (depInstalled(cwd, "wrangler")) return;
   findings.push({
     scope: "env",
@@ -314,7 +334,9 @@ function checkWrangler(cwd: string, findings: CheckFinding[]): void {
 function checkAdapterVersions(cwd: string, findings: CheckFinding[]): void {
   const declared = readDependencyNames(cwd);
   for (const id of ADAPTER_IDS) {
-    const recipe = ADAPTER_RECIPES[id];
+    const project = cloudflareProject(cwd);
+    if (id === "cloudflare" && project.warning) continue;
+    const recipe = id === "cloudflare" && project.cf ? CF_ADAPTER : ADAPTER_RECIPES[id];
     const { pkg, installSpec } = recipe;
     if (!declared.has(pkg)) continue;
     const installed = readInstalledVersion(cwd, pkg);

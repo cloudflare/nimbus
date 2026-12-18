@@ -67,6 +67,7 @@ import {
   type MountWarning,
   type UnreadRoute,
 } from "./_internal/collection-routes.js";
+import { cloudflareProject } from "./_internal/cloudflare-project.js";
 import { cloudflareRequestSignalWarning, cloudflareTrailingSlashWarning } from "./_internal/cloudflare-trailing-slash.js";
 import { copyMarkdownImages } from "./_internal/markdown-images-copy.js";
 import { setMarkdownImageSlicePrefix } from "./_internal/markdown-images.js";
@@ -258,6 +259,10 @@ import { createSitemapSerialize, sitemapSources } from "./_internal/sitemap-last
 import { isSitemapRoutePattern, sitemapAliasIntegration } from "./_internal/sitemap-alias.js";
 import { setMarkdownFeatures } from "./_internal/markdown-features.js";
 import { MATH_PLUGIN } from "./markdown/math.js";
+import { notePreparation } from "./_internal/review/state.js";
+import { reviewClient } from "./_internal/review/client.js";
+import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
+import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
 import { SHALLOW_CLONE_MESSAGE, loadLastUpdatedIndex } from "./_internal/git-last-updated.js";
 import { virtualLastUpdatedPlugin } from "./_internal/last-updated-virtual.js";
 import {
@@ -1283,7 +1288,14 @@ export function nimbus(
         const projectRoot = fileURLToPath(astroConfig.root);
         // Collection URLs come from route files; resolved first, since every
         // URL built below depends on them.
-        if (command === "dev") addWatchFile(collectionRoutesSentinel(projectRoot));
+        if (command === "dev") {
+          // Start watching an existing file. A first write into a newly
+          // created directory can be missed during Vite's initial scan.
+          const sentinel = collectionRoutesSentinel(projectRoot);
+          fs.mkdirSync(path.dirname(sentinel), { recursive: true });
+          if (!fs.existsSync(sentinel)) fs.writeFileSync(sentinel, "", { flag: "wx" });
+          addWatchFile(sentinel);
+        }
         const routeScan = findCollectionRoutes(srcDir, projectRoot);
         unreadRoutesForBuild = routeScan.unread;
         const mountDecision = decideMounts(routeScan.found);
@@ -1732,7 +1744,7 @@ export function nimbus(
               warn: (message) => {
                 if (
                   adapterNameForBuild === "@astrojs/cloudflare" ||
-                  ["wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
+                  ["cloudflare.config.ts", "wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
                     fs.existsSync(path.join(projectRoot, file)),
                   )
                 )
@@ -2078,6 +2090,16 @@ export function nimbus(
             .some((plugin) => typeof plugin === "function" && MATH_PLUGIN in plugin)
         ) {
           params.injectScript("page-ssr", 'import "@cloudflare/nimbus-docs/styles/math.css";');
+        }
+        const reviewOn = command === "dev" && config.review?.enabled !== false;
+        installReviewHooks(reviewOn);
+        if (reviewOn) {
+          const configured = config.review?.shortcut ?? DEFAULT_REVIEW_SHORTCUT;
+          const shortcut = configured === false ? null : parseReviewShortcut(configured);
+          params.injectScript?.(
+            "page",
+            `(${reviewClient.toString()})(${scriptValue(REVIEW_TOKEN)}, import.meta.hot, ${scriptValue(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"), ${scriptValue(typeof shortcut === "object" ? shortcut : null)});`,
+          );
         }
 
         // Materialize the resolved lint config so the standalone
@@ -3087,7 +3109,7 @@ export function nimbus(
           await import("./_internal/markdown-processor-decorator.js");
         const { markdownSourcePlugin } =
           await import("./_internal/markdown-source-vite-plugin.js");
-        const { devContentStorePlugin } =
+        const { devContentStorePlugin, devContentImportsPlugin } =
           await import("./_internal/dev-content-store.js");
         const authoredLinkBase = astroConfig.base || "/";
         // One authored-source pipeline for `.md` (processor) and `.mdx` (Vite):
@@ -3105,11 +3127,13 @@ export function nimbus(
           source: string,
           sourceId: string | undefined,
           format: "markdown" | "mdx",
-        ) =>
-          authoredLinks.normalizeAuthoredLinks(
+        ) => {
+          const prepared = authoredLinks.normalizeAuthoredLinks(
             resolveAuthoredCitations(rewriteSourceLinks(source, sourceId), sourceId),
             { base: authoredLinkBase, format, sourceId },
           );
+          return notePreparation(sourceId, source, prepared, format);
+        };
         const preparedMarkdownProcessor = decorateMarkdownProcessor(
           markdownProcessor as import("astro/markdown").MarkdownProcessor,
           (source, renderOptions) =>
@@ -3247,6 +3271,7 @@ export function nimbus(
                     );
                 },
               },
+              ...(command === "dev" ? [devContentImportsPlugin(projectRoot)] : []),
               ...(command === "dev" &&
               (astroConfig.experimental?.collectionStorage ?? "single-file") === "single-file"
                 ? [devContentStorePlugin(path.join(projectRoot, ".astro", "data-store.json"))]
@@ -3282,9 +3307,9 @@ export function nimbus(
               }) as import("./_internal/virtual-config.js").VitePluginLike,
               {
                 name: "nimbus-docs:page-assets-staging",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   // A slice stages only the families and nav lists of the
                   // API collections it holds: the others were prepared for
                   // citations at config:setup, but their collections are
@@ -3334,9 +3359,9 @@ export function nimbus(
               {
                 name: "nimbus-docs:agent-endpoint-assets",
                 enforce: "pre",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   if (!outputOptions.dir) return;
                   const outputRoot = path.resolve(
                     projectRoot,
@@ -3445,6 +3470,7 @@ export function nimbus(
               },
             ],
             optimizeDeps: {
+              ...(command === "dev" && config.review?.enabled !== false ? { include: ["@cloudflare/nimbus-docs/review-editor"] } : {}),
               rolldownOptions: {
                 resolve: {
                   alias: {
@@ -3492,6 +3518,8 @@ export function nimbus(
         logger,
       }) => {
         if (building) {
+          const { warning } = cloudflareProject(projectRootForBuild);
+          if (warning) logger?.warn(warning);
           const trailingSlashWarning = cloudflareTrailingSlashWarning(projectRootForBuild, {
             output: buildOutput,
             trailingSlash: astroConfig.trailingSlash,
@@ -3547,7 +3575,9 @@ export function nimbus(
             throw new Error(`nimbus-docs: ${message}`);
           }
           if (baseline.fromVersion) {
+            const project = cloudflareProject(migrationRoot);
             const reviews = selectUpgradeEntries(baseline.fromVersion, baseline.targetVersion, {
+              wrangler: project.wrangler && !project.warning,
               api: (config.api?.length ?? 0) > 0,
             });
             const requiredReviews = reviews.filter((entry) => entry.mode !== "optional");
@@ -3680,6 +3710,13 @@ export function nimbus(
         // this hook only once its setup succeeded): the old server's
         // transformed specs can go.
         serveDevSpecLeases(projectRootForBuild);
+        if (config.review?.enabled !== false)
+          registerReviewServer(
+            server as never,
+            projectRootForBuild,
+            (file) => isPreparedMarkdownSourceFile(projectRootForBuild, file),
+            refreshContent ? () => refreshContent({ context: { nimbusReview: true } }) : undefined,
+          );
         reloadDevModules = () => {
           // workerd executes in a separate Vite module runner. Invalidating
           // only Node's compatibility graph leaves its virtual modules and
