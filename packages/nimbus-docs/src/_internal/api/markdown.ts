@@ -632,6 +632,8 @@ function renderResponses(responses: ApiResponseView[], out: string[], base?: str
       renderResponseHeaders(response, out, base);
       // A body that isn't JSON says what it is, even as the only one.
       if (response.mediaType && !isJson(response.mediaType)) out.push(`#### Body (${inlineText(response.mediaType)})`, "");
+      // After a header list, the body's fields need their own label.
+      else if (response.headers?.length && (primary.fields.length > 0 || primary.union || primary.scalar)) out.push("Body:", "");
       renderMediaBody(primary, out, base);
       continue;
     }

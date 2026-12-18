@@ -53,7 +53,7 @@ export function foldAllOf(schema: OpenApiSchema): OpenApiSchema {
 
 export function parameterDeprecated(param: OpenApiParameter): boolean | undefined {
   if (param.deprecated !== undefined) return param.deprecated;
-  const schema = param.content ? Object.values(param.content)[0]?.schema : param.schema;
+  const schema = parameterSchema(param);
   return schema && foldAllOf(schema).deprecated === true ? true : undefined;
 }
 
@@ -186,4 +186,19 @@ export function primaryMediaSchema(
   content: Record<string, OpenApiMediaType> | undefined,
 ): OpenApiSchema | undefined {
   return primaryMediaEntry(content)?.media.schema;
+}
+
+/** A parameter's or header's `content` entry, when it declares one. */
+export function parameterMedia(param: unknown): OpenApiMediaType | undefined {
+  if (!isPlainObject(param) || !isPlainObject(param.content)) return undefined;
+  const entries = Object.entries(param.content).filter(([, media]) => isPlainObject(media));
+  return primaryMediaEntry(Object.fromEntries(entries) as Record<string, OpenApiMediaType>)?.media;
+}
+
+/** A parameter's or header's schema: its own `schema`, else its `content` entry's. */
+export function parameterSchema(param: unknown): OpenApiSchema | undefined {
+  if (!isPlainObject(param)) return undefined;
+  if (isPlainObject(param.schema)) return param.schema as OpenApiSchema;
+  const schema = parameterMedia(param)?.schema;
+  return isPlainObject(schema) ? schema : undefined;
 }
