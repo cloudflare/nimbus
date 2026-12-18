@@ -56,6 +56,8 @@ import {
   itemsOf,
   orderedMediaEntries,
   parameterDeprecated,
+  parameterMedia,
+  parameterSchema,
   primaryMediaEntry,
   typeLabel,
 } from "./schema-algebra.js";
@@ -412,10 +414,12 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
     ctx.node(respCoord, "response", coord, facts);
     responses.push(respCoord);
     const respFieldPaths: string[] = [];
+    const declaresHeaders = Object.keys(response.headers ?? {}).some((name) => name.toLowerCase() !== "content-type");
     if (respSchema) {
       if (walkFields(ctx.resolver, respSchema, new Set(), (fieldPath, fieldSchema, required, _topLevelName, parentPath, rawField, kind, repeat) => {
         respFieldPaths.push(fieldPath);
         const fieldCoord = responseFieldCoordinate(coord, status, fieldPath);
+        if (declaresHeaders && fieldPath === "header") ctx.registry.warnShadowing(fieldCoord, fieldPath, respSource);
         // A nested response field parents to its container field; a top-level
         // one parents to the response node, not the operation.
         const parent = parentPath
@@ -558,15 +562,18 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
 
 /** A parameter's example for its row, in order: its own `example`; the first
  *  `examples` entry with an inline `value` (an `externalValue` is never
- *  fetched); its schema's `example`, then the first of its schema's
+ *  fetched); the same two on its `content` entry; its schema's `example`, then the first of its schema's
  *  `examples` (OAS 3.1). Falsy values, `null` included, count. */
-function parameterExample(param: OpenApiParameter): unknown {
-  if (param.example !== undefined) return param.example;
-  for (const entry of Object.values(param.examples ?? {})) {
-    if (entry && typeof entry === "object" && "value" in entry && entry.value !== undefined) return entry.value;
+function parameterExample(param: OpenApiParameter, schema: OpenApiSchema | undefined): unknown {
+  const media = parameterMedia(param);
+  for (const holder of [param, media]) {
+    if (holder?.example !== undefined) return holder.example;
+    for (const entry of Object.values(holder?.examples ?? {})) {
+      if (entry && typeof entry === "object" && "value" in entry && entry.value !== undefined) return entry.value;
+    }
   }
-  if (param.schema?.example !== undefined) return param.schema.example;
-  return Array.isArray(param.schema?.examples) ? param.schema.examples[0] : undefined;
+  if (schema?.example !== undefined) return schema.example;
+  return Array.isArray(schema?.examples) ? schema.examples[0] : undefined;
 }
 
 /** Where a parameter is declared: its index in the operation's list, or in the
@@ -598,7 +605,8 @@ function addParameter(
   ctx.registry.register(coord, "parameter", { source });
   // Fold `allOf` first, as a field's schema is, so a wrapped array or object
   // keeps its type and fields.
-  const schema = param.schema && foldAllOf(param.schema);
+  const declared = parameterSchema(param);
+  const schema = declared && foldAllOf(declared);
   const facts: ParameterFacts = {
     kind: "parameter",
     location,
@@ -609,7 +617,7 @@ function addParameter(
     constraints: constraintsOf(schema),
     default: schema?.default,
     enum: schema?.enum,
-    example: parameterExample(param),
+    example: parameterExample(param, declared),
   };
   if (param.name.includes(".")) facts.name = param.name;
   const union = schema
