@@ -3,6 +3,7 @@
   "oldestSupportedVersion": "0.11.0",
   "appliesTo": {
     "wrangler": ["cloudflare-cli"],
+    "coordinates": ["coordinate-documents"],
     "api": [
       "api-auth-details",
       "api-auth-scheme-names",

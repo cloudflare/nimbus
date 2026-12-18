@@ -42,7 +42,7 @@ interface UpgradeManifest {
   schemaVersion: 1;
   oldestSupportedVersion: string;
   /** Entry ids that can only matter to sites using a feature; other sites skip them. */
-  appliesTo?: { wrangler?: string[]; api?: string[] };
+  appliesTo?: { wrangler?: string[]; api?: string[]; coordinates?: string[] };
   entries: UpgradeEntry[];
 }
 
@@ -55,6 +55,8 @@ export function runningNimbusVersion(): string {
 /** What a site uses, for skipping upgrade entries that can't apply to it. */
 export interface SiteScope {
   api: boolean;
+  /** Cites another site's API through `apiReferences`. */
+  apiReferences?: boolean;
   wrangler?: boolean;
 }
 
@@ -71,7 +73,7 @@ export function siteScope(projectRoot: string, srcDirOverride?: string): SiteSco
   const provider = wrangler && !warning ? { wrangler: true } : {};
   // An API can be configured without any content collection (`bundle: false`),
   // so an `api` key in the Astro config also keeps API reviews.
-  if (configDeclaresApi(projectRoot)) return { ...provider, api: true };
+  if (configDeclares(projectRoot, "api")) return { ...provider, api: true };
   const { srcDir } = resolveMigrationSrcDir(projectRoot, srcDirOverride);
   if (!srcDir) return { ...provider, api: true };
   for (const name of ["content.config.ts", "content.config.mts", "content.config.js", "content.config.mjs"]) {
@@ -81,18 +83,19 @@ export function siteScope(projectRoot: string, srcDirOverride?: string): SiteSco
     const usesApiCollection = (node: ts.Node) =>
       (ts.isIdentifier(node) && node.text === "apiCollection") ||
       (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === "apiCollection");
-    return { ...provider, api: moduleMayDeclareApi(file, new ModuleScan(projectRoot, usesApiCollection)) };
+    if (moduleMayDeclareApi(file, new ModuleScan(projectRoot, usesApiCollection))) return { ...provider, api: true };
+    return configDeclares(projectRoot, "apiReferences") ? { ...provider, api: false, apiReferences: true } : { ...provider, api: false };
   }
   return { ...provider, api: true };
 }
 
 /**
- * Whether the Astro config may set an `api` entry. When `nimbus({...})` takes
- * an object literal, its keys decide. Otherwise (a variable, a helper, a
- * spread) the config counts as an API if it, or a local module it imports,
- * builds an object with an `api` key or assigns one.
+ * Whether the Astro config may set `key` (`api` or `apiReferences`). When
+ * `nimbus({...})` takes an object literal, its keys decide. Otherwise (a
+ * variable, a helper, a spread) the config counts if it, or a local module it
+ * imports, builds an object with that key or assigns one.
  */
-function configDeclaresApi(projectRoot: string): boolean {
+function configDeclares(projectRoot: string, key: string): boolean {
   let parsed: ReturnType<typeof parseNimbusConfig>;
   try {
     parsed = parseNimbusConfig(projectRoot);
@@ -103,14 +106,14 @@ function configDeclaresApi(projectRoot: string): boolean {
   const file = parsed.ok ? parsed.location.file : parsed.file;
   if (!file) return true;
   if (parsed.ok && !parsed.unresolved.includes("...spread")) {
-    if (parsed.location.fields.has("api") || parsed.unresolved.includes("api")) return true;
-    // The literal can still gain an `api` later, through any reference to it.
-    return moduleMayDeclareApi(file, new ModuleScan(projectRoot, addsApi), { followImports: false });
+    if (parsed.location.fields.has(key) || parsed.unresolved.includes(key)) return true;
+    // The literal can still gain the key later, through any reference to it.
+    return moduleMayDeclareApi(file, new ModuleScan(projectRoot, (node) => adds(node, key)), { followImports: false });
   }
   // An object literal's own key (a destructuring pattern is a different node).
-  const setsApi = (node: ts.Node) =>
-    (ts.isObjectLiteralExpression(node) && node.properties.some((property) => namesApi(property.name))) || addsApi(node);
-  return moduleMayDeclareApi(file, new ModuleScan(projectRoot, setsApi));
+  const sets = (node: ts.Node) =>
+    (ts.isObjectLiteralExpression(node) && node.properties.some((property) => names(property.name, key))) || adds(node, key);
+  return moduleMayDeclareApi(file, new ModuleScan(projectRoot, sets));
 }
 
 const ASSIGNMENTS = new Set([
@@ -120,15 +123,15 @@ const ASSIGNMENTS = new Set([
   ts.SyntaxKind.AmpersandAmpersandEqualsToken,
 ]);
 
-/** `x.api = …` (or `??=`, `||=`, `&&=`), `x["api"] = …`, or `Object.assign(x, { api })`. */
-function addsApi(node: ts.Node): boolean {
-  if (ts.isBinaryExpression(node)) return ASSIGNMENTS.has(node.operatorToken.kind) && assignsApi(node.left);
+/** `x.api = …` (or `??=`, `||=`, `&&=`), `x["api"] = …`, or `Object.assign(x, { api })`, for `key`. */
+function adds(node: ts.Node, key: string): boolean {
+  if (ts.isBinaryExpression(node)) return ASSIGNMENTS.has(node.operatorToken.kind) && assigns(node.left, key);
   return (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     node.expression.getText() === "Object.assign" &&
     node.arguments.slice(1).some(
-      (argument) => !ts.isObjectLiteralExpression(argument) || argument.properties.some((property) => namesApi(property.name) || ts.isSpreadAssignment(property)),
+      (argument) => !ts.isObjectLiteralExpression(argument) || argument.properties.some((property) => names(property.name, key) || ts.isSpreadAssignment(property)),
     )
   );
 }
@@ -238,19 +241,19 @@ function scriptKind(file: string): ts.ScriptKind {
   return file.endsWith(".jsx") ? ts.ScriptKind.JSX : ts.ScriptKind.JS;
 }
 
-/** A property name that is, or may be, `api`. A computed key that isn't a string may be. */
-function namesApi(name: ts.PropertyName | undefined): boolean {
+/** A property name that is, or may be, `key`. A computed key that isn't a string may be. */
+function names(name: ts.PropertyName | undefined, key: string): boolean {
   if (!name) return false;
   if (ts.isComputedPropertyName(name)) {
-    return ts.isStringLiteralLike(name.expression) ? name.expression.text === "api" : true;
+    return ts.isStringLiteralLike(name.expression) ? name.expression.text === key : true;
   }
-  return (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === "api";
+  return (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === key;
 }
 
-function assignsApi(target: ts.Expression): boolean {
-  if (ts.isPropertyAccessExpression(target)) return target.name.text === "api";
+function assigns(target: ts.Expression, key: string): boolean {
+  if (ts.isPropertyAccessExpression(target)) return target.name.text === key;
   if (ts.isElementAccessExpression(target)) {
-    return ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression.text === "api" : true;
+    return ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression.text === key : true;
   }
   return false;
 }
@@ -298,6 +301,7 @@ export function selectUpgradeEntries(fromVersion: string, targetVersion: string,
     .filter((entry) => gt(entry.introducedIn, fromBoundary) && lte(entry.introducedIn, withoutPrerelease(targetVersion)))
     .filter((entry) => !scope || scope.wrangler || !UPGRADE_MANIFEST.appliesTo?.wrangler?.includes(entry.id))
     .filter((entry) => !scope || scope.api || !UPGRADE_MANIFEST.appliesTo?.api?.includes(entry.id))
+    .filter((entry) => !scope || scope.api || scope.apiReferences || !UPGRADE_MANIFEST.appliesTo?.coordinates?.includes(entry.id))
     .sort((a, b) => compare(a.introducedIn, b.introducedIn) || a.id.localeCompare(b.id));
 }
 
