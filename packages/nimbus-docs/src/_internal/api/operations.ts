@@ -13,6 +13,7 @@ import {
   RESERVED_ROUTE_SEGMENTS,
   responseCoordinate,
   responseFieldCoordinate,
+  responseHeaderCoordinate,
   responseMediaCoordinate,
   responseMediaFieldCoordinate,
   routeIdentityFault,
@@ -26,6 +27,7 @@ import { resolveOperationRoute, routeSlugFault } from "./route-policy.js";
 import {
   HTTP_METHODS,
   type HttpMethod,
+  type OpenApiHeader,
   type OpenApiMediaType,
   type OpenApiOperation,
   type OpenApiParameter,
@@ -410,6 +412,12 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
     if (respEntry) facts.mediaType = respEntry.mediaType;
     ctx.node(respCoord, "response", coord, facts);
     responses.push(respCoord);
+    for (const [name, header] of Object.entries(response.headers ?? {})) {
+      // OpenAPI ignores a response header named Content-Type: the response's
+      // `content` map already declares the media types.
+      if (name.toLowerCase() === "content-type" || !header || typeof header !== "object") continue;
+      addResponseHeader(ctx, { opCoord: coord, status, respCoord, respSource, rawResponse }, name, header);
+    }
     const respFieldPaths: string[] = [];
     if (respSchema) {
       if (walkFields(ctx.resolver, respSchema, new Set(), (fieldPath, fieldSchema, required, _topLevelName, parentPath, rawField, kind, repeat) => {
@@ -547,7 +555,7 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
  *  `examples` entry with an inline `value` (an `externalValue` is never
  *  fetched); its schema's `example`, then the first of its schema's
  *  `examples` (OAS 3.1). Falsy values, `null` included, count. */
-function parameterExample(param: OpenApiParameter): unknown {
+function parameterExample(param: Pick<OpenApiParameter, "example" | "examples" | "schema">): unknown {
   if (param.example !== undefined) return param.example;
   for (const entry of Object.values(param.examples ?? {})) {
     if (entry && typeof entry === "object" && "value" in entry && entry.value !== undefined) return entry.value;
@@ -617,6 +625,56 @@ function addParameter(
     }, rawSchema, "request")) warnFieldCeiling(ctx.registry, coord, source, `parameter ${param.name}`);
   }
   return coord;
+}
+
+function addResponseHeader(
+  ctx: ParseContext,
+  response: {
+    opCoord: Coordinate;
+    status: string;
+    respCoord: Coordinate;
+    respSource: string;
+    rawResponse: unknown;
+  },
+  name: string,
+  header: OpenApiHeader,
+): void {
+  const { opCoord, status, respCoord, respSource, rawResponse } = response;
+  const coord = responseHeaderCoordinate(opCoord, status, name);
+  const source = pointerAt(respSource, "headers", name);
+  ctx.registry.register(coord, "parameter", { source });
+  const headerContent = header.content as Record<string, OpenApiMediaType> | undefined;
+  const sourceSchema = header.schema ?? primaryMediaEntry(headerContent)?.media.schema;
+  const schema = sourceSchema && foldAllOf(sourceSchema);
+  const facts: ParameterFacts = {
+    kind: "parameter",
+    location: "header",
+    type: typeLabel(schema),
+    required: header.required ?? false,
+    description: asString(header.description) ?? asString(schema?.description),
+    deprecated: header.deprecated,
+    constraints: constraintsOf(schema),
+    default: schema?.default,
+    enum: schema?.enum,
+    example: parameterExample(header),
+  };
+  if (name.includes(".")) facts.name = name;
+  const rawSchema = ctx.resolver.rawResponseHeaderSchema(rawResponse, name);
+  const union = schema
+    ? ctx.resolver.unionPreferRaw(rawSchema, schema, itemsOf(schema), coord)
+    : undefined;
+  if (union) facts.union = union;
+  const extensions = extensionValues(ctx.extensions, header, schema);
+  if (extensions) facts.extensions = extensions;
+  ctx.node(coord, "parameter", respCoord, facts, source);
+
+  // An object header lists its fields, as an object parameter does.
+  if (schema) {
+    if (walkFields(ctx.resolver, schema, new Set(), (fieldPath, fieldSchema, required, _topLevelName, parentPath, rawField, kind, repeat) => {
+      const parent = parentPath ? parameterFieldCoordinate(coord, parentPath) : coord;
+      addField(ctx, parameterFieldCoordinate(coord, fieldPath), parent, fieldSchema, required, kind, source, rawField, repeat);
+    }, rawSchema, "response")) warnFieldCeiling(ctx.registry, coord, source, `response header ${name}`);
+  }
 }
 
 function addBodyFields(

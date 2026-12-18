@@ -684,10 +684,16 @@ function responseViews(view: ModelView, opCoord: Coordinate): ApiResponseView[] 
   return responses.map((node) => {
     const f = node.facts as ResponseFacts;
     const bounded = boundFields(topLevelFields(view, node.id));
+    const headerNodes = requiredFirst(
+      view.childrenOf(node.id).filter((n) => n.kind === "parameter"),
+    );
     const out: ApiResponseView = {
       coordinate: node.id,
       status: f.status,
       anchor: coordinateAnchor(`response-${f.status}`),
+      ...(headerNodes.length > 0
+        ? { headers: headerNodes.map((header) => fieldView(view, header)) }
+        : {}),
       fields: bounded.fields,
     };
     const statusClass = statusClassOf(f.status);
