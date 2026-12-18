@@ -41,14 +41,14 @@ const commands: Record<
   Partial<Record<CommandType, string>> & { dev: string }
 > = {
   npm: {
-    add: "npm i",
+    add: "npm install",
     create: "npm create",
     dlx: "npx",
     exec: "npx",
     install: "npm install",
     run: "npm run",
     remove: "npm uninstall",
-    dev: "-D",
+    dev: "--save-dev",
   },
   yarn: {
     add: "yarn add",
@@ -58,7 +58,7 @@ const commands: Record<
     install: "yarn install",
     run: "yarn run",
     remove: "yarn remove",
-    dev: "-D",
+    dev: "--dev",
   },
   pnpm: {
     add: "pnpm add",
@@ -68,7 +68,7 @@ const commands: Record<
     install: "pnpm install",
     run: "pnpm run",
     remove: "pnpm remove",
-    dev: "-D",
+    dev: "--save-dev",
   },
   bun: {
     add: "bun add",
@@ -78,7 +78,7 @@ const commands: Record<
     install: "bun install",
     run: "bun run",
     remove: "bun remove",
-    dev: "-d",
+    dev: "--dev",
   },
 };
 
