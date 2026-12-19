@@ -125,20 +125,21 @@ export function remoteOperations(options: {
       };
     }
     const { files, resolved } = reading;
-    let done!: Promise<string>;
-    done = (async () => {
+    const latest = { revision, index } as NonNullable<typeof read>;
+    const done = (async () => {
       const next = index.remotePageSources();
       const operations = await readRemoteOperations({ values: values(), scopes: next, files, unavailable, resolved });
-      if (read && read.done !== done) return read.done;
+      if (read && read !== latest) return read.done;
       if (prune) await files.prune();
       scopes = next;
       snapshot = operations;
       sources = new Map();
       return `export const operations = JSON.parse(${JSON.stringify(JSON.stringify(operations))});\n`;
     })();
-    read = { revision, index, done };
+    latest.done = done;
+    read = latest;
     done.catch(() => {
-      if (read?.done === done) read = undefined;
+      if (read === latest) read = undefined;
     });
     return done;
   };
