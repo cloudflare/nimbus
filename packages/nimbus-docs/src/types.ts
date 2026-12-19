@@ -542,7 +542,8 @@ export interface ApiSpec {
   /**
    * Publish each operation's data beside the coordinates, so other sites can show
    * it in `ApiFields`, `ApiExample` and `ApiOperations`. Default `true` when
-   * `publishCoordinates` is, unless `publishSpec` is `false`. Applies to every version.
+   * `publishCoordinates` is. With `bundle: true`, `publishSpec: false` turns it off
+   * too; with `bundle: false` the data is already deployed. Applies to every version.
    */
   publishPages?: boolean;
   /**

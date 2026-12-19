@@ -845,7 +845,8 @@ export function nimbus(
     Object.fromEntries(Object.entries(byCollection).filter(([collection]) => collections.includes(collection)));
   /** A collection whose pages other sites can show: page assets, prepared even when its own pages don't use them. */
   const publishesPages = (entry: import("./types.js").ApiSpec) =>
-    entry.publishCoordinates !== false && (entry.publishPages ?? entry.publishSpec !== false);
+    entry.publishCoordinates !== false &&
+    (entry.publishPages ?? (pageAssetCollections.includes(entry.collection) || entry.publishSpec !== false));
   let remoteOperationsLoaded: Promise<import("./_internal/api/remote-operations-plugin.js").RemoteOperations> | undefined;
   const loadRemoteOperations = () =>
     (remoteOperationsLoaded ??= import("./_internal/api/remote-operations-plugin.js").then(({ remoteOperations }) =>
