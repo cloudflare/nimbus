@@ -14,6 +14,8 @@ const versionId = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 /** A document's file: a relative path of plain segments, none starting with a
  *  dot, so it can't leave the index's folder. A collection may start with "-". */
 const documentFile = /^(?:[a-z0-9-][a-z0-9._-]*\/)*[a-z0-9-][a-z0-9._-]*\.json$/;
+/** A version's page index, relative to the index's folder and named by its content, so a build can't see it change. */
+const pageIndexFile = /^(?:\.\.\/)*(?:[A-Za-z0-9_-][A-Za-z0-9._-]*\/)*index-[a-f0-9]{64}\.json$/;
 /** A version's mount path: empty, or a safe absolute path with no query, fragment or trailing slash. */
 const routePath = (value: string) =>
   value === "" || (value.startsWith("/") && !value.endsWith("/") && !/[?#]/.test(value) && isSafeCitationPath(value));
@@ -38,10 +40,14 @@ const invalid = (detail: string): never => {
  */
 export async function ingestRemoteReference(
   index: CoordinateIndex,
-  ref: Pick<ApiReference, "collection" | "origin" | "versions">,
+  ref: Pick<ApiReference, "collection" | "origin" | "versions"> & { manifest?: string },
   manifest: unknown,
-  readDocument: (file: string) => Promise<string>,
+  readDocument: (file: string, hash: string) => Promise<string>,
+  locate?: (file: string) => string | undefined,
 ): Promise<string[]> {
+  const pagesOf = (meta: { pages?: unknown }) =>
+    typeof meta.pages === "string" && pageIndexFile.test(meta.pages) ? locate?.(meta.pages) : undefined;
+  const manifestUrl = ref.manifest && /^https:\/\//i.test(ref.manifest) ? ref.manifest : undefined;
   if (record(manifest) && (manifest.version === 1 || manifest.version === 2)) {
     return invalid(
       `it is format ${manifest.version}, which this Nimbus no longer reads; the site that publishes it needs a newer Nimbus`,
@@ -60,7 +66,7 @@ export async function ingestRemoteReference(
   if (defaultVersion !== null && (typeof defaultVersion !== "string" || !versionId.test(defaultVersion))) {
     return invalid("invalid defaultVersion");
   }
-  const published = new Map<string | null, { file: string; hash: string; path: string; query: string }>();
+  const published = new Map<string | null, { file: string; hash: string; path: string; query: string; pages?: unknown }>();
   for (const version of entry.versions) {
     if (
       !record(version) ||
@@ -90,10 +96,20 @@ export async function ingestRemoteReference(
   const diagnostics: string[] = [];
   const origin = ref.origin ? ref.origin.replace(/\/$/, "") : "";
   const scopes: Array<[string, Parameters<CoordinateIndex["add"]>[1]]> = [];
+  const texts = new Map(
+    wanted.flatMap((version) => {
+      const meta = published.get(version);
+      if (!meta) return [];
+      const text = readDocument(meta.file, meta.hash);
+      text.catch(() => {});
+      return [[version, text] as const];
+    }),
+  );
   for (const version of wanted) {
     const meta = published.get(version);
     if (!meta) return invalid("the default version has no entry");
-    const text = await readDocument(meta.file);
+    const text = await texts.get(version)!;
+    texts.delete(version);
     const hash = coordinateDocumentHash(text);
     if (hash !== meta.hash) {
       return invalid(`${meta.file} doesn't match the hash the index gives it; the two were published at different times`);
@@ -113,6 +129,9 @@ export async function ingestRemoteReference(
       historical: false,
       hash,
       ...(checked.duplicates.size > 0 ? { blocked: checked.duplicates } : {}),
+      ...(pagesOf(meta) && manifestUrl
+        ? { pages: { pages: pagesOf(meta)!, manifest: manifestUrl, collection, version } }
+        : {}),
     };
     if (version !== null) scopes.push([`${collection}@${version}`, scope]);
     if (version === (defaultVersion ?? null)) scopes.push([collection, scope]);

@@ -841,6 +841,59 @@ export function nimbus(
   // authored-source citation resolver and virtual:nimbus/coordinates read it
   // through a getter.
   let citationIndex = new CoordinateIndex();
+  const pick = <T,>(byCollection: Record<string, T>, collections: readonly string[]) =>
+    Object.fromEntries(Object.entries(byCollection).filter(([collection]) => collections.includes(collection)));
+  /** A collection whose pages other sites can show: page assets, prepared even when its own pages don't use them. */
+  const publishesPages = (entry: import("./types.js").ApiSpec) =>
+    entry.publishCoordinates !== false && (entry.publishPages ?? entry.publishSpec !== false);
+  let remoteOperationsLoaded: Promise<import("./_internal/api/remote-operations-plugin.js").RemoteOperations> | undefined;
+  const loadRemoteOperations = () =>
+    (remoteOperationsLoaded ??= import("./_internal/api/remote-operations-plugin.js").then(({ remoteOperations }) =>
+      remoteOperations({
+        root: () => projectRootForBuild,
+        pagesDir: () => path.join(srcDirForBuild, "pages"),
+        index: () => citationIndex,
+        referenced: (collection) =>
+          config.apiReferences?.find((reference) => reference.collection === collection)?.manifest,
+      }),
+    ));
+  /** The citation index, with other sites' references. */
+  const buildCitations = async (root: string, logger: { warn: (message: string) => void }, proxyRuns: boolean) => {
+    const built = await buildCitationIndex(
+      config.api,
+      root,
+      await prepareCitationSources(root, (message) => logger.warn(message), proxyRuns),
+    );
+    await ingestApiReferences(config.apiReferences, built.index, root, logger);
+    return built;
+  };
+  /**
+   * Read the operations this site's pages show from other sites, after content
+   * sync and before anything renders. Their files outlive one deploy of the
+   * other site; if it has deployed twice since its references were read, they
+   * are read again, once.
+   */
+  const prepareRemoteOperations = async (logger: { warn: (message: string) => void }) => {
+    if (!config.apiReferences?.length) return;
+    const remote = await loadRemoteOperations();
+    try {
+      await remote.prepare();
+    } catch (error) {
+      const { RemotePagesGone } = await import("./_internal/api/remote-operations-plugin.js");
+      if (!(error instanceof RemotePagesGone)) throw error;
+      logger.warn(`nimbus-docs: an API reference changed during this build (${error.message}); reading it again.`);
+      const { index, manifest, documents, unpublished } = await buildCitations(
+        projectRootForBuild,
+        logger,
+        adapterNameForBuild !== null,
+      );
+      citationIndex = index;
+      unpublishedCitations = unpublished;
+      coordinatesManifest = manifest;
+      coordinateDocuments = documents;
+      await remote.prepare();
+    }
+  };
   const prepareCitationSources = async (
     root: string,
     warn: (message: string) => void,
@@ -850,11 +903,13 @@ export function nimbus(
       string,
       import("./_internal/api/citation-index.js").PreparedApiCitationSource
     >();
-    const { prepareApiAssetFamily } =
+    const { prepareApiAssetFamily, getApiPageAssetManifest } =
       await import("./_internal/api/page-assets-build.js");
     for (const entry of config.api ?? []) {
-      if (!pageAssetCollections.includes(entry.collection)) continue;
-      const { versions } = await prepareApiAssetFamily(root, entry, warn, { proxyRuns });
+      const publishOnly = !pageAssetCollections.includes(entry.collection);
+      if (publishOnly && !publishesPages(entry)) continue;
+      const { versions } = await prepareApiAssetFamily(root, entry, warn, { proxyRuns, publishOnly });
+      if (publishOnly) continue;
       for (const { target, prepared } of versions) {
         const filename = prepared.citationSummaryPath;
         preparedVersions.set(target.versionKey, {
@@ -866,7 +921,16 @@ export function nimbus(
         });
       }
     }
-    return { preparedVersions };
+    return {
+      preparedVersions,
+      pageIndex: (target: import("./_internal/api/resolve-versions.js").ResolvedApiVersion) => {
+        const entry = config.api?.find((candidate) => candidate.collection === target.namespace);
+        const deployed = !buildSliceForBuild || buildSliceForBuild.includes(target.namespace);
+        return entry && deployed && publishesPages(entry)
+          ? getApiPageAssetManifest(root)[target.namespace]?.[target.version ?? ""]
+          : undefined;
+      },
+    };
   };
   let unpublishedCitations = new Map<string, string>();
   let coordinatesManifest: CoordinatesManifest = {
@@ -1707,7 +1771,11 @@ export function nimbus(
               ...(mcpServerForBuild ? { mcpUrl: mcpServerForBuild.endpointUrl } : {}),
               citationIndex,
               coordinateSources: buildCoordinateSources(config.api, projectRoot, async (target) => {
-                if (!pageAssetsBuild.getApiPageAssetManifest(projectRoot)[target.namespace]?.[target.version ?? ""]) return undefined;
+                if (
+                  !pageAssetCollections.includes(target.namespace) ||
+                  !pageAssetsBuild.getApiPageAssetManifest(projectRoot)[target.namespace]?.[target.version ?? ""]
+                )
+                  return undefined;
                 const index = await pageAssetsBuild.readApiAssetIndexForBuild(projectRoot, target.namespace, target.version);
                 const { resolveApiAssetLinks } = await import("./_internal/api/page-assets-links.js");
                 return {
@@ -1723,7 +1791,8 @@ export function nimbus(
                     return page.kind === "operation" ? page : undefined;
                   },
                 };
-              }),
+              }, async (collection, version) =>
+                (await loadRemoteOperations()).sources(collection, version)),
               componentMap: options.markdown?.componentMap,
               partialResolver,
               fullDocument: servesFullDocument ?? true,
@@ -2891,18 +2960,10 @@ export function nimbus(
         // Remote refs fold into the citation index but not the manifest (which republishes
         // only local collections).
         {
-          const { index, manifest, documents, unpublished } = await buildCitationIndex(
-            config.api,
-            projectRoot,
-            await prepareCitationSources(projectRoot, (message) =>
-              logger.warn(message),
-            Boolean(astroConfig.adapter)),
-          );
-          await ingestApiReferences(
-            config.apiReferences,
-            index,
+          const { index, manifest, documents, unpublished } = await buildCitations(
             projectRoot,
             logger,
+            Boolean(astroConfig.adapter),
           );
           citationIndex = index;
           unpublishedCitations = unpublished;
@@ -3109,6 +3170,7 @@ export function nimbus(
           await import("./_internal/markdown-processor-decorator.js");
         const { markdownSourcePlugin } =
           await import("./_internal/markdown-source-vite-plugin.js");
+        const remoteOperations = await loadRemoteOperations();
         const { devContentStorePlugin, devContentImportsPlugin } =
           await import("./_internal/dev-content-store.js");
         const authoredLinkBase = astroConfig.base || "/";
@@ -3282,6 +3344,7 @@ export function nimbus(
                 transform: (source, filePath) =>
                   prepareAuthoredSource(source, filePath, "mdx"),
               }),
+              remoteOperations.plugin,
               virtualCoordinatesPlugin(() => ({
                 index: citationIndex.toPayload(),
                 manifest: coordinatesManifest,
@@ -3389,7 +3452,7 @@ export function nimbus(
               virtualAgentCapabilitiesPlugin(getAgentCapabilities),
               virtualConfigPlugin(config, {
                 getPageAssets: () =>
-                  pageAssetsBuild.getApiPageAssetManifest(projectRoot),
+                  pick(pageAssetsBuild.getApiPageAssetManifest(projectRoot), pageAssetCollections),
                 getNavLists: () => getApiSidebarListManifest(projectRoot),
                 getApiLists: () => getApiNavListManifest(projectRoot),
                 getIndexedCollections: getPageCollectionsForBuild,
@@ -3954,18 +4017,10 @@ export function nimbus(
             if (!rebakePaths.has(changed) && !rebakeFolders.some((folder) => changed.startsWith(folder))) return;
             const rebake = ++newestRebake;
             try {
-              const { index, manifest, documents, unpublished } = await buildCitationIndex(
-                config.api,
-                projectRootForBuild,
-                await prepareCitationSources(projectRootForBuild, (message) =>
-                  server.config.logger.warn(message),
-                adapterNameForBuild !== null),
-              );
-              await ingestApiReferences(
-                config.apiReferences,
-                index,
+              const { index, manifest, documents, unpublished } = await buildCitations(
                 projectRootForBuild,
                 server.config.logger,
+                adapterNameForBuild !== null,
               );
               if (rebake !== newestRebake) return;
               citationIndex = index;
@@ -4004,6 +4059,7 @@ export function nimbus(
       "astro:server:start": async ({ logger }) => {
         // Dev's post-sync page checks: content sync has run by server start.
         await runPostSyncPageChecks(logger);
+        await prepareRemoteOperations(logger);
       },
       "astro:build:start": async ({ logger }) => {
         // A slice names page collections, which are a post-sync record, so
@@ -4056,6 +4112,7 @@ export function nimbus(
           }
         }
         await runPostSyncPageChecks(logger);
+        await prepareRemoteOperations(logger);
         // The build's page-collection list, for `nimbus-docs check`. A stale
         // file is removed at `astro:config:setup`, so a failed build leaves
         // none behind.
@@ -4108,7 +4165,7 @@ export function nimbus(
           navs,
           navBuildInputs.srcDir,
           navBuildInputs.base,
-          assets.getApiPageAssetManifest(projectRootForBuild),
+          pick(assets.getApiPageAssetManifest(projectRootForBuild), pageAssetCollections),
         );
         updateConfig({ define: { __NIMBUS_BUILD_ID__: JSON.stringify(id) } });
       },

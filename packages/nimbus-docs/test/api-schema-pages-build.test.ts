@@ -203,7 +203,7 @@ describe("schemaPages: false, prerendered", () => {
     assert.ok(urls.some((u) => u.includes("/api/charges/create")), "operations stay in the sitemap");
     assert.deepEqual(urls.filter((u) => u.includes("/schemas/")), []);
     // Every other output file is still produced.
-    const expected = (await files(on.dist)).filter((f) => !f.includes("schemas/") && !/^sitemap|_astro\//.test(f));
+    const expected = (await files(on.dist)).filter((f) => !f.includes("schemas/") && !/^sitemap|_astro\/|_nimbus\/pages\//.test(f));
     const actual = new Set(all);
     assert.deepEqual(expected.filter((f) => !actual.has(f)), []);
   });

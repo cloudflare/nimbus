@@ -27,6 +27,7 @@ Each `api` entry in the Nimbus config declares one API reference. To set one up,
 | `extensions` | `string[]` | — | The `x-*` fields to copy onto pages. See [Vendor extensions](/api-reference/openapi/extensions). |
 | `publishSpec` | `boolean` | `true` | Publish the spec as JSON and list it in the API catalog. |
 | `publishCoordinates` | `boolean` | `true` | List the API in `/nimbus-api/coordinates.json`, which other sites read to cite it. This site's own `api.ref:` citations work either way. |
+| `publishPages` | `boolean` | `true`, unless `publishSpec` is `false` | Publish the data operation pages render from, so [API components](/api-reference/guide-components#from-another-site) on other sites can show this API. Needs `publishCoordinates`. |
 | `bundle` | `boolean` | `true` | `false` stores page data as static assets, read on request. Needs request rendering and the Cloudflare or Node adapter. See [Large APIs](/api-reference/large-apis#many-versions). |
 
 ## API version

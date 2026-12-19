@@ -261,6 +261,8 @@ export interface CoordinateManifestVersion {
   path: string;
   /** The version's query string today (`?version=v1`), or empty. */
   query: string;
+  /** The version's page index, relative to the index's own URL: the data its operation pages render from. */
+  pages?: string;
 }
 
 /** null: no fragment; 0: the fragment is the coordinate; string: the exact fragment. */
@@ -537,6 +539,12 @@ export interface ApiSpec {
    * `api.ref:` citations work either way.
    */
   publishCoordinates?: boolean;
+  /**
+   * Publish each operation's data beside the coordinates, so other sites can show
+   * it in `ApiFields`, `ApiExample` and `ApiOperations`. Default `true` when
+   * `publishCoordinates` is, unless `publishSpec` is `false`. Applies to every version.
+   */
+  publishPages?: boolean;
   /**
    * Bundle this API's page data into the server. Default `true`.
    *
