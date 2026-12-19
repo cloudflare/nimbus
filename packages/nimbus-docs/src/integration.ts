@@ -150,7 +150,7 @@ import {
 } from "./_internal/agent-discovery.js";
 import { virtualAgentCapabilitiesPlugin } from "./_internal/virtual-agent-capabilities.js";
 import { API_CATALOG_PATH } from "./_internal/agent-api-catalog.js";
-import { publishOpenApiSpec } from "./_internal/api/publish-spec.js";
+import { publishesPages, publishOpenApiSpec } from "./_internal/api/publish-spec.js";
 import type { PublishSpecResult } from "./_internal/api/publish-spec.js";
 import type { AgentApiPublication } from "./types.js";
 import {
@@ -843,10 +843,6 @@ export function nimbus(
   let citationIndex = new CoordinateIndex();
   const pick = <T,>(byCollection: Record<string, T>, collections: readonly string[]) =>
     Object.fromEntries(Object.entries(byCollection).filter(([collection]) => collections.includes(collection)));
-  /** A collection whose pages other sites can show: page assets, prepared even when its own pages don't use them. */
-  const publishesPages = (entry: import("./types.js").ApiSpec) =>
-    entry.publishCoordinates !== false &&
-    (entry.publishPages ?? (pageAssetCollections.includes(entry.collection) || entry.publishSpec !== false));
   let remoteOperationsLoaded: Promise<import("./_internal/api/remote-operations-plugin.js").RemoteOperations> | undefined;
   const loadRemoteOperations = () =>
     (remoteOperationsLoaded ??= import("./_internal/api/remote-operations-plugin.js").then(({ remoteOperations }) =>

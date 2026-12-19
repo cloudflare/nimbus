@@ -1,6 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { ApiSpec } from "../../types.js";
 import { openApiParserMissing } from "./parser-missing.js";
+
+/**
+ * Whether a collection lists its page data for other sites. `bundle: false`
+ * deploys that data anyway, so only a bundled `publishSpec: false` holds it back.
+ */
+export function publishesPages(
+  entry: Pick<ApiSpec, "bundle" | "publishCoordinates" | "publishPages" | "publishSpec">,
+): boolean {
+  return (
+    entry.publishCoordinates !== false &&
+    (entry.publishPages ?? (entry.bundle === false || entry.publishSpec !== false))
+  );
+}
 
 /**
  * The OpenAPI front-end's half of the publication contract: one self-contained
