@@ -37,11 +37,13 @@ They're yours to restyle, like every component in `src/components/ui/`.
 
 ## Show a request and its response
 
-`ApiExample` shows an operation's code samples and its example response, as on its API page:
+`ApiExample` shows an operation's code samples and its example response as code blocks:
 
 ```mdx
 <ApiExample coordinate="api:getDailyForecast" />
 ```
+
+A response over 20 lines shows its first 10, and the reader can open the rest. The page's Markdown always has the whole response.
 
 Two props narrow it:
 

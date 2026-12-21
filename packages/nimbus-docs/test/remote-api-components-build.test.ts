@@ -205,7 +205,7 @@ test("the components render another site's operations, linking to that site", as
 
   const example = await page("example");
   assert.match(example, new RegExp(`<a href="${API}/api/[^"]*"[^>]*>\\s*<span[^>]*>Get a forecast</span>`));
-  assert.match(text(example), /Response 200/);
+  assert.match(text(example), /200 response/);
   assert.match(text(example), /"location"/);
   assert.doesNotMatch(text(example), /"days"/);
 

@@ -121,15 +121,18 @@ test("the three components render reference data into a prerendered guide", asyn
   const page = (name: string) => readFile(path.join(dist, name, "index.html"), "utf8");
 
   const example = await page("example");
-  assert.match(example, /<a href="\/api\/[^"]*"[^>]*target="_blank"[^>]*>\s*<span class="(?![^"]*line-through)[^"]*"[^>]*>Get a forecast<\/span>/);
-  assert.match(text(/data-nb-choice-panel="[^"]+"[^>]*>([\s\S]*?)<\/div>\s*<\/div>/.exec(example)![1]!), /print\s*\(\s*1\s*\)/);
-  assert.match(text(example), /Response 200/);
+  assert.match(example, /<a href="\/api\/[^"]*"[^>]*>\s*<span[^>]*>Get a forecast<\/span>/);
+  assert.doesNotMatch(text(example), /Deprecated/);
+  assert.match(text(example), /print\s*\(\s*1\s*\)/);
+  assert.match(text(example), /200 response/);
   assert.match(text(example), /"location"/);
   assert.doesNotMatch(text(example), /"days"/);
+  assert.doesNotMatch(example, /<div[^>]*\sdata-nb-ax-peek/);
 
   const deprecated = await page("deprecated");
-  assert.match(deprecated, /<span class="[^"]*line-through[^"]*"[^>]*>Ping<\/span>/);
-  assert.doesNotMatch(text(deprecated), /Response/);
+  assert.match(deprecated, /<span class="[^"]*nb-ax-deprecated[^"]*"[^>]*>Ping<\/span>/);
+  assert.match(text(deprecated), /Deprecated/);
+  assert.doesNotMatch(text(deprecated), /\d{3} response/);
 
   const fields = await page("fields");
   const rows = [...fields.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) => text(row[1]!).trim());

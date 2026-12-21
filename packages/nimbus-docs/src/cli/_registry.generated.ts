@@ -276,7 +276,7 @@ export const BUNDLED_INDEX: BundledIndex = {
       "name": "api-example",
       "type": "registry:ui",
       "title": "ApiExample",
-      "description": "An operation's request and response from the API reference, in a guide: `<ApiExample coordinate=\"api:getDailyForecast\" />`. `samples` picks languages, `response` picks fields of the example or `false` for none. The language choice is shared with the reference's code rails."
+      "description": "An operation's request and response from the API reference, as code blocks in a guide: `<ApiExample coordinate=\"api:getDailyForecast\" />`. `samples` picks languages, `response` picks fields of the example or `false` for none. The language choice is shared with the reference's code rails; a long response peeks until opened."
     },
     "api-fields": {
       "name": "api-fields",
