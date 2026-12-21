@@ -344,25 +344,33 @@ test("over HTTPS each version is fetched from beside the index, with the origin 
     const local = await buildCitationIndex([{ collection: "local", spec }], ".");
     const index = local.index;
     const warnings: string[] = [];
-    await ingestApiReferences(
-      [{ collection: "svc", manifest: "https://example.com/docs/nimbus-api/coordinates.json", origin: "https://example.com/docs/", versions: ["v1"] }],
-      index, ".", { warn: (message) => warnings.push(message) },
-    );
+    const root = mkdtempSync(join(tmpdir(), "nimbus-references-"));
+    const reference = { collection: "svc", manifest: "https://example.com/docs/nimbus-api/coordinates.json", origin: "https://example.com/docs/", versions: ["v1"] };
+    await ingestApiReferences([reference], index, root, { warn: (message) => warnings.push(message) });
     assert.deepEqual(warnings, []);
-    assert.deepEqual(fetched, [
+    assert.deepEqual(fetched.toSorted(), [
       "https://example.com/docs/nimbus-api/coordinates.json",
-      "https://example.com/docs/nimbus-api/coordinates/svc/v2.json",
       "https://example.com/docs/nimbus-api/coordinates/svc/v1.json",
+      "https://example.com/docs/nimbus-api/coordinates/svc/v2.json",
     ]);
     assert.equal(index.get("svc@v1:create"), "https://example.com/docs/svc/v1/charges/create");
     assert.equal(index.get("local:create"), "/local/charges/create");
+    // A later build reads unchanged versions from disk: only the index is fetched.
+    fetched.length = 0;
+    const again = new CoordinateIndex();
+    await ingestApiReferences([reference], again, root, { warn: (message) => warnings.push(message) });
+    assert.deepEqual(fetched, ["https://example.com/docs/nimbus-api/coordinates.json"]);
+    assert.equal(again.get("svc@v1:create"), "https://example.com/docs/svc/v1/charges/create");
+    rmSync(root, { recursive: true, force: true });
     // A version file the publisher no longer has: warned, and the collection is left out whole.
     delete files["coordinates/svc/v1.json"];
     const partial = new CoordinateIndex();
+    const empty = mkdtempSync(join(tmpdir(), "nimbus-references-"));
     await ingestApiReferences(
       [{ collection: "svc", manifest: "https://example.com/docs/nimbus-api/coordinates.json", versions: ["v1"] }],
-      partial, ".", { warn: (message) => warnings.push(message) },
+      partial, empty, { warn: (message) => warnings.push(message) },
     );
+    rmSync(empty, { recursive: true, force: true });
     assert.equal(partial.size, 0);
     assert.match(warnings[0]!, /HTTP 404/);
   } finally {

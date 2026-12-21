@@ -2021,7 +2021,10 @@ async function coordinateSourceOf(
   collection: string,
   version: string | undefined,
 ): Promise<CoordinateSource | undefined> {
-  if (!(await loadApiCollections()).includes(collection)) return undefined;
+  if (!(await loadApiCollections()).includes(collection)) {
+    const { remoteOperationSource } = await import("./_internal/api/remote-operations-registry.js");
+    return remoteOperationSource(version === undefined ? collection : `${collection}@${version}`);
+  }
   const versions = await getApiVersions(collection);
   const resolved = versions
     ? (version === undefined ? versions.find((v) => v.isDefault) : versions.find((v) => v.version === version))?.version

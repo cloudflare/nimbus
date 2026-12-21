@@ -24,6 +24,11 @@ declare module "astro:config/client" {
   export const build: Pick<import("astro").AstroConfig["build"], "format">;
 }
 
+declare module "virtual:nimbus/remote-operations" {
+  /** Scope (`collection` or `collection@version`) → coordinate → operation, from other sites. */
+  export const operations: Record<string, Record<string, import("../_internal/api/api-view-types.js").ApiOperationPage>>;
+}
+
 declare module "virtual:nimbus/config" {
   export const config: import("../types.js").RuntimeNimbusConfig;
   export const indexedCollections: readonly string[];

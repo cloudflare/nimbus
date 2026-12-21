@@ -517,6 +517,18 @@ export function getPreparedMarkdownRevision(
   return state.roots.get(preparedMarkdownRootKey(root))?.revision;
 }
 
+/** Every page and partial entry, uncopied: for reading only. */
+export function* preparedContentEntries(
+  root: URL | string,
+): Generator<Readonly<PreparedMarkdownEntry>> {
+  const current = state.roots.get(preparedMarkdownRootKey(root));
+  if (!current) return;
+  for (const collection of current.collections.values()) {
+    if (collection.role === "api") continue;
+    yield* collection.entries.values();
+  }
+}
+
 export function clearPreparedMarkdownRegistry(): void {
   state.roots.clear();
 }

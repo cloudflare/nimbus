@@ -701,6 +701,9 @@ const apiSpecShape = {
   publishCoordinates: z
     .boolean({ error: '"api[].publishCoordinates" must be a boolean' })
     .optional(),
+  publishPages: z
+    .boolean({ error: '"api[].publishPages" must be a boolean' })
+    .optional(),
   bundle: z.boolean({ error: '"api[].bundle" must be a boolean' }).optional(),
   samples: samplesSchema.optional(),
   tryIt: tryItSchema.optional(),

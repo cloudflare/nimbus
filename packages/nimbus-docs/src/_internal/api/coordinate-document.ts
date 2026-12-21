@@ -227,6 +227,19 @@ interface Scope {
   hash: string;
   /** Coordinates a document from elsewhere lists twice. */
   blocked?: ReadonlySet<string>;
+  /** A remote version's page index, when its publisher lists one. */
+  pages?: Pick<RemotePageSource, "pages" | "manifest" | "collection" | "version">;
+}
+
+/** Where a remote version's operation pages come from, and where they link to. */
+export interface RemotePageSource {
+  pages: string;
+  route: CoordinateRoute;
+  isDefault: boolean;
+  /** The manifest that named `pages`, read again when a file it led to is gone. */
+  manifest: string;
+  collection: string;
+  version: string | null;
 }
 
 /** What `virtual:nimbus/coordinates` carries: the documents, not a table. */
@@ -298,6 +311,21 @@ export class CoordinateIndex implements CitationIndex {
     const found = this.split(key);
     if (!found) return;
     for (const coordinate of this.document(found.name, found.scope).coordinates()) yield `${found.name}:${coordinate}`;
+  }
+
+  /** Whether a scope (`collection` or `collection@version`) was read. */
+  hasScope(name: string): boolean {
+    return this.scopes.has(name);
+  }
+
+  /** Each remote scope whose publisher lists its page index, by scope name. */
+  remotePageSources(): Record<string, RemotePageSource> {
+    const sources: Record<string, RemotePageSource> = Object.create(null);
+    for (const [name, scope] of this.scopes) {
+      if (!scope.pages) continue;
+      sources[name] = { ...scope.pages, route: scope.route, isDefault: !name.includes("@") };
+    }
+    return sources;
   }
 
   keysForVersion(scope: string): Iterable<string> {

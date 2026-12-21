@@ -85,6 +85,18 @@ When a body or response has several shapes, the table groups the fields by shape
 
 A single operation in a sentence stays a [citation](/api-reference/citations/).
 
+## From another site
+
+The components also show an API published by another Nimbus site, the one you [cite with `apiReferences`](/api-reference/citations#cite-an-api-hosted-elsewhere). Name its collection in the coordinate, as for a local API:
+
+```mdx
+<ApiFields coordinate="api:createZone.body" />
+```
+
+The build reads each operation once, from the data that site's own operation pages render from, and links back to those pages. A version other than its default needs to be listed in `apiReferences[].versions`.
+
+The other site needs this release of Nimbus or newer. It publishes the data by default; see `publishPages` in [OpenAPI options](/api-reference/openapi/options).
+
 ## In Markdown
 
 Each page's Markdown, for readers and agents, renders the same content as text:
