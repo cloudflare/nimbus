@@ -386,8 +386,8 @@ export const MANIFESTS = {
     type: "registry:ui",
     title: "ApiExample",
     description:
-      "An operation's request and response from the API reference, in a guide: `<ApiExample coordinate=\"api:getDailyForecast\" />`. `samples` picks languages, `response` picks fields of the example or `false` for none. The language choice is shared with the reference's code rails.",
-    registryDependencies: ["api-code-rail", "api-sidebar", "layer-card"],
+      "An operation's request and response from the API reference, as code blocks in a guide: `<ApiExample coordinate=\"api:getDailyForecast\" />`. `samples` picks languages, `response` picks fields of the example or `false` for none. The language choice is shared with the reference's code rails; a long response peeks until opened.",
+    registryDependencies: [],
     docs: "Register it in src/components.ts to use it in MDX. See https://nimbus-docs.com/api-reference/guide-components/",
   },
 
