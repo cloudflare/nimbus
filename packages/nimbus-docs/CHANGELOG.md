@@ -1,5 +1,18 @@
 # @cloudflare/nimbus-docs
 
+## 0.21.1
+
+### Patch Changes
+
+- [#477](https://github.com/cloudflare/nimbus/pull/477) [`3a18afb`](https://github.com/cloudflare/nimbus/commit/3a18afbbd44df220a5973ab498db6ee2d91526a7) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - `ApiExample` shows the request and response as the page's own code blocks. A response over 20 lines shows its first 10 and opens in place.
+
+- [#476](https://github.com/cloudflare/nimbus/pull/476) [`836280e`](https://github.com/cloudflare/nimbus/commit/836280ec8f353327a3f195473cbc46e1f23ffead) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - `ApiFields`, `ApiExample` and `ApiOperations` show operations from an API another Nimbus site publishes, the one `apiReferences` cites.
+  - API references publish the data their operation pages render from, so other sites can show them. `publishPages: false` keeps it unpublished.
+
+- [#474](https://github.com/cloudflare/nimbus/pull/474) [`2bcc963`](https://github.com/cloudflare/nimbus/commit/2bcc963cb8cde8f343b98327f73dbc5838546ba1) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - API pages and their Markdown list the headers each response declares, under that response. Cite one with `api.ref:<collection>:<operationId>.response.<status>.header.<name>`, or show them all with `<ApiFields coordinate="<collection>:<operationId>.response.<status>.header" />`.
+  - `ApiFields` fails the build when its coordinate names both a list and a field, such as a body field named `header`, and says how to show the field.
+  - A parameter or header declared with `content` instead of `schema` shows that content's type and fields, not `unknown`.
+
 ## 0.21.0
 
 ### Minor Changes
