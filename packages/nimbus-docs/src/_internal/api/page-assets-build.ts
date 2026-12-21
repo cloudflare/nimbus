@@ -922,6 +922,7 @@ export async function stageApiAssetFamily(
     metadata: ApiPageAssetMetadata;
   }>,
   writer: PageAssetWriter,
+  publishOnly = false,
 ): Promise<Record<string, string>> {
   const next: Record<string, string> = Object.create(null);
   const files = new Set<string>();
@@ -971,7 +972,7 @@ export async function stageApiAssetFamily(
       list = written.filename;
       await writeAtomic(listPointer, list);
     }
-    recordApiNavList(root, target.family, target.version, list, target.sidebar === "on-demand");
+    if (!publishOnly) recordApiNavList(root, target.family, target.version, list, target.sidebar === "on-demand");
     for (const row of prepared.rows) files.add(row.location.filename);
   }
   const key = preparedMarkdownRootKey(root);
@@ -1089,13 +1090,14 @@ export async function prepareApiAssetFamily(
   root: string,
   entry: import("../../types.js").ApiSpec,
   warn: (message: string) => void = () => {},
-  options: { proxyRuns?: boolean } = {},
+  /** `publishOnly`: for other sites to read; this site's own pages don't use them, so its nav lists stay as they are. */
+  options: { proxyRuns?: boolean; publishOnly?: boolean } = {},
 ): Promise<ApiFamilyPreparation> {
   const key = `${preparedMarkdownRootKey(root)}\0${entry.collection}`;
   const prior = familyQueues.get(key);
   const pending = (
     prior ? prior.catch(() => undefined) : Promise.resolve()
-  ).then(() => prepareApiAssetFamilyNow(root, entry, warn, options.proxyRuns ?? false));
+  ).then(() => prepareApiAssetFamilyNow(root, entry, warn, options.proxyRuns ?? false, options.publishOnly ?? false));
   familyQueues.set(key, pending);
   try {
     return await pending;
@@ -1110,6 +1112,7 @@ async function prepareApiAssetFamilyNow(
   entry: import("../../types.js").ApiSpec,
   warn: (message: string) => void = () => {},
   proxyRuns = false,
+  publishOnly = false,
 ): Promise<{
   versions: Array<{
     target: ResolvedApiVersion;
@@ -1224,6 +1227,7 @@ async function prepareApiAssetFamilyNow(
       };
     }),
     writer,
+    publishOnly,
   );
   const rootKey = preparedMarkdownRootKey(root);
   const families = activeInputs.get(rootKey) ?? new Map<string, Set<string>>();

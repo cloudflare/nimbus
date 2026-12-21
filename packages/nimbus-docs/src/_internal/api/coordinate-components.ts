@@ -94,6 +94,7 @@ function* fieldLists(operation: ApiOperationPage): Generator<FieldList> {
   yield { coordinate: operation.coordinate, fields: operation.body, union: operation.bodyUnion, total: operation.bodyTruncated?.total };
   for (const response of operation.responses) {
     yield { coordinate: response.coordinate, fields: response.fields, union: response.bodyUnion, total: response.truncated?.total };
+    if (response.headers) yield { coordinate: `${response.coordinate}.header`, fields: response.headers };
   }
 }
 
@@ -149,10 +150,7 @@ const ROOT: RowContext = { prefix: "", depth: 0, options: [] };
 
 const hasFields = (list: FieldList) => list.fields.length > 0 || list.union !== undefined;
 
-export function fieldList({ operation, coordinate }: CoordinateTarget): FieldList {
-  const lists = [...fieldLists(operation)].filter(hasFields);
-  const list = lists.find((candidate) => candidate.coordinate === coordinate);
-  if (list) return list;
+function nestedList(lists: FieldList[], coordinate: string): FieldList | undefined {
   for (const { fields, union } of lists) {
     for (const { field } of rowsOf(fields, union, ROOT)) {
       if (field.coordinate !== coordinate) continue;
@@ -160,6 +158,21 @@ export function fieldList({ operation, coordinate }: CoordinateTarget): FieldLis
       if (hasFields(nested)) return nested;
     }
   }
+  return undefined;
+}
+
+export function fieldList({ operation, coordinate }: CoordinateTarget): FieldList {
+  const lists = [...fieldLists(operation)].filter(hasFields);
+  const list = lists.find((candidate) => candidate.coordinate === coordinate);
+  const nested = nestedList(lists, coordinate);
+  if (list && nested) {
+    const dot = coordinate.lastIndexOf(".");
+    throw new Error(
+      `nimbus-docs: "${coordinate}" is ambiguous on ${operation.title}: it names a list and a field. For the field, use the coordinate "${coordinate.slice(0, dot)}" with fields={["${coordinate.slice(dot + 1)}"]}.`,
+    );
+  }
+  const found = list ?? nested;
+  if (found) return found;
   throw new Error(`nimbus-docs: ${operation.title} has no fields at "${coordinate}". It has: ${lists.map((l) => l.coordinate).join(", ")}.`);
 }
 

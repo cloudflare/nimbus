@@ -152,6 +152,8 @@ export interface PreparedApiCitationSource {
 
 export interface BuildCitationIndexOptions {
   preparedVersions?: ReadonlyMap<string, PreparedApiCitationSource>;
+  /** A version's page index file under `_nimbus/pages/`, when its pages are staged as page assets. */
+  pageIndex?: (target: ResolvedApiVersion) => string | undefined;
 }
 
 /** Looks up the versions read on demand as well, without listing them. */
@@ -181,6 +183,8 @@ export function buildCoordinateSources(
   api: ApiSpec[] | undefined,
   root: string,
   prepared?: (target: ResolvedApiVersion) => Promise<CoordinateSource | undefined>,
+  /** Another site's operations, for a collection this site doesn't declare. */
+  remote?: CoordinateSources,
 ): CoordinateSources {
   const sources = new Map<string, Promise<CoordinateSource>>();
   let targets: ResolvedApiVersion[] | undefined;
@@ -209,7 +213,7 @@ export function buildCoordinateSources(
     const target = targets.find(
       (candidate) => candidate.namespace === collection && (version === undefined ? candidate.isDefault : candidate.version === version),
     );
-    if (!target) return undefined;
+    if (!target) return remote?.(collection, version);
     let source = sources.get(target.versionKey);
     if (!source) {
       source = (async () => (await prepared?.(target)) ?? parsed(target))();
@@ -274,7 +278,14 @@ export async function buildCitationIndex(
     if (target.isDefault) collection.defaultVersion = target.version;
     const file = coordinateDocumentFile(target.namespace, target.version);
     documents.set(file, document);
-    collection.versions.push({ version: target.version, file, hash: document.hash, ...route });
+    const pages = options.pageIndex?.(target);
+    collection.versions.push({
+      version: target.version,
+      file,
+      hash: document.hash,
+      ...route,
+      ...(pages ? { pages: `../_nimbus/pages/${pages.replace(/^_nimbus\/pages\//, "")}` } : {}),
+    });
   };
 
   for (const target of resolveAllApiCollections(api, projectMountContext(root))) {
