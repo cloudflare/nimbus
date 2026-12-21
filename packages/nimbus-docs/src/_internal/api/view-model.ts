@@ -704,6 +704,8 @@ function responseViews(view: ModelView, opCoord: Coordinate): ApiResponseView[] 
       if (value !== undefined) out.example = { mediaType: f.example.mediaType, value };
     }
     if (f.mediaType) out.mediaType = f.mediaType;
+    const headers = view.childrenOf(node.id).filter((n) => n.kind === "parameter");
+    if (headers.length > 0) out.headers = requiredFirst(headers).map((n) => fieldView(view, n));
     const additionalMedia = additionalMediaViews(view, node.id, f.status);
     if (additionalMedia.length > 0) out.additionalMedia = additionalMedia;
     return out;
