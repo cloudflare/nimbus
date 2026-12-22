@@ -15,6 +15,7 @@ export interface Loaded {
   islands: Map<string, Element>;
   regions: Map<string, Element[]>;
   containers: Map<string, { shell: Element; content: Element }>;
+  inert: Set<string>;
   parser: PMDOMParser;
 }
 
@@ -22,20 +23,63 @@ const INLINE_TAGS = new Set(["A", "EM", "I", "STRONG", "B", "DEL", "S", "CODE", 
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "PRE", "HR", "FIGURE", "DIV", "SECTION", "ASIDE", "DETAILS"]);
 
 let counter = 0;
+
+export const WRAPPER = "data-nbr-wrapper";
+const DECORATION = "data-nbr-decoration";
+const SLOT = "data-nbr-slot";
+
+const blockIn = (element: Element): Element | undefined => {
+  if (!element.hasAttribute(WRAPPER)) return undefined;
+  if ([...element.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())) return undefined;
+  const content = [...element.children].filter((child) => !child.hasAttribute(DECORATION));
+  if (content.length !== 1) return undefined;
+  const inner = content[0]!;
+  const block = inner.hasAttribute("data-nbr") ? inner : blockIn(inner);
+  return block && BLOCK_TAGS.has(block.tagName) && !block.hasAttribute(WRAPPER) ? block : undefined;
+};
+
+export function shellOf(element: Element): { block: Element; shell: string } | undefined {
+  const block = blockIn(element);
+  if (!block) return undefined;
+  const path: number[] = [];
+  for (let at: Element = block; at !== element; at = at.parentElement!) path.unshift([...at.parentElement!.children].indexOf(at));
+  const template = element.cloneNode(true) as Element;
+  const target = path.reduce<Element>((at, index) => at.children[index]!, template);
+  const slot = document.createElement("template");
+  slot.setAttribute(SLOT, "");
+  target.replaceWith(slot);
+  return { block, shell: template.outerHTML };
+}
+
+const unwrap = (element: Element): Element => blockIn(element) ?? element;
+
+export const outerShell = (block: Element): Element => {
+  let at = block;
+  while (at.parentElement && blockIn(at.parentElement) === block) at = at.parentElement;
+  return at;
+};
 const nextKey = () => `k${++counter}`;
 
 export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
   const islands = new Map<string, Element>();
   const containers = new Map<string, { shell: Element; content: Element }>();
   const regions = new Map<string, Element[]>();
+  const inert = new Set<string>();
+
+  const locked = (member: Element, boundary: Element) => {
+    if (member.hasAttribute(DECORATION)) return true;
+    for (let at = member.parentElement; at && at !== boundary; at = at.parentElement)
+      if (at.hasAttribute(DECORATION) || (at.hasAttribute(WRAPPER) && blockIn(at) !== member)) return true;
+    return false;
+  };
 
   const regionHolders = (element: Element): Element[] => {
     const top = [...element.querySelectorAll("[data-nbr], figure.nb-code-figure")].filter(
-      (child) => !child.parentElement?.closest("[data-nbr], figure.nb-code-figure") && BLOCK_TAGS.has(child.tagName),
+      (child) => !child.parentElement?.closest("[data-nbr], figure.nb-code-figure") && BLOCK_TAGS.has(child.tagName) && !locked(child, element),
     );
     const holders: Element[] = [];
     for (const child of top) {
-      const holder = child.parentElement?.classList.contains("nb-table-scroll") ? child.parentElement.parentElement : child.parentElement;
+      const holder = outerShell(child).parentElement;
       if (holder && holder !== element && !holders.includes(holder) && !holders.some((other) => other.contains(holder))) holders.push(holder);
     }
     return holders.filter((holder) => !holders.some((other) => other !== holder && holder.contains(other)));
@@ -109,24 +153,33 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     const stamped = stampedDescendants(element).filter((child) => !child.parentElement!.closest("[data-nbr]"));
     const figures = [...element.querySelectorAll("figure.nb-code-figure")];
     const members = [...stamped, ...figures];
-    if (!members.length) return undefined;
+    if (!members.length || members.some((member) => locked(member, element))) return undefined;
     let holder: Element | null = members[0]!.parentElement;
     while (holder && holder !== element && !members.every((member) => holder!.contains(member))) holder = holder.parentElement;
     if (!holder) return undefined;
     const direct = [...holder.children];
-    const covered = members.every((member) => direct.includes(member) || direct.some((child) => child.classList.contains("nb-table-scroll") && child.contains(member)));
+    const covered = members.every((member) => direct.includes(outerShell(member)));
     return covered ? holder : undefined;
   };
 
   const blocks = (container: Element): PMNode[] => {
     const out: PMNode[] = [];
     for (const element of [...container.children]) {
-      if (element.matches("[data-nbr], .nb-table-scroll") && (element.hasAttribute("data-nbr") || element.querySelector(":scope > table[data-nbr]"))) {
-        const target = element.hasAttribute("data-nbr") ? element : element.querySelector(":scope > table[data-nbr]")!;
-        out.push(...parseStamped(target));
+      const decorated = element.hasAttribute(DECORATION);
+      if (element.hasAttribute("data-nbr") && !decorated) {
+        out.push(...parseStamped(element));
         continue;
       }
-      if (element.matches("figure.nb-code-figure")) {
+      const shell = decorated ? undefined : shellOf(element);
+      if (shell) {
+        const parsed = parseStamped(shell.block);
+        if (parsed.length === 1) {
+          out.push(parsed[0]!.type.create({ ...parsed[0]!.attrs, shell: shell.shell }, parsed[0]!.content, parsed[0]!.marks));
+          continue;
+        }
+      }
+      const marked = decorated || element.hasAttribute(WRAPPER);
+      if (element.matches("figure.nb-code-figure") && !marked) {
         const unit = codeFor(element);
         if (unit) {
           usedCode.add(unit);
@@ -140,12 +193,12 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
           continue;
         }
       }
-      if (element.tagName === "HR") {
+      if (element.tagName === "HR" && !marked) {
         out.push(schema.nodes.horizontal_rule!.create(parseStamped(element)[0]?.attrs ?? {}));
         continue;
       }
-      const holder = element.querySelector("[data-nbr]") ? contentHolder(element) : undefined;
-      if (holder && holder !== element && !holder.querySelector(":scope > [data-nbr-item], :scope > .nb-table-scroll > [data-nbr-item]")) {
+      const holder = !marked && element.querySelector("[data-nbr]") ? contentHolder(element) : undefined;
+      if (holder && holder !== element && ![...holder.children].some((child) => unwrap(child).hasAttribute("data-nbr-item"))) {
         const key = nextKey();
         containers.set(key, { shell: element, content: holder });
         const children = blocks(holder);
@@ -154,7 +207,8 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
       }
       const key = nextKey();
       islands.set(key, element);
-      const holders = regionHolders(element);
+      if (marked) inert.add(key);
+      const holders = marked ? [] : regionHolders(element);
       if (holders.length) regions.set(key, holders);
       out.push(schema.nodes.island!.create({ html: key }));
     }
@@ -163,5 +217,5 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
 
   const children = blocks(root);
   const doc = schema.topNodeType.create(null, children.length ? children : [schema.nodes.paragraph!.create()]);
-  return { doc, islands, regions, containers, parser };
+  return { doc, islands, regions, containers, inert, parser };
 }

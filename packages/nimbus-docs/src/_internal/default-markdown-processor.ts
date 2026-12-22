@@ -8,14 +8,30 @@ export function createDefaultMarkdownProcessor(options: {
   mdastPlugins?: MdastPluginInput[];
   features?: Features;
 }): ReturnType<typeof satteri> {
-  const sitePlugins = [...(options.hastPlugins ?? []), ...(options.mdastPlugins ?? [])].some(
-    (plugin) => !isTrustedPlugin(plugin),
+  const hastPlugins = ((options.hastPlugins ?? []) as unknown[]).flat(Infinity) as HastPluginInput[];
+  const mdastPlugins = ((options.mdastPlugins ?? []) as unknown[]).flat(Infinity) as MdastPluginInput[];
+  const sitePlugins =
+    hastPlugins.some((plugin) => !isTrustedPlugin(plugin, "hast")) || mdastPlugins.some((plugin) => !isTrustedPlugin(plugin, "mdast"));
+  return sealPlugins(
+    satteri({
+      hastPlugins,
+      mdastPlugins: [...mdastPlugins, reviewStamp({ sitePlugins })],
+      features: { ...options.features },
+    }),
   );
-  return satteri({
-    hastPlugins: options.hastPlugins ?? [],
-    mdastPlugins: [...(options.mdastPlugins ?? []), reviewStamp({ sitePlugins })],
-    features: { ...options.features },
-  });
+}
+
+const sealed = new WeakSet<object>();
+
+export const isSealed = (processor: object) => sealed.has(processor);
+
+export function sealPlugins<P extends ReturnType<typeof satteri>>(processor: P): P {
+  sealed.add(processor);
+  const { options } = processor;
+  for (const key of ["hastPlugins", "mdastPlugins"] as const)
+    Object.defineProperty(options, key, { value: Object.freeze(options[key]), writable: false, configurable: false });
+  Object.defineProperty(processor, "options", { value: options, writable: false, configurable: false });
+  return processor;
 }
 
 /**

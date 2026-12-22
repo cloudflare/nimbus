@@ -16,8 +16,9 @@ export interface ReviewFile {
 export interface Preparation {
   file: Omit<ReviewFile, "text">;
   base: number;
-  map: OffsetMap;
+  map: Pick<OffsetMap, "toOriginal">;
   shift: number;
+  exact?: (from: number, to: number) => boolean;
 }
 
 interface Compiled {
@@ -174,15 +175,25 @@ export function withPreparationScope<T>(render: () => T): T {
   return preparationScope.run({}, render);
 }
 
-function preparationFor(file: string, authored: string, prepared: string): Preparation | undefined {
+function preparationFor(file: string, authored: string, prepared: string, loaded: string | undefined): Preparation | undefined {
   const reviewed = reviewableFile(file);
   if (!reviewed) return undefined;
-  const base = baseOf(reviewed.text, authored);
-  if (base === undefined) return undefined;
-  const map = createOffsetMap(authored, prepared);
-  if (!map) return undefined;
+  const inner = createOffsetMap(authored, prepared);
+  if (!inner) return undefined;
   const { id, path: real, rev } = reviewed;
-  return { file: { id, path: real, rev }, base, map, shift: prepared.charCodeAt(0) === 0xfeff ? 1 : 0 };
+  const shift = prepared.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const base = baseOf(reviewed.text, authored);
+  if (base !== undefined) return { file: { id, path: real, rev }, base, map: inner, shift };
+  if (loaded === undefined || baseOf(reviewed.text, loaded) === undefined) return undefined;
+  const outer = createOffsetMap(reviewed.text, authored);
+  if (!outer) return undefined;
+  const map = {
+    toOriginal(offset: number, side: "start" | "end") {
+      const at = inner.toOriginal(offset, side);
+      return at === undefined ? undefined : outer.toOriginal(at, side);
+    },
+  };
+  return { file: { id, path: real, rev }, base: 0, map, shift, exact: outer.unchanged };
 }
 
 export function notePreparation(
@@ -190,10 +201,11 @@ export function notePreparation(
   authored: string,
   prepared: string,
   format: "markdown" | "mdx",
+  loaded?: string,
 ): string {
   const state = reviewState();
   if (!state.active || !file) return prepared;
-  const record = preparationFor(file, authored, prepared);
+  const record = preparationFor(file, authored, prepared, loaded);
   if (format === "markdown") {
     const scope = preparationScope.getStore();
     if (scope) scope.record = record;
@@ -206,6 +218,14 @@ export function notePreparation(
   state.preparations.set(key, record);
   return prepared;
 }
+
+const loadedSources = new WeakMap<object, string>();
+
+export function noteSource(transform: object, code: string): void {
+  if (reviewState().active && !loadedSources.has(transform)) loadedSources.set(transform, code);
+}
+
+export const loadedSource = (transform: object): string | undefined => loadedSources.get(transform);
 
 const compiledKey = (file: string, compiled: string) => `${file}\0${compiled}`;
 

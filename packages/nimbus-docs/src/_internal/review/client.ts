@@ -44,13 +44,15 @@ export function reviewClient(
         : [needs.ctrl && "Ctrl", needs.alt && "Alt", needs.shift && "Shift", needs.meta && "Meta", keys.key].filter(Boolean).join("+")
       : "";
   const STORAGE = "nimbus-review";
-  const stored = (() => {
+  const RETRY = "retry";
+  const saved = () => {
     try {
-      return sessionStorage.getItem(STORAGE) === "on";
+      return sessionStorage.getItem(STORAGE);
     } catch {
-      return false;
+      return null;
     }
-  })();
+  };
+  const stored = saved() === "on" || saved() === RETRY;
   const remember = (on: boolean) => {
     try {
       if (on) sessionStorage.setItem(STORAGE, "on");
@@ -61,6 +63,13 @@ export function reviewClient(
   let editor: Editor | null = null;
   let reviewing = false;
   let leaving = false;
+  let departing = false;
+  window.addEventListener("beforeunload", () => {
+    departing = true;
+  });
+  window.addEventListener("pageshow", () => {
+    departing = false;
+  });
   let ownWriteAt = 0;
 
   const post: Post = async (action, body = {}) => {
@@ -71,7 +80,7 @@ export function reviewClient(
         headers: { "content-type": "application/json" },
         body: payload,
         keepalive: leaving && payload.length < 60_000,
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(action === "activate" ? 600_000 : 15_000),
       });
       const json = (await response.json()) as Record<string, unknown> & { status: string };
       if (json.status === "saved") ownWriteAt = Date.now();
@@ -133,6 +142,7 @@ export function reviewClient(
     if (!stamps.length) return null;
     let root: Element | null = stamps[0]!.parentElement;
     while (root && !stamps.every((stamp) => root!.contains(stamp))) root = root.parentElement;
+    while (root?.closest("[data-nbr-wrapper], [data-nbr-decoration]")) root = root.closest("[data-nbr-wrapper], [data-nbr-decoration]")!.parentElement;
     while (
       root &&
       root.parentElement &&
@@ -462,18 +472,34 @@ export function reviewClient(
   };
 
   const enter = async () => {
+    departing = false;
+    if (!saved()) remember(true);
+    const preparing = setTimeout(() => toast("Preparing review mode…", true), 400);
     const result = await post("activate");
+    clearTimeout(preparing);
+    if (departing) return;
+    if (!result.activated) document.querySelector(".nbr-toast")?.remove();
     if (result.status !== "ok") {
+      remember(false);
       toast("Review mode isn't available on this server.");
       return;
     }
     if (result.activated) {
-      remember(true);
       toast("Preparing review mode…", true);
       setTimeout(() => location.reload(), 400);
       return;
     }
     if (!(await mountEditor())) {
+      const fresh = await fetchRender();
+      if (departing) return;
+      if (saved() !== RETRY && !contentRoot(document) && fresh && contentRoot(fresh)) {
+        try {
+          sessionStorage.setItem(STORAGE, RETRY);
+        } catch {}
+        location.reload();
+        return;
+      }
+      remember(false);
       toast("There's nothing on this page to review.");
       return;
     }

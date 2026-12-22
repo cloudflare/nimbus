@@ -1,6 +1,8 @@
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
 
 export const REVIEW_DECORATION = "data-nbr-decoration";
+export const REVIEW_WRAPPER = "data-nbr-wrapper";
+export const REVIEWING = Symbol.for("@cloudflare/nimbus-docs/reviewing/v1");
 export const CODE_STAMP = "nimbus-review-source";
 
 export interface ReviewHooks {

@@ -11,10 +11,10 @@
  * inside a heading would pollute that heading's slug unless the consumer owns
  * heading slugging and strips `EXTERNAL_LINK_ARROW` before slugging.
  */
-import type { HastChild, HastElement, HastPluginDefinition } from "./types";
+import type { HastChild, HastElement, HastPluginDefinition, HastVisitorContext } from "./types";
 import { isElement } from "./types";
 import { trustPlugin } from "./trusted";
-import { REVIEW_DECORATION, reviewHooks } from "../_internal/review/hooks.js";
+import { reviewDecoration } from "./review";
 
 /** Default arrow affordance (space + U+2197). Exported so a consumer's
  * heading-slug plugin can strip it before computing ids. */
@@ -67,7 +67,7 @@ export function externalLinks(
     name: "nimbus:external-links",
     element: {
       filter: ["a"],
-      visit(node: HastElement) {
+      visit(node: HastElement, ctx: HastVisitorContext) {
         const href = node.properties?.href;
         if (typeof href !== "string" || !EXTERNAL.test(href)) return;
         if (internalHosts && internalHosts.length > 0) {
@@ -80,9 +80,7 @@ export function externalLinks(
           children.push({
             type: "element",
             tagName: "span",
-            properties: reviewHooks()
-              ? { className: [arrowClass], [REVIEW_DECORATION]: "" }
-              : { className: [arrowClass] },
+            properties: reviewDecoration(ctx, { className: [arrowClass] }),
             children: [{ type: "text", value: arrow }],
           });
         }

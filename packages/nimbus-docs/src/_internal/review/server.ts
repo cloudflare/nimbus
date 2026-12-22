@@ -187,6 +187,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
   });
   softContentReloads(server, root);
   let writes: Promise<unknown> = Promise.resolve();
+  let activating: Promise<void> | null = null;
   const WRITES = new Set(["component", "revert", "redo", "prop", "apply"]);
   server.middlewares.use((req, res, next) => {
     if (!req.url?.startsWith("/_nimbus/review/")) return next();
@@ -217,17 +218,26 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     const action = req.url.slice("/_nimbus/review/".length).split("?")[0];
 
     if (action === "activate") {
+      if (activating) {
+        await activating;
+        return send(res, 200, { status: "ok", activated: true });
+      }
       const activated = !reviewState().active;
       if (activated) {
         reviewState().active = true;
-        await rerender?.().catch(() => {});
-        const content = new Set<string>();
-        for (const graph of [server.moduleGraph, ...Object.values(server.environments ?? {}).map((environment) => environment.moduleGraph)])
-          for (const id of graph.idToModuleMap?.keys() ?? []) if (/\.mdx?($|\?)/.test(id)) content.add(id);
-        invalidateDevModules(server, content);
-        for (const [name, environment] of Object.entries(server.environments ?? {})) {
-          if (name !== "client") environment.hot.send({ type: "full-reload" });
-        }
+        activating = (async () => {
+          await rerender?.().catch(() => {});
+          const content = new Set<string>();
+          for (const graph of [server.moduleGraph, ...Object.values(server.environments ?? {}).map((environment) => environment.moduleGraph)])
+            for (const id of graph.idToModuleMap?.keys() ?? []) if (/\.mdx?($|\?)/.test(id)) content.add(id);
+          invalidateDevModules(server, content);
+          for (const [name, environment] of Object.entries(server.environments ?? {})) {
+            if (name !== "client") environment.hot.send({ type: "full-reload" });
+          }
+        })().finally(() => {
+          activating = null;
+        });
+        await activating;
       }
       return send(res, 200, { status: "ok", activated });
     }

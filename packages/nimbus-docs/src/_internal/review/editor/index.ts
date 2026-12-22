@@ -1,5 +1,5 @@
 import type { Node as PMNode, Mark as PMMark, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type SelectionBookmark, type Transaction } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type SelectionBookmark, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
@@ -8,8 +8,8 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, TableMap, tableEditing } from "prosemirror-tables";
 import { dropCursor } from "prosemirror-dropcursor";
-import { Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
-import { IGNORED, schema } from "./schema.js";
+import { DOMSerializer, Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
+import { IGNORED, schema, shellFrame } from "./schema.js";
 
 const OPAQUE = new Set(["island", "inline_island", "container"]);
 const clipboardParser = new PMDOMParser(schema, [
@@ -24,11 +24,17 @@ const clipboardParser = new PMDOMParser(schema, [
 ]);
 const MARKDOWN_HINT = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|~~~)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)/;
 
+const unshelled = (node: PMNode): PMNode => (node.attrs.shell ? node.type.create({ ...node.attrs, shell: null }, node.content, node.marks) : node);
+const withoutShells = (fragment: Fragment): Fragment => {
+  const kept: PMNode[] = [];
+  fragment.forEach((node) => kept.push(unshelled(node.isLeaf ? node : node.copy(withoutShells(node.content)))));
+  return Fragment.from(kept);
+};
 const withoutOpaque = (fragment: Fragment): Fragment => {
   const kept: PMNode[] = [];
   fragment.forEach((node) => {
     if (OPAQUE.has(node.type.name)) return;
-    kept.push(node.isLeaf ? node : node.copy(withoutOpaque(node.content)));
+    kept.push(unshelled(node.isLeaf ? node : node.copy(withoutOpaque(node.content))));
   });
   return Fragment.from(kept);
 };
@@ -54,6 +60,8 @@ const MAPPED_TYPES = new Set(["island", "container"]);
 import type { Shift as SaveResult } from "../apply.js";
 import { PLACEHOLDERS } from "../registry.js";
 import { createFields } from "./fields.js";
+import { awayFromInert } from "./inert.js";
+import { clearSlash } from "./slash.js";
 import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
 
@@ -127,8 +135,8 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-table-add { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); font: 500 14px/1 system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-add[hidden] { display: none; }
-.nbr-pm .nb-table-scroll:is(:hover, [data-nbr-caret]) :is(td, th) + :is(td, th) { box-shadow: inset 1px 0 0 var(--nb-border, #e5e5e5); }
-.nbr-pm .nb-table-scroll th:has(> br.ProseMirror-trailingBreak:only-child) { min-width: 7rem; }
+.nbr-pm :is([data-nbr-table]:hover, [data-nbr-caret] [data-nbr-table], [data-nbr-table][data-nbr-caret]) :is(td, th) + :is(td, th) { box-shadow: inset 1px 0 0 var(--nb-border, #e5e5e5); }
+.nbr-pm [data-nbr-table] th[data-nbr-blank] { min-width: 7rem; }
 .nbr-table-handle { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 4px; background: var(--nb-background, #fff); color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
 .nbr-table-handle:hover, .nbr-table-handle[aria-expanded="true"] { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-handle[data-axis="column"] { width: 24px; height: 12px; }
@@ -324,7 +332,7 @@ const uidPlugin = new Plugin({
         if (child.type.spec.attrs?.uid) {
           const uid = child.attrs.uid as string | null;
           if (!uid || keeper.get(uid)!.pos !== pos) {
-            tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src });
+            tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src, ...(uid && "shell" in child.attrs ? { shell: null } : {}) });
             changed = true;
           }
         }
@@ -355,6 +363,27 @@ function highlightTokens(html: string | null, text: string): { from: number; to:
   }
   return rendered.replace(/\n$/, "") === text.replace(/\n$/, "") ? tokens : [];
 }
+
+const blankHeaders = (doc: PMNode) => {
+  const decorations: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type !== N.table_row) return !node.isTextblock;
+    let labelled = false;
+    node.forEach((cell) => (labelled ||= cell.type === N.table_header && cell.content.size > 0));
+    if (labelled)
+      node.forEach((cell, offset) => {
+        if (cell.type === N.table_header && !cell.content.size) decorations.push(Decoration.node(pos + 1 + offset, pos + 1 + offset + cell.nodeSize, { "data-nbr-blank": "" }));
+      });
+    return false;
+  });
+  return DecorationSet.create(doc, decorations);
+};
+const blankHeaderKey = new PluginKey<DecorationSet>("nbr-blank-headers");
+const blankHeaderPlugin = new Plugin<DecorationSet>({
+  key: blankHeaderKey,
+  state: { init: (_config, state) => blankHeaders(state.doc), apply: (tr, set) => (tr.docChanged ? blankHeaders(tr.doc) : set) },
+  props: { decorations: (state): DecorationSet | undefined => blankHeaderKey.getState(state) },
+});
 
 const highlightKey = new PluginKey<DecorationSet>("nbr-highlight");
 const highlightPlugin = new Plugin<DecorationSet>({
@@ -978,18 +1007,50 @@ function guardChrome(root: HTMLElement, editable: (target: Element) => boolean) 
 
 function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<ReviewEditor>) {
   const live = new Map<string, { editors: Promise<ReviewEditor>[]; uses: number }>();
+  const framed = (node: PMNode): NodeView => {
+    if (!node.attrs.shell) return null as unknown as NodeView;
+    const { dom, contentDOM } = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node));
+    return {
+      dom: dom as HTMLElement,
+      contentDOM: contentDOM as HTMLElement | undefined,
+      update: (next) => next.sameMarkup(node),
+      ignoreMutation: (mutation) => mutation.type !== "selection" && (mutation.type === "attributes" || !contentDOM?.contains(mutation.target)),
+    };
+  };
   return {
+    paragraph: framed,
+    heading: framed,
+    blockquote: framed,
+    bullet_list: framed,
+    ordered_list: framed,
+    horizontal_rule: framed,
     table: (node: PMNode): NodeView => {
-      const dom = document.createElement("div");
-      dom.className = "nb-table-scroll";
-      const contentDOM = dom.appendChild(document.createElement("table")).appendChild(document.createElement("tbody"));
-      return { dom, contentDOM, update: (next) => next.type === node.type };
+      const shell = shellFrame(node.attrs.shell as string | null);
+      const table = document.createElement("table");
+      const contentDOM = table.appendChild(document.createElement("tbody"));
+      let dom: HTMLElement;
+      if (shell) {
+        dom = shell.dom;
+        shell.slot.replaceWith(table);
+      } else {
+        dom = document.createElement("div");
+        dom.className = "nb-table-scroll";
+        dom.append(table);
+      }
+      table.parentElement!.setAttribute("data-nbr-table", "");
+      return {
+        dom,
+        contentDOM,
+        update: (next) => next.type === node.type && next.attrs.shell === node.attrs.shell,
+        ignoreMutation: (mutation) => mutation.type !== "selection" && (mutation.type === "attributes" || !contentDOM.contains(mutation.target)),
+      };
     },
     island: (node: PMNode): NodeView => {
       const key = node.attrs.html as string;
       const dom = (loaded.islands.get(key) as HTMLElement | undefined) ?? document.createElement("div");
       dom.setAttribute("contenteditable", "false");
       dom.setAttribute("data-nbr-island", "");
+      dom.toggleAttribute("data-nbr-inert", loaded.inert.has(key));
       dom.removeAttribute("data-nbr-lifted");
       const kept = live.get(key);
       const entry = kept ?? { editors: (loaded.regions.get(key) ?? []).map((holder) => spawn(holder as HTMLElement)), uses: 0 };
@@ -1109,9 +1170,9 @@ const parseSrc = (src: string | null) => {
 const sameUnit = (a: PMNode, b: PMNode) => {
   if (a.type !== b.type) return false;
   if (a.type === N.container || a.type === N.island) return a.attrs.html === b.attrs.html;
-  const ignored = new Set(["src", "uid", "id"]);
+  const ignored = new Set(["src", "uid", "id", "shell"]);
   for (const key of Object.keys(a.attrs)) if (!ignored.has(key) && a.attrs[key] !== b.attrs[key]) return false;
-  const shared = { src: a.attrs.src, uid: a.attrs.uid, ...("id" in a.attrs ? { id: a.attrs.id } : {}) };
+  const shared = { src: a.attrs.src, uid: a.attrs.uid, ...("shell" in a.attrs ? { shell: a.attrs.shell } : {}), ...("id" in a.attrs ? { id: a.attrs.id } : {}) };
   return a.content.eq(b.content) && a.sameMarkup(a.type.create({ ...b.attrs, ...shared }, null, b.marks));
 };
 
@@ -1715,7 +1776,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     else newItem($from.start(), $from.start(), starter && !empty);
     return true;
   };
-  const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
+  const isInert = (node: PMNode | null | undefined) => node?.type === N.island && loaded.inert.has(node.attrs.html);
+  const isComponent = (node: PMNode | null | undefined) => (node?.type === N.island && !isInert(node)) || node?.type === N.container;
+  const offInert = (selection: Selection, doc: PMNode, forward = true): Selection => {
+    const node = selection instanceof NodeSelection || selection instanceof BlockSelection ? selection.node : null;
+    if (!isInert(node)) return selection;
+    return awayFromInert(doc, selection.from, selection.to, forward, isInert) ?? new AllSelection(doc);
+  };
   const unseen = (pos: number) => {
     const block = view.nodeDOM(pos);
     if (!(block instanceof HTMLElement)) return false;
@@ -1822,7 +1889,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     (direction: 1 | -1): Command =>
     (state, dispatch) => {
       if (options.region || !wholeBlock(state.selection)) return false;
-      const other = neighbour(state, state.selection.$from.index(0), direction);
+      let other = neighbour(state, state.selection.$from.index(0), direction);
+      while (other >= 0 && isInert(state.doc.child(other))) other = neighbour(state, other, direction);
       if (dispatch && other >= 0) {
         const at = topPos(state.doc, other);
         dispatch(state.tr.setSelection(isComponent(state.doc.child(other)) ? NodeSelection.create(state.doc, at) : new BlockSelection(state.doc.resolve(at))));
@@ -1852,7 +1920,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     let at = direction < 0 ? $pos.before() : $pos.after();
     for (let index = $pos.index(depth) + direction; index >= 0 && index < holder.childCount; index += direction) {
       const sibling = holder.child(index);
-      if (sibling.type !== N.island) break;
+      if (sibling.type !== N.island || isInert(sibling)) break;
       if (direction < 0) at -= sibling.nodeSize;
       if (rendered(sibling)) return at;
       if (direction > 0) at += sibling.nodeSize;
@@ -1879,6 +1947,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return true;
   };
   const plugins = () => [
+    new Plugin({
+      appendTransaction: (_transactions, old, state) => {
+        const next = offInert(state.selection, state.doc, old.selection.head <= state.selection.from);
+        return next === state.selection ? null : state.tr.setSelection(next);
+      },
+    }),
     keepComponents((typed) => {
       if (Date.now() - blockedAt > 3000) toast("That selection covers a part of the page review mode can't remove, so it was kept.");
       blockedAt = Date.now();
@@ -1948,6 +2022,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     dropCursor(),
     placeholderPlugin,
     highlightPlugin,
+    blankHeaderPlugin,
     new Plugin({
       props: {
         handleDOMEvents: {
@@ -1970,11 +2045,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   const view: EditorView = new EditorView(
     { mount: root },
     {
-      state: EditorState.create({ doc: withUids(loaded.doc), plugins: plugins() }),
+      state: (() => {
+        const doc = withUids(loaded.doc);
+        return EditorState.create({ doc, selection: offInert(Selection.atStart(doc), doc), plugins: plugins() });
+      })(),
       nodeViews: nodeViews(loaded, spawn),
       domParser: loaded.parser,
       clipboardParser: clipboardParser,
       transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
+      transformCopied: (slice) => new Slice(withoutShells(slice.content), slice.openStart, slice.openEnd),
       attributes: { class: "nbr-pm", spellcheck: "false", ...(options.region ? {} : { role: "textbox", "aria-multiline": "true", "aria-label": "Page content" }) },
       handleKeyDown: (_view, event) => menu.key(view, event),
       handleKeyPress: (pressView, event) => {
@@ -2174,7 +2253,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
                 leftNode = candidate;
                 break;
               }
-              if (!candidate || (candidate.type !== N.island && candidate.type !== N.container)) break;
+              if (!candidate || !isComponent(candidate)) break;
               if (!INVISIBLE.has(loaded.islands.get(candidate.attrs.html)?.tagName ?? "")) skip++;
             }
           const anchorNode = leftSrc ? leftNode! : rightSrc ? right! : undefined;
@@ -2456,6 +2535,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!stamps.length) return true;
     let holder: Element | null = stamps[0]!.parentElement;
     while (holder && !stamps.every((stamp) => holder!.contains(stamp))) holder = holder.parentElement;
+    while (holder?.closest("[data-nbr-wrapper], [data-nbr-decoration]")) holder = holder.closest("[data-nbr-wrapper], [data-nbr-decoration]")!.parentElement;
     if (!holder) return true;
     const scratch = document.createElement("article");
     scratch.innerHTML = holder.innerHTML;
@@ -2525,7 +2605,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     page.setAttribute("data-nbr-still", "");
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
     const carry = options.carry?.(view.dom);
-    view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
+    view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection: offInert(selection, doc, found), plugins: plugins() }) });
     undoCarets.clear();
     redoCarets.clear();
     window.scrollTo({ top: scroll });
@@ -2539,25 +2619,37 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   type UnitSource = { file: number; start: number; end: number; side: "after" | "before"; skip?: number; between?: number };
-  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | null => {
+  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | "blocked" | null => {
     let after: ReturnType<typeof parseSrc> = null;
     let between = 0;
     let skip = 0;
+    let blocked = false;
     for (let index = last; index >= 0 && !after; index--) {
       const child = parent.child(index);
+      if (isInert(child)) {
+        blocked = true;
+        break;
+      }
       after = parseSrc(child.attrs.src ?? null);
       if (after || (child.type !== N.island && child.type !== N.container)) continue;
       between++;
       if (!INVISIBLE.has(loaded.islands.get(child.attrs.html)?.tagName ?? "")) skip++;
     }
     let before: ReturnType<typeof parseSrc> = null;
-    for (let index = next; index < parent.childCount && !before; index++) before = parseSrc(parent.child(index).attrs.src ?? null);
+    for (let index = next; index < parent.childCount && !before; index++) {
+      const child = parent.child(index);
+      if (isInert(child) || (blocked && index > next)) {
+        blocked = true;
+        break;
+      }
+      before = parseSrc(child.attrs.src ?? null);
+    }
     if (after) return { ...after, side: "after", skip, between };
     if (before) return { ...before, side: "before" };
-    return null;
+    return blocked ? "blocked" : null;
   };
 
-  const unitSource = (state: EditorState, at?: number): UnitSource | null => {
+  const unitSource = (state: EditorState, at?: number): UnitSource | "blocked" | null => {
     const $from = at === undefined ? state.selection.$from : state.doc.resolve(at);
     if ($from.parent.type.name === "doc" || $from.parent.type === N.container) return sourceAround($from.parent, $from.index() - 1, $from.index());
     for (let depth = $from.depth; depth >= 1; depth--) {
@@ -2824,15 +2916,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     setHeld([]);
     let preview: HTMLElement | null = null;
     try {
-      const tr = view.state.tr.delete(from, to);
-      const { $from } = tr.selection;
-      if ($from.parent.type === N.paragraph && !$from.parent.content.size && $from.depth >= 2 && $from.node(-1).type === N.list_item && $from.node(-1).childCount === 1) {
-        const list = $from.node(-2);
-        if (list.childCount === 1) tr.delete($from.before(-2), $from.after(-2));
-        else tr.delete($from.before(-1), $from.after(-1));
-      }
-      const at = tr.mapping.map(from);
+      const tr = view.state.tr;
+      const { at, removed } = clearSlash(tr, from, to);
       view.dispatch(tr);
+      const redirected = removed || !view.state.selection.eq(tr.selection);
       preview = title && placeholder ? (bus.preview?.(view.dom, title, placeholder) ?? null) : null;
       const heading = preview?.querySelector("[data-nbr-preview='title']");
       if (heading) {
@@ -2847,7 +2934,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         };
       }
       await flush();
-      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size)) ?? regionSource();
+      const near = redirected ? null : unitSource(view.state);
+      const found = near ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
+      if (found === "blocked") {
+        toast("A new block here has nothing next to it in the source to attach to.");
+        return;
+      }
+      const anchor = found ?? regionSource();
       if (!anchor) {
         toast("Write a line of text first, then add this after it.");
         return;
@@ -2901,12 +2994,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       return !own.length && child.type === N.container;
     });
     if (own[0]) return own[0];
+    if (isInert(node)) return null;
     const $pos = doc.resolve(pos);
     const parent = $pos.parent;
     for (const side of ["after", "before"] as const) {
       let skip = 0;
       for (let index = $pos.index() + (side === "after" ? -1 : 1); index >= 0 && index < parent.childCount; index += side === "after" ? -1 : 1) {
         const sibling = parent.child(index);
+        if (isInert(sibling)) return null;
         const source = parseSrc(sibling.attrs.src ?? null);
         if (source) return { ...source, side, skip };
         if (!isComponent(sibling)) break;
@@ -3431,7 +3526,7 @@ function createTableAdders(view: EditorView) {
   const anchor = () => (open ? ((open.axis === "row" ? open.grid.rows[open.index]?.cells[0] : open.grid.rows[0]?.cells[open.index]) ?? null) : cell);
   const placeHandles = () => {
     const target = anchor();
-    const wrapper = target?.closest<HTMLElement>(".nb-table-scroll");
+    const wrapper = target?.closest<HTMLElement>("[data-nbr-table]");
     if (!target?.isConnected || !wrapper) {
       handles.row.hidden = handles.column.hidden = true;
       return;
@@ -3488,7 +3583,7 @@ function createTableAdders(view: EditorView) {
     const cells = axis === "row" ? [...grid.rows[index]!.cells] : [...grid.rows].map((line) => line.cells[index]!);
     const first = cells[0]!.getBoundingClientRect();
     const last = cells.at(-1)!.getBoundingClientRect();
-    const frame = (grid.closest(".nb-table-scroll") ?? grid).getBoundingClientRect();
+    const frame = (grid.closest("[data-nbr-table]") ?? grid).getBoundingClientRect();
     const start = Math.max(first.left, frame.left);
     Object.assign(pick.style, { left: `${start + window.scrollX}px`, top: `${first.top + window.scrollY}px`, width: `${Math.min(last.right, frame.right) - start}px`, height: `${last.bottom - first.top}px` });
     const choices: [string, () => void][] =
@@ -3607,7 +3702,7 @@ function createTableAdders(view: EditorView) {
     view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView());
     const landed = view.domAtPos(target).node;
     const box = (landed instanceof Element ? landed : landed.parentElement)?.closest("td, th");
-    const wrapper = box?.closest<HTMLElement>(".nb-table-scroll");
+    const wrapper = box?.closest<HTMLElement>("[data-nbr-table]");
     if (!box || !wrapper) return;
     const inner = box.getBoundingClientRect();
     const outer = wrapper.getBoundingClientRect();
@@ -3630,7 +3725,7 @@ function createTableAdders(view: EditorView) {
     if (axis === "row") focusCell(fresh, after.height - 1, 0);
     else focusCell(fresh, 0, after.width - 1);
   };
-  const tables = () => [...view.dom.querySelectorAll<HTMLElement>(".nb-table-scroll")].filter((each) => each.closest(".ProseMirror") === view.dom);
+  const tables = () => [...view.dom.querySelectorAll<HTMLElement>("[data-nbr-table]")].filter((each) => each.closest(".ProseMirror") === view.dom);
   for (const axis of ["row", "column"] as const) {
     deferred.set(axis === "row" ? row : column, () => {
       const index = current ? tables().indexOf(current) : -1;
@@ -3644,7 +3739,7 @@ function createTableAdders(view: EditorView) {
           };
     });
     deferred.set(handles[axis], () => {
-      const wrapper = cell?.closest<HTMLElement>(".nb-table-scroll");
+      const wrapper = cell?.closest<HTMLElement>("[data-nbr-table]");
       const index = wrapper ? tables().indexOf(wrapper) : -1;
       if (!cell || index < 0) return null;
       const at = [(cell.parentElement as HTMLTableRowElement).rowIndex, cell.cellIndex] as const;
@@ -3673,7 +3768,7 @@ function createTableAdders(view: EditorView) {
     }, 250);
   };
   const onMove = (event: MouseEvent) => {
-    const wrapper = (event.target as Element | null)?.closest?.(".nb-table-scroll") as HTMLElement | null;
+    const wrapper = (event.target as Element | null)?.closest?.("[data-nbr-table]") as HTMLElement | null;
     if (wrapper && wrapper.closest(".ProseMirror") === view.dom) {
       clearTimeout(hideTimer);
       const over = (event.target as Element).closest<HTMLTableCellElement>("td, th");
@@ -3750,7 +3845,7 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (!view.hasFocus() || !(selection instanceof NodeSelection || selection instanceof BlockSelection) || selection.$from.depth !== 0) return null;
     let element = view.nodeDOM(selection.from) as HTMLElement | null;
     while (element && element.parentElement !== view.dom) element = element.parentElement;
-    return element;
+    return element?.hasAttribute("data-nbr-inert") ? null : element;
   };
   const spot = (block: HTMLElement) => {
     const rect = block.getBoundingClientRect();
@@ -3761,7 +3856,8 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (drag?.ghost) return;
     const busy = held !== null && !moving;
     const chosen = busy ? null : picked();
-    const block = busy ? null : ((hovered?.isConnected ? hovered : null) ?? chosen);
+    const found = busy ? null : ((hovered?.isConnected ? hovered : null) ?? chosen);
+    const block = found?.hasAttribute("data-nbr-inert") ? null : found;
     button.hidden = !block;
     bin.hidden = !chosen;
     shown = block;
@@ -3843,14 +3939,16 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     const rects = items.map((item) => item.getBoundingClientRect());
     let index = rects.findIndex((rect) => drag!.py < (rect.top + rect.bottom) / 2);
     if (index < 0) index = items.length;
+    const open = (item: HTMLElement | undefined) => (item?.hasAttribute("data-nbr-inert") ? undefined : item);
     const before = items[index - 1];
     const after = items[index];
-    if (!within || (!before && !after) || !source || before === source || after === source) {
+    const beside = open(before) ? { beside: before!, side: "after" as const } : open(after) ? { beside: after!, side: "before" as const } : null;
+    if (!within || !beside || !source || before === source || after === source) {
       drag.drop = null;
       line.hidden = true;
       return;
     }
-    drag.drop = before ? { beside: before, side: "after" } : { beside: after!, side: "before" };
+    drag.drop = beside;
     const y = before && after ? (rects[index - 1]!.bottom + rects[index]!.top) / 2 : before ? rects[index - 1]!.bottom + 8 : rects[index]!.top - 8;
     line.hidden = false;
     Object.assign(line.style, { left: `${root.left + window.scrollX}px`, top: `${y + window.scrollY}px`, width: `${root.width}px` });
