@@ -1,0 +1,7 @@
+---
+"@cloudflare/nimbus-docs": patch
+---
+
+- Review mode opens pages built with your own HTML plugins once you mark them with `trustForReview()`. `reviewing()`, `reviewWrapper()` and `reviewDecoration()` let a plugin keep its wrappers and additions on the page while you edit.
+- Review mode edits pages that a Vite plugin rewrote before Nimbus; only the rewritten blocks stay locked.
+- Review mode turns on with one click on large sites, and says it's preparing while the pages render again.
