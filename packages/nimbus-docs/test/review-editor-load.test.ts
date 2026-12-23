@@ -196,3 +196,53 @@ describe("review editor: selection never rests on a block it can't edit", () => 
     assert.equal(await away(`${diagram}${diagram}`, 0), null);
   });
 });
+
+describe("review editor: inline code inside other formatting", () => {
+  it("keeps the link, bold and italics around inline code", async () => {
+    const { toMdast } = await import("../src/_internal/review/editor/mdast.ts");
+    const { loaded } = top('<p data-nbr="1.a.0-60">Use <a href="/cf/">CLI (<code>cf</code>)</a>, <strong><code>a</code></strong> or <em><code>b</code></em>.</p>');
+    assert.deepEqual(toMdast(loaded.doc.child(0)).children, [
+      { type: "text", value: "Use " },
+      { type: "link", url: "/cf/", title: null, children: [{ type: "text", value: "CLI (" }, { type: "inlineCode", value: "cf" }, { type: "text", value: ")" }] },
+      { type: "text", value: ", " },
+      { type: "strong", children: [{ type: "inlineCode", value: "a" }] },
+      { type: "text", value: " or " },
+      { type: "emphasis", children: [{ type: "inlineCode", value: "b" }] },
+      { type: "text", value: "." },
+    ]);
+  });
+
+  it("keeps the spaces of a code span that formatting splits", async () => {
+    const { toMdast } = await import("../src/_internal/review/editor/mdast.ts");
+    const { serializeBlocks } = await import("../src/_internal/review/block-patch.ts");
+    const { schema } = schemaModule;
+    const code = schema.marks.code!.create();
+    const paragraph = schema.nodes.paragraph!.create(null, [schema.text("Run "), schema.text("a  ", [code]), schema.text(" b ", [schema.marks.strong!.create(), code]), schema.text("  c", [code]), schema.text(".")]);
+    const { fromMarkdown } = await import("mdast-util-from-markdown");
+    const parsed = fromMarkdown(serializeBlocks([toMdast(paragraph) as never], true, {})).children[0] as { children: { type: string; value?: string; children?: { value?: string }[] }[] };
+    assert.deepEqual(
+      parsed.children.map((node) => [node.type, node.value ?? node.children?.map((child) => child.value).join("")]),
+      [
+        ["text", "Run "],
+        ["inlineCode", "a  "],
+        ["strong", " b "],
+        ["inlineCode", "  c"],
+        ["text", "."],
+      ],
+    );
+  });
+
+  it("keeps repeated spaces inside inline code", async () => {
+    const { toMdast } = await import("../src/_internal/review/editor/mdast.ts");
+    const { loaded } = top('<p data-nbr="1.a.0-40">Run <code>a  b</code>, <a href="/x/"><code>c   d</code></a> and <strong><code>e  f</code></strong>.</p>');
+    assert.deepEqual(toMdast(loaded.doc.child(0)).children, [
+      { type: "text", value: "Run " },
+      { type: "inlineCode", value: "a  b" },
+      { type: "text", value: ", " },
+      { type: "link", url: "/x/", title: null, children: [{ type: "inlineCode", value: "c   d" }] },
+      { type: "text", value: " and " },
+      { type: "strong", children: [{ type: "inlineCode", value: "e  f" }] },
+      { type: "text", value: "." },
+    ]);
+  });
+});

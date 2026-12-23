@@ -134,6 +134,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
   const parseStamped = (element: Element): PMNode[] => {
     const holder = document.createElement("div");
     holder.append(element.cloneNode(true));
+    for (const code of holder.querySelectorAll<HTMLElement>("code")) if (!code.closest("pre")) code.style.whiteSpace = "pre";
     const doc = parser.parse(holder, { topNode: schema.topNodeType.create() });
     const nodes: PMNode[] = [];
     doc.forEach((node) => nodes.push(node));

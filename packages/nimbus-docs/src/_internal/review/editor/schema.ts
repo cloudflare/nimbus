@@ -252,7 +252,6 @@ export const schema = new Schema({
       toDOM: (): DOMOutputSpec => ["del", 0],
     },
     code: {
-      excludes: "_",
       inclusive: false,
       parseDOM: [{ tag: "code" }],
       toDOM: (): DOMOutputSpec => ["code", 0],
