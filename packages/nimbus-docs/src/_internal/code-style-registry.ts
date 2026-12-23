@@ -192,9 +192,17 @@ export function highlightOnce(
         if (highlights.entries.get(key) === created) highlights.entries.delete(key);
       },
     );
-  } else if (entry.rules !== undefined) {
-    restoreCodeStyleCSS(entry.rules);
-    entry.rules = undefined;
+  } else {
+    // Most recently used last, so trimming the memo or the saved file drops
+    // code no page uses any more, not code every build still needs.
+    if (entry.settled) {
+      highlights.entries.delete(key);
+      highlights.entries.set(key, entry);
+    }
+    if (entry.rules !== undefined) {
+      restoreCodeStyleCSS(entry.rules);
+      entry.rules = undefined;
+    }
   }
   // Reported in each caller's own continuation: concurrent versions can
   // share one in-flight highlight, and each needs the classes.
@@ -205,6 +213,57 @@ export function highlightOnce(
 }
 
 export type SavedHighlight = [key: string, html: string, classes: string[], rules: string];
+
+const HIGHLIGHT_FIGURE =
+  /^<figure class="nb-code-figure" data-nb-lang="([^"<>]*)"><pre class="([^"<>]*)" tabindex="0" data-nb-lang="([^"<>]*)"><code>(.*)<\/code><\/pre><\/figure>$/s;
+const HIGHLIGHT_SPAN = /<span(?: class="([^"<>]*)")?>|<\/span>/g;
+const HIGHLIGHT_CLASS =
+  /^(?:shiki|shiki-themes|github-light|github-dark|astro-code|line|nb-shiki-[a-z0-9]+)$/;
+const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+
+const highlightClasses = (value: string) =>
+  value.split(" ").every((token) => HIGHLIGHT_CLASS.test(token));
+
+/**
+ * Whether saved highlighted HTML is the code figure this module writes for the
+ * code in its key: Shiki's spans with its own classes, around exactly that
+ * code. A saved file is a cache anyone with the file can edit, so nothing else
+ * is trusted into a page.
+ */
+export function isSavedHighlight(key: string, html: string): boolean {
+  const lang = key.slice(0, key.indexOf("\0"));
+  const [, figureLang, preClass, preLang, inner] = HIGHLIGHT_FIGURE.exec(html) ?? [];
+  if (figureLang !== lang || preLang !== lang || !highlightClasses(preClass ?? "")) return false;
+  let known = true;
+  const text = inner!.replace(HIGHLIGHT_SPAN, (_, value: string | undefined) => {
+    if (value !== undefined && !highlightClasses(value)) known = false;
+    return "";
+  });
+  if (!known || text.includes("<") || /&(?!(?:#x[\da-f]+|#\d+|[a-z]+);)/i.test(text)) return false;
+  const decoded = text.replace(
+    /&(?:#x([\da-f]+)|#(\d+)|([a-z]+));/gi,
+    (_, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
+      const point = hex ? Number.parseInt(hex, 16) : decimal ? Number(decimal) : undefined;
+      const character =
+        point === undefined
+          ? ENTITIES[name ?? ""]
+          : point <= 0x10ffff
+            ? String.fromCodePoint(point)
+            : undefined;
+      if (character === undefined) known = false;
+      return character ?? "";
+    },
+  );
+  // Shiki highlights CRLF code as LF.
+  return known && decoded === key.slice(lang.length + 1).replace(/\r\n/g, "\n");
+}
+
+const CODE_STYLE_RULE = /^\.nb-shiki-[a-z0-9]+\{(?:--shiki-[a-z-]+:[\w#-]+(?:;--shiki-[a-z-]+:[\w#-]+)*)?\}$/;
+
+/** Whether a saved CSS rule only sets Shiki's colour and font variables on a token class. */
+export function isSavedCodeStyleRule(rule: unknown): rule is string {
+  return typeof rule === "string" && CODE_STYLE_RULE.test(rule);
+}
 
 /** How many highlights this process has computed, never reset. */
 export function highlightsComputed(): number {
