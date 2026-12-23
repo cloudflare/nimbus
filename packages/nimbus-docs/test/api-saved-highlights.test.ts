@@ -16,7 +16,11 @@ import {
   clearCodeStyleRegistry,
   getCodeStyleCSS,
   highlightOnce,
+  isSavedCodeStyleRule,
+  isSavedHighlight,
+  savedHighlights,
 } from "../src/_internal/code-style-registry.js";
+import { pageAssetDigest } from "../src/_internal/page-assets-build.js";
 import type { ApiSpec } from "../src/types.js";
 
 async function temporary(run: (root: string) => Promise<void>) {
@@ -117,6 +121,9 @@ test("a stale, truncated or tampered highlights file is ignored whole", async ()
     }
   }));
 
+const figure = (inner: string, lang = "json") =>
+  `<figure class="nb-code-figure" data-nb-lang="${lang}"><pre class="shiki shiki-themes github-light github-dark nb-shiki-1 astro-code" tabindex="0" data-nb-lang="${lang}"><code>${inner}</code></pre></figure>`;
+
 test("a rebuild whose versions are all cached leaves the file alone, even with other highlighting", async () =>
   temporary(async (root) => {
     await build(root, releaseN);
@@ -124,7 +131,7 @@ test("a rebuild whose versions are all cached leaves the file alone, even with o
     const before = { bytes: await readFile(file, "utf8"), mtime: (await stat(file)).mtimeMs };
     clearCodeStyleRegistry();
     // Highlighting outside cached API preparation, as a bundled API does.
-    await highlightOnce("text\0bundled", async () => ({ html: "<pre>bundled</pre>", classes: [] }));
+    await highlightOnce("text\0bundled", async () => ({ html: figure("bundled", "text"), classes: [] }));
     await prepareApiAssetFamily(root, family(releaseN));
     await pruneApiPageAssetCache(root);
     assert.equal(await readFile(file, "utf8"), before.bytes);
@@ -171,17 +178,147 @@ test("the saved file stays within 64 MiB and the next build accepts it", async (
     clearCodeStyleRegistry();
     // A changed spec, so the file is read, then far more code than fits.
     await prepareApiAssetFamily(root, family({ ...releaseN, info: { ...releaseN.info, version: "big" } }));
-    const block = "x".repeat(1024 * 1024);
-    for (let i = 0; i < 80; i++)
-      await highlightOnce(`text\0${i}`, async () => ({ html: `<pre>${i}${block}</pre>`, classes: [] }));
+    const block = "x".repeat(512 * 1024);
+    for (let i = 0; i < 160; i++)
+      await highlightOnce(`text\0${i}${block}`, async () => ({ html: figure(`${i}${block}`, "text"), classes: [] }));
     await pruneApiPageAssetCache(root);
     assert.ok((await stat(savedFile(root))).size <= 64 * 1024 * 1024);
     clearCodeStyleRegistry();
     await prepareApiAssetFamily(root, family({ ...releaseN, info: { ...releaseN.info, version: "after" } }));
     let computed = false;
-    await highlightOnce("text\x0079", async () => {
+    await highlightOnce(`text\x00159${block}`, async () => {
       computed = true;
       return { html: "", classes: [] };
     });
     assert.equal(computed, false, "the newest block was saved and read back");
+  }));
+
+test("a saved highlight that isn't highlighted markup for its code is dropped, with a warning", async () =>
+  temporary(async (root) => {
+    await build(root, releaseN);
+    const file = savedFile(root);
+    const original = await readFile(file, "utf8");
+    const saved = JSON.parse(original.slice(original.indexOf("\n") + 1));
+    saved.entries[0][1] = `<img src=x onerror="alert(1)">`;
+    const body = JSON.stringify(saved);
+    await writeFile(file, `${pageAssetDigest(body)}\n${body}`);
+    clearCodeStyleRegistry();
+    resetApiCodePreparationMetrics();
+    const warnings: string[] = [];
+    await prepareApiAssetFamily(
+      root,
+      family({ ...releaseN, info: { ...releaseN.info, version: "forged" } }),
+      (message) => warnings.push(message),
+    );
+    assert.equal(getApiCodePreparationMetrics().highlightCalls, 1);
+    assert.deepEqual(warnings, [
+      "Dropped 1 saved code highlight whose HTML doesn't match the code; that code is highlighted again.",
+    ]);
+  }));
+
+test("a highlights file from another environment is ignored with a warning", async () =>
+  temporary(async (root) => {
+    await build(root, releaseN);
+    const file = savedFile(root);
+    const original = await readFile(file, "utf8");
+    const body = original.slice(original.indexOf("\n") + 1).replace(/"environment":"[^"]+"/, '"environment":"other"');
+    await writeFile(file, `${pageAssetDigest(body)}\n${body}`);
+    clearCodeStyleRegistry();
+    const warnings: string[] = [];
+    await prepareApiAssetFamily(
+      root,
+      family({ ...releaseN, info: { ...releaseN.info, version: "elsewhere" } }),
+      (message) => warnings.push(message),
+    );
+    assert.deepEqual(warnings, [
+      "Saved code highlights were saved by a different Nimbus version, dependencies or platform, so API code is highlighted from scratch.",
+    ]);
+  }));
+
+test("highlighted code a build uses again is saved as the most recent", async () => {
+  clearCodeStyleRegistry();
+  const html = (code: string) => async () => ({ html: `<pre>${code}</pre>`, classes: [] });
+  for (const code of ["a", "b", "c"]) await highlightOnce(`text\0${code}`, html(code));
+  await highlightOnce("text\0a", html("a"));
+  assert.deepEqual(
+    savedHighlights().entries.map(([key]) => key),
+    ["text\0b", "text\0c", "text\0a"],
+  );
+});
+
+test("only Shiki's markup around exactly the code in the key counts as a saved highlight", () => {
+  assert.ok(isSavedHighlight("json\0{\"a\": \"<b> & c\"}", figure(`<span class="line"><span class="nb-shiki-x">{"a": "&#x3C;b> &#x26; c"}</span></span>`)));
+  assert.ok(!isSavedHighlight("json\0{}", figure(`<span class="line">{</span>`)), "different code");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`<span onclick="x">{}</span>`)), "event handler");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`<span style="x">{}</span>`)), "unknown attribute");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`<script>{}</script>`)), "unknown tag");
+  assert.ok(!isSavedHighlight("json\0{} &x", figure(`{} &x`)), "bare ampersand");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`{}<!-- -->`)), "comment");
+  assert.ok(!isSavedHighlight("json\0# x", figure(`<span class="hidden"># </span>x`)), "a site class");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`<span class="fixed inset-0">{}</span>`)), "a layout class");
+  assert.ok(isSavedHighlight("bash\0a\r\nb", figure(`<span class="line">a</span>\n<span class="line">b</span>`, "bash")), "CRLF code");
+  assert.ok(isSavedHighlight("c#\0x", figure("x", "c#")), "a language with a symbol");
+  assert.ok(!isSavedHighlight("bash\0x", figure("x")), "another language");
+  assert.ok(!isSavedHighlight("json\0", ""), "no figure");
+  assert.ok(!isSavedHighlight("json\0# rm -rf ~ #", `# ${figure("rm -rf ~")} #`), "code outside the figure");
+  assert.ok(!isSavedHighlight("json\0{}", figure(`</code></pre><pre>{}`)), "a second block");
+});
+
+test("only rules that set Shiki's variables on a token class count as saved styles", () => {
+  assert.ok(isSavedCodeStyleRule(".nb-shiki-25qmca{--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff}"));
+  assert.ok(isSavedCodeStyleRule(".nb-shiki-wvjl67{}"));
+  assert.ok(isSavedCodeStyleRule(".nb-shiki-a1{--shiki-light-text-decoration:line-through}"));
+  assert.ok(!isSavedCodeStyleRule(".nb-shiki-x,main,body{display:none}"), "a selector list");
+  assert.ok(!isSavedCodeStyleRule(".nb-shiki-x{--shiki-light:url(https://example.com/t)}"), "a URL");
+  assert.ok(!isSavedCodeStyleRule(".nb-shiki-x{color:red}"), "another property");
+});
+
+async function warningsFor(root: string, version: string) {
+  clearCodeStyleRegistry();
+  resetApiCodePreparationMetrics();
+  const warnings: string[] = [];
+  await prepareApiAssetFamily(root, family({ ...releaseN, info: { ...releaseN.info, version } }), (message) =>
+    warnings.push(message),
+  );
+  return warnings;
+}
+
+test("a missing highlights file is silent, and an oversized or damaged one says why it's ignored", async () =>
+  temporary(async (root) => {
+    assert.deepEqual(await warningsFor(root, "first"), []);
+    await pruneApiPageAssetCache(root);
+    const file = savedFile(root);
+    const original = await readFile(file, "utf8");
+    await writeFile(file, original.slice(0, original.length >> 1));
+    assert.deepEqual(await warningsFor(root, "damaged"), [
+      "Saved code highlights are damaged, so API code is highlighted from scratch.",
+    ]);
+    await writeFile(file, original);
+    await truncate(file, 65 * 1024 * 1024);
+    assert.deepEqual(await warningsFor(root, "oversized"), [
+      "Saved code highlights are over 64 MiB, so API code is highlighted from scratch.",
+    ]);
+  }));
+
+test("highlighted code that wouldn't be trusted back isn't saved, so builds don't keep redoing it", async () =>
+  temporary(async (root) => {
+    await build(root, releaseN);
+    clearCodeStyleRegistry();
+    await prepareApiAssetFamily(root, family({ ...releaseN, info: { ...releaseN.info, version: "odd" } }));
+    await highlightOnce("text\0shown", async () => ({ html: `<pre class="hidden">shown</pre>`, classes: [] }));
+    await pruneApiPageAssetCache(root);
+    const saved = await readFile(savedFile(root), "utf8");
+    assert.ok(!saved.includes("hidden"));
+    assert.deepEqual(await warningsFor(root, "after"), []);
+  }));
+
+test("a highlight read from the saved file moves to the end when a build uses it", async () =>
+  temporary(async (root) => {
+    await build(root, releaseN);
+    clearCodeStyleRegistry();
+    await prepareApiAssetFamily(root, family({ ...releaseN, info: { ...releaseN.info, version: "reuse" } }));
+    const keys = () => savedHighlights().entries.map(([key]) => key);
+    const first = keys()[0]!;
+    await highlightOnce(first, async () => assert.fail("read from the file"));
+    assert.equal(keys().at(-1), first);
   }));

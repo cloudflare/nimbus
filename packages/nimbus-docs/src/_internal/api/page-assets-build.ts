@@ -69,6 +69,8 @@ import {
   getCodeStyleCSSFor,
   highlightsComputed,
   highlightsLoaded,
+  isSavedCodeStyleRule,
+  isSavedHighlight,
   loadHighlights,
   restoreCodeStyleCSS,
   savedHighlights,
@@ -478,6 +480,7 @@ const highlightsFile = (cacheDirectory: string) =>
 async function loadSavedHighlights(
   cacheDirectory: string,
   environment: string,
+  warn: (message: string) => void,
 ): Promise<void> {
   const filename = highlightsFile(cacheDirectory);
   if (highlightsLoaded(filename)) return;
@@ -488,7 +491,7 @@ async function loadSavedHighlights(
     environment,
     computed: highlightsComputed(),
   });
-  const load = readSavedHighlights(filename, environment)
+  const load = readSavedHighlights(filename, environment, warn)
     .then((saved) => loadHighlights(filename, saved))
     .finally(() => savedHighlightState.loading.delete(filename));
   savedHighlightState.loading.set(filename, load);
@@ -498,50 +501,59 @@ async function loadSavedHighlights(
 async function readSavedHighlights(
   filename: string,
   environment: string,
+  warn: (message: string) => void,
 ): Promise<SavedHighlight[]> {
-  try {
-    if ((await stat(filename)).size > SAVED_HIGHLIGHT_BYTES) return [];
-    const value = (await readVersionCache(filename)) as {
-      environment?: unknown;
-      rules?: unknown;
-      entries?: unknown;
-    };
-    const { rules, entries } = value;
-    if (
-      value.environment !== environment ||
-      !Array.isArray(rules) ||
-      !rules.every(
-        (rule) =>
-          typeof rule === "string" &&
-          /^\.nb-shiki-[^\s{}]+\s*\{[^{}]*\}$/.test(rule),
-      ) ||
-      !Array.isArray(entries)
-    )
-      return [];
-    const saved: SavedHighlight[] = [];
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 3) return [];
-      const [key, html, indexes] = entry as unknown[];
-      if (
-        typeof key !== "string" ||
-        typeof html !== "string" ||
-        !Array.isArray(indexes) ||
-        !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
-      )
-        return [];
-      const own = (indexes as number[]).map((i) => rules[i] as string);
-      saved.push([
-        key,
-        html,
-        own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
-        own.join("\n"),
-      ]);
-    }
-    return saved;
-  } catch {
-    /* A missing or damaged file is a miss: highlight from source. */
+  const ignored = (why: string) => {
+    warn(`Saved code highlights ${why}, so API code is highlighted from scratch.`);
     return [];
+  };
+  let value: { environment?: unknown; rules?: unknown; entries?: unknown };
+  try {
+    if ((await stat(filename)).size > SAVED_HIGHLIGHT_BYTES)
+      return ignored(`are over ${SAVED_HIGHLIGHT_BYTES / 1024 / 1024} MiB`);
+    value = (await readVersionCache(filename)) as typeof value;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    return ignored("are damaged");
   }
+  const { rules, entries } = value;
+  if (value.environment !== environment)
+    return ignored("were saved by a different Nimbus version, dependencies or platform");
+  if (
+    !Array.isArray(rules) ||
+    !rules.every(isSavedCodeStyleRule) ||
+    !Array.isArray(entries)
+  )
+    return ignored("are damaged");
+  const saved: SavedHighlight[] = [];
+  let rejected = 0;
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || entry.length !== 3) return ignored("are damaged");
+    const [key, html, indexes] = entry as unknown[];
+    if (
+      typeof key !== "string" ||
+      typeof html !== "string" ||
+      !Array.isArray(indexes) ||
+      !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
+    )
+      return ignored("are damaged");
+    if (!isSavedHighlight(key, html)) {
+      rejected++;
+      continue;
+    }
+    const own = (indexes as number[]).map((i) => rules[i] as string);
+    saved.push([
+      key,
+      html,
+      own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
+      own.join("\n"),
+    ]);
+  }
+  if (rejected > 0)
+    warn(
+      `Dropped ${rejected} saved code highlight${rejected === 1 ? "" : "s"} whose HTML doesn't match the code; that code is highlighted again.`,
+    );
+  return saved;
 }
 
 function encodeSavedHighlights(
@@ -571,7 +583,8 @@ async function saveHighlights(cacheDirectory: string): Promise<void> {
   const baseline = savedHighlightState.baseline.get(filename);
   if (!baseline || !highlightsLoaded(filename)) return;
   if (highlightsComputed() === baseline.computed) return;
-  let { entries } = savedHighlights();
+  // Only what the next build will accept, so nothing is dropped and saved again.
+  let entries = savedHighlights().entries.filter(([key, html]) => isSavedHighlight(key, html));
   let bytes = encodeSavedHighlights(baseline.environment, entries);
   // Over budget: drop the oldest tenth and measure the real file again.
   while (Buffer.byteLength(bytes) > SAVED_HIGHLIGHT_BYTES && entries.length) {
@@ -766,7 +779,7 @@ export async function prepareApiAssetVersion(
       /* Rebuild missing or corrupt cache entries from source. */
     }
   }
-  await loadSavedHighlights(writer.cacheDirectory, environment);
+  await loadSavedHighlights(writer.cacheDirectory, environment, warn);
   const { source, raw } = await load();
   const bypass = externalReferenceReason(raw);
   const warnKey = `${preparedMarkdownRootKey(root)}\0${target.family}`;
