@@ -113,6 +113,34 @@ describe("review editor: blocks a site's plugins wrap", () => {
   });
 });
 
+describe("review editor: items of a list or table it can't map", () => {
+  it("locks the list when only its items carry stamps", () => {
+    for (const html of [
+      '<div class="steps"><ol><li>Open <a class="button" href="/">Dashboard</a></li><li data-nbr="1.a.20-31">Select it.</li><li data-nbr="1.a.32-40">Deploy.</li></ol></div>',
+      '<ol><li>Open <span class="button">Dashboard</span></li><li data-nbr="1.a.20-31">Select it.</li></ol>',
+      '<section><table><tbody><tr data-nbr="1.a.0-9"><td data-nbr="1.a.1-4">A</td></tr><tr><td>B</td></tr></tbody></table></section>',
+    ]) {
+      const { nodes, loaded } = top(html);
+      assert.deepEqual(
+        nodes.map(({ type }) => type),
+        ["island"],
+        html,
+      );
+      assert.equal(loaded.regions.size, 0, html);
+      assert.equal(loaded.containers.size, 0, html);
+    }
+  });
+
+  it("still edits the blocks around such a list inside a component", () => {
+    const { loaded } = top('<div class="tabs"><div class="tab"><p data-nbr="1.a.0-5">Intro.</p><ol><li>Open <span class="button">Go</span></li><li data-nbr="1.a.20-31">Select it.</li></ol></div></div>');
+    assert.equal(loaded.regions.size, 1);
+    assert.deepEqual(
+      [...loaded.regions.values()][0]!.map((holder) => holder.className),
+      ["tab"],
+    );
+  });
+});
+
 describe("review editor: selection never rests on a block it can't edit", () => {
   const away = async (html: string, index: number, forward = true) => {
     const { awayFromInert } = await import("../src/_internal/review/editor/inert.ts");

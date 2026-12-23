@@ -21,6 +21,7 @@ export interface Loaded {
 
 const INLINE_TAGS = new Set(["A", "EM", "I", "STRONG", "B", "DEL", "S", "CODE", "BR", "IMG", "SPAN"]);
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "PRE", "HR", "FIGURE", "DIV", "SECTION", "ASIDE", "DETAILS"]);
+const PART_TAGS = new Set(["LI", "THEAD", "TBODY", "TR", "TD", "TH"]);
 
 let counter = 0;
 
@@ -75,7 +76,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
 
   const regionHolders = (element: Element): Element[] => {
     const top = [...element.querySelectorAll("[data-nbr], figure.nb-code-figure")].filter(
-      (child) => !child.parentElement?.closest("[data-nbr], figure.nb-code-figure") && BLOCK_TAGS.has(child.tagName) && !locked(child, element),
+      (child) => !child.parentElement?.closest("[data-nbr], figure.nb-code-figure") && BLOCK_TAGS.has(child.tagName) && !PART_TAGS.has(child.tagName) && !locked(child, element),
     );
     const holders: Element[] = [];
     for (const child of top) {
@@ -153,7 +154,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     const stamped = stampedDescendants(element).filter((child) => !child.parentElement!.closest("[data-nbr]"));
     const figures = [...element.querySelectorAll("figure.nb-code-figure")];
     const members = [...stamped, ...figures];
-    if (!members.length || members.some((member) => locked(member, element))) return undefined;
+    if (!members.length || members.some((member) => locked(member, element) || PART_TAGS.has(member.tagName))) return undefined;
     let holder: Element | null = members[0]!.parentElement;
     while (holder && holder !== element && !members.every((member) => holder!.contains(member))) holder = holder.parentElement;
     if (!holder) return undefined;
