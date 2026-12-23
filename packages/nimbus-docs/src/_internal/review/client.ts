@@ -11,6 +11,7 @@ type Editor = {
   pending(): boolean;
   busy(): boolean;
   files(): number[];
+  revision(file: number): string | undefined;
   headings(): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
@@ -30,7 +31,7 @@ type EditorModule = {
 
 export function reviewClient(
   token: string,
-  hot: { on(event: string, listener: (data?: { files?: number[] }) => void): void } | undefined,
+  hot: { on(event: string, listener: (data?: { files?: number[]; revs?: Record<string, string | null> }) => void): void } | undefined,
   contentChanged: string,
   loadEditor: () => Promise<EditorModule>,
   keys: ReviewShortcut | null,
@@ -586,10 +587,15 @@ export function reviewClient(
       return;
     }
     const current = editor;
-    if (!current || own) return;
+    if (!current) return;
     const mine = current.files();
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
-    scheduleReload(0);
+    const revs = data?.revs;
+    if (data?.files?.length && revs) {
+      if (!data.files.filter((file) => mine.includes(file)).every((file) => revs[file] && revs[file] === current.revision(file))) scheduleReload(0);
+      return;
+    }
+    if (!own) scheduleReload(0);
   });
 
   if (stored) void setReviewing(true);

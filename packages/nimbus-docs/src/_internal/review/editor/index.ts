@@ -88,6 +88,7 @@ export interface ReviewEditor {
   pending(): boolean;
   busy(): boolean;
   files(): number[];
+  revision(file: number): string | undefined;
   headings(): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
@@ -394,13 +395,15 @@ const highlightPlugin = new Plugin<DecorationSet>({
       state.doc.descendants((node, pos) => {
         if (node.type !== N.code_block) return true;
         for (const token of highlightTokens(node.attrs.html, node.textContent))
-          decorations.push(Decoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }));
+          decorations.push(Decoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }, { className: token.className }));
         return false;
       });
       return DecorationSet.create(state.doc, decorations);
     },
     apply(tr, set) {
-      return set.map(tr.mapping, tr.doc);
+      const mapped = set.map(tr.mapping, tr.doc);
+      const carried = tr.getMeta(highlightKey) as Decoration[] | undefined;
+      return carried?.length ? mapped.add(tr.doc, carried) : mapped;
     },
   },
   props: {
@@ -960,6 +963,9 @@ const exitEmptyItem: Command = (state, dispatch) => {
 
 interface BusMember {
   shift(file: number, results: SaveResult[]): void;
+  relocate(file: number, to: (offset: number) => number): void;
+  repeats(file: number): boolean;
+  hold(moving: boolean): void;
   flush(): Promise<void>;
   busy(): boolean;
   view(): EditorView;
@@ -1144,7 +1150,7 @@ function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<Revie
         contentDOM: code,
         stopEvent: (event) => !pre.contains(event.target as Node),
         update: (next) => {
-          if (next.type !== N.code_block || next.attrs.language !== node.attrs.language) return false;
+          if (next.type !== N.code_block || ["language", "meta", "html", "uid"].some((name) => next.attrs[name] !== node.attrs[name])) return false;
           sync(next);
           return true;
         },
@@ -1161,10 +1167,23 @@ interface Baseline {
 }
 
 const parseSrc = (src: string | null) => {
-  if (!src) return null;
-  const [file, range] = src.split(":");
-  const [start, end] = range!.split("-").map(Number);
-  return { file: Number(file), start: start!, end: end! };
+  const match = src ? /^(\d+):(\d+)-(\d+)$/.exec(src) : null;
+  return match ? { file: Number(match[1]), start: Number(match[2]), end: Number(match[3]) } : null;
+};
+
+type Relocation = [start: number, end: number, to: number][];
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+const slugText = (heading: Element) => (heading.textContent ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+const relocator = (map: Relocation) => (offset: number) => {
+  let before: Relocation[number] | undefined;
+  for (const segment of map) {
+    const [start, end, to] = segment;
+    if (offset >= start && offset <= end) return offset - start + to;
+    if (end < offset && (!before || end > before[1])) before = segment;
+  }
+  return before ? offset - before[1] + before[2] + before[1] - before[0] : offset;
 };
 
 const sameUnit = (a: PMNode, b: PMNode) => {
@@ -1220,8 +1239,27 @@ const stampsOf = (root: ParentNode) =>
 
 const stampFiles = (root: ParentNode) => [...new Set(stampsOf(root).map(([file]) => Number(file)))];
 
+const repeatedFiles = (root: ParentNode) => {
+  const first = new Map<string, Element>();
+  const files = new Set<number>();
+  for (const element of root.querySelectorAll("[data-nbr], [data-nbr-code]")) {
+    const [file, , range] = (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split(".");
+    const key = `${file}.${range}`;
+    const seen = first.get(key);
+    if (!seen) first.set(key, element);
+    else if (!seen.contains(element) && !element.contains(seen)) files.add(Number(file));
+  }
+  return files;
+};
+
+const doubted = new Set<number>();
+
 const noteBases = (root: ParentNode) => {
-  for (const [file, rev] of stampsOf(root)) if (rev) bases.set(Number(file), rev);
+  for (const [file, rev] of stampsOf(root))
+    if (rev) {
+      bases.set(Number(file), rev);
+      doubted.delete(Number(file));
+    }
 };
 
 export async function startEditor(options: EditorOptions): Promise<ReviewEditor> {
@@ -1237,6 +1275,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const files = stampFiles(root);
   let codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
+  let repeated = repeatedFiles(root);
   let loaded = loadDocument(root, codeUnits);
   const islandText = () => new Map([...loaded.islands].map(([key, element]) => [key, element.textContent?.replace(/\s+/g, " ") ?? ""]));
   let plain = islandText();
@@ -2483,6 +2522,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     onSaved: options.onSaved,
     region: options.region,
     bus,
+    doubted,
     bases,
     files: fileIds,
     root: () => view.dom as HTMLElement,
@@ -2515,7 +2555,25 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       moveInside(file, results);
       fields.shift(file, results);
     },
+    relocate: (file, to) => {
+      const tr = view.state.tr;
+      view.state.doc.descendants((node, pos) => {
+        const source = node.type.spec.attrs?.uid ? parseSrc(node.attrs.src ?? null) : null;
+        const src = source?.file === file ? `${file}:${to(source.start)}-${to(source.end)}` : null;
+        if (src && src !== node.attrs.src) tr.setNodeAttribute(pos, "src", src);
+      });
+      if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
+      const { plugins } = view.state;
+      view.updateState(view.state.reconfigure({ plugins: plugins.filter((plugin) => (plugin as unknown as { key: string }).key !== "history$") }).reconfigure({ plugins }));
+      undoCarets.clear();
+      redoCarets.clear();
+      captureBaseline(view.state.doc);
+      findInside();
+      fields.relocate(file, to);
+    },
     inside: () => inside,
+    repeats: (file) => repeated.has(file),
+    hold: fields.hold,
     flush: async () => {
       await flush();
       await fields.flush();
@@ -2564,6 +2622,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     });
     const scroll = window.scrollY;
     codeUnits = (freshUnits.code as CodeUnit[] | undefined) ?? [];
+    repeated = repeatedFiles(scratch);
     loaded = loadDocument(scratch, codeUnits);
     plain = islandText();
     scratch.replaceChildren();
@@ -3094,11 +3153,47 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return run;
   }
 
+  const firstSource = (node: PMNode, pos: number, file: number | null) => {
+    let found: number | null = null;
+    const look = (root: PMNode) =>
+      root.descendants((child) => {
+        const source = found === null && child.type.spec.attrs?.uid ? parseSrc(child.attrs.src ?? null) : null;
+        if (source && (file === null || source.file === file)) found = source.start;
+        return found === null;
+      });
+    const own = node.type.spec.attrs?.uid ? parseSrc(node.attrs.src ?? null) : null;
+    if (own && (file === null || own.file === file)) return own.start;
+    look(node);
+    const dom = view.nodeDOM(pos);
+    if (found === null && dom instanceof Element) for (const other of bus.members) if (found === null && other !== member && dom.contains(other.view().dom)) look(other.view().state.doc);
+    return found;
+  };
+
+  const sourcedAcross = (from: number, landed: number, file: number) => {
+    const { doc } = view.state;
+    for (let at = Math.max(0, Math.min(from, landed) - 1); at <= Math.min(doc.childCount - 1, Math.max(from, landed) + 1); at++)
+      if (firstSource(doc.child(at), topPos(doc, at), at === landed ? file : null) === null) return false;
+    return true;
+  };
+
+  const inOrder = (file: number, to: (offset: number) => number) => {
+    let last = -1;
+    let ordered = true;
+    view.state.doc.forEach((child, pos) => {
+      const at = ordered ? firstSource(child, pos, file) : null;
+      if (at === null) return;
+      ordered = to(at) > last;
+      last = to(at);
+    });
+    return ordered;
+  };
+
   async function moveNow(plan: () => Move | null, landed: () => void, keep: boolean): Promise<boolean> {
     for (let wait = 0; held !== null && wait < 60; wait++) await new Promise((resolve) => setTimeout(resolve, 25));
     if (held !== null || view.isDestroyed) return false;
     setHeld(parked.splice(0));
     try {
+      const edited = bus.edits;
       await Promise.all([...bus.members].map((member) => member.flush()));
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
@@ -3115,9 +3210,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         return false;
       }
       const inside = keep && selection.from > from && selection.to < from + node.nodeSize ? { anchor: selection.anchor - from, head: selection.head - from } : null;
+      const highlighted = (highlightKey.getState(view.state) as DecorationSet | undefined)?.find(from, from + node.nodeSize) ?? [];
       const tr = view.state.tr.delete(from, from + node.nodeSize);
       const to = tr.mapping.map(side === "before" ? beside : beside + other.nodeSize, side === "before" ? -1 : 1);
       tr.insert(to, node);
+      tr.setMeta(
+        highlightKey,
+        highlighted.map((decoration) => Decoration.inline(decoration.from - from + to, decoration.to - from + to, { class: decoration.spec.className }, decoration.spec)),
+      );
       tr.setSelection(
         inside
           ? TextSelection.between(tr.doc.resolve(to + inside.anchor), tr.doc.resolve(to + inside.head))
@@ -3125,18 +3225,46 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             ? NodeSelection.create(tr.doc, to)
             : new BlockSelection(tr.doc.resolve(to)),
       );
+      const order: unknown[] = [];
+      doc.forEach((child) => void order.push(child.attrs.uid));
       if (!back) view.focus();
+      for (const member of bus.members) member.hold(true);
       view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
       const landedAt = tr.doc.resolve(to).index(0);
+      order.splice(landedAt, 0, ...order.splice(fromIndex, 1));
+      const placedDoc = view.state.doc;
+      const placedOrder: unknown[] = [];
+      placedDoc.forEach((child) => void placedOrder.push(child.attrs.uid));
+      const placed = view.nodeDOM(topPos(placedDoc, landedAt));
+      const headings = placed instanceof Element ? [placed, ...placed.querySelectorAll(HEADINGS)].filter((element) => element.matches(HEADINGS)) : [];
+      const local =
+        working === 0 &&
+        bus.edits === edited &&
+        sourcedAcross(fromIndex, landedAt, block.file) &&
+        placedDoc.eq(tr.doc) &&
+        placedOrder.length === order.length &&
+        placedOrder.every((uid, index) => uid === order[index]) &&
+        !(headings.length && view.dom.querySelector(`[data-nbr-island] :is(${HEADINGS})`)) &&
+        !headings.some((heading) => [...document.querySelectorAll(`.nbr-pm :is(${HEADINGS})`)].some((other) => !headings.includes(other) && slugText(other) === slugText(heading))) &&
+        !(placed instanceof Element && placed.querySelector("[data-footnote-ref]")) &&
+        ![...bus.members].some((member) => member.repeats(block.file));
       reveal(landedAt, keep);
       landed();
-      const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
+      const rev = bases.get(block.file);
+      const result = await post("component", { op: "move", file: block.file, rev, block: block.ref, beside: target.ref, side });
       if (result.status === "saved") bus.record(result);
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
-      await bus.reloadAll();
+      const relocate = result.status === "saved" && Array.isArray(result.map) ? relocator(result.map as Relocation) : null;
+      if (relocate && local && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc && typeof result.rev === "string" && inOrder(block.file, relocate)) {
+        bases.set(block.file, result.rev);
+        for (const member of bus.members) member.relocate(block.file, relocate);
+        scheduleRemount();
+        if (headings.length) options.onSaved?.();
+      } else await bus.reloadAll();
       await back?.(landedAt);
       return result.status === "saved";
     } finally {
+      for (const member of bus.members) member.hold(false);
       release();
     }
   }
@@ -3271,6 +3399,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     pending: () => held !== null || working > 0,
     busy: () => [...bus.members].some((other) => other.busy()),
     files: () => [...new Set(fileIds())],
+    revision: (file) => (doubted.has(file) ? undefined : bases.get(file)),
     headings: () => {
       const texts: string[] = [];
       view.state.doc.descendants((node) => {
@@ -3285,7 +3414,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       view.state.doc.descendants((node, pos) => {
         if (node.type !== N.heading) return true;
         const id = ids[index++];
-        if (id !== undefined && id !== node.attrs.id) tr.setNodeMarkup(pos, null, { ...node.attrs, id });
+        if (id !== undefined && id !== node.attrs.id) tr.setNodeAttribute(pos, "id", id);
         return false;
       });
       if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));

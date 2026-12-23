@@ -121,7 +121,8 @@ function softContentReloads(server: DevServer, root: string): void {
         pending = setTimeout(() => {
           const files = [...changedFiles];
           changedFiles.clear();
-          send({ type: "custom", event: CONTENT_CHANGED, data: { files } } as Payload);
+          const revs = Object.fromEntries(files.map((id) => [id, reviewFileById(id)?.rev ?? null]));
+          send({ type: "custom", event: CONTENT_CHANGED, data: { files, revs } } as Payload);
         }, 150);
         return;
       }
@@ -301,9 +302,9 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
     }
 
     if (action === "component") {
+      const { insertComponent, insertItem, moveBlock, removeComponent } = await import("./structure.js");
       const file = reviewFileById(Number(body.file));
       if (!file) return send(res, 404, { status: "unknown" });
-      const { insertComponent, insertItem, moveBlock, removeComponent } = await import("./structure.js");
       const anchor = body.anchor as { start: number; end: number; side?: string; skip?: number } | null | undefined;
       const count = (value: unknown) => Math.max(0, Math.floor(Number(value ?? 0)));
       const ref = (value: unknown) => {
@@ -315,6 +316,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
           ...(given.side === "before" || given.side === "after" ? { side: given.side as "before" | "after", skip: count(given.skip) } : {}),
         };
       };
+      if (body.op === "move" && body.rev !== file.rev) return send(res, 409, { status: "stale" });
       const result =
         body.op === "move"
           ? moveBlock(file, ref(body.block), ref(body.beside), body.side === "before" ? "before" : "after")
@@ -338,7 +340,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (result.status !== "saved") return send(res, 409, result);
       writeSource(file.path, result.text);
       const joined = body.joins === true ? joinJournal(file.id, file.text) : { before: file.text };
-      return send(res, 200, { status: "saved", dropped: joined.dropped, ...journal(file.id, joined.before, result.text), anchor: result.anchor, added: result.added, sibling: result.sibling, rev: rememberText(result.text) });
+      return send(res, 200, { status: "saved", dropped: joined.dropped, ...journal(file.id, joined.before, result.text), anchor: result.anchor, added: result.added, sibling: result.sibling, map: result.map, rev: rememberText(result.text) });
     }
 
     if (action === "revert") {
@@ -391,7 +393,7 @@ export function registerReviewServer(server: DevServer, root: string, loaded: (f
       if (changed) writeSource(file.path, result.text);
       const { text: _text, ...rest } = result;
       void _text;
-      return send(res, 200, { ...rest, ...(changed ? journal(file.id, file.text, result.text, body.rewind === true) : {}), rev: rememberText(result.text) });
+      return send(res, 200, { ...rest, ...(changed ? journal(file.id, file.text, result.text, body.rewind === true) : {}), prior: file.rev, rev: rememberText(result.text) });
     }
 
     if (action === "apply") {

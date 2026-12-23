@@ -61,7 +61,11 @@ function indent(template: string, prefix: string, eol: string): string {
 }
 
 type Range = { start: number; end: number };
-export type StructureResult = { status: "saved"; text: string; anchor?: Range; added?: Range; sibling?: boolean } | { status: "refused" | "stale"; reason?: string };
+export type Relocation = [start: number, end: number, to: number][];
+
+export type StructureResult =
+  | { status: "saved"; text: string; anchor?: Range; added?: Range; sibling?: boolean; map?: Relocation }
+  | { status: "refused" | "stale"; reason?: string };
 
 function verify(file: ReviewFile, text: string, path: number[], index: number, name: string, before: number): boolean {
   try {
@@ -211,6 +215,20 @@ function rootIndex(tree: Node, ref: BlockRef): number {
   return children[index] && between.every((node) => SKIPPABLE.has(node.type)) ? index : -1;
 }
 
+const oneBlock = (node: Node | undefined) => node?.type === "containerDirective" || (node?.type === "mdxJsxFlowElement" && typeof node.name === "string" && Object.hasOwn(COMPONENTS, node.name));
+
+function plainRef(tree: Node, ref: BlockRef, index: number) {
+  const children = (tree.children as Node[] | undefined) ?? [];
+  if (ref.inner) return oneBlock(children[index]);
+  if (!ref.side) return true;
+  const exact = children.findIndex((child) => startOf(child) === ref.start && endOf(child) === ref.end);
+  return (index < exact ? children.slice(index, exact) : children.slice(exact + 1, index + 1)).every(oneBlock);
+}
+
+const unplaced = (node: Node) => JSON.stringify(node, (key, value) => (key === "position" ? undefined : value));
+
+const defines = (node: Node): boolean => node.type === "definition" || node.type === "footnoteDefinition" || ((node.children as Node[] | undefined) ?? []).some(defines);
+
 export function moveBlock(file: ReviewFile, block: BlockRef, beside: BlockRef, side: "after" | "before"): StructureResult {
   const tree = parseLike(file, file.text) as Node | undefined;
   if (!tree) return { status: "refused" };
@@ -229,15 +247,25 @@ export function moveBlock(file: ReviewFile, block: BlockRef, beside: BlockRef, s
   const rest = shape(tree).filter((_, index) => index !== from);
   const landing = (to > from ? to - 1 : to) + (side === "after" ? 1 : 0);
   const expected = [...rest.slice(0, landing), shape(tree)[from]!, ...rest.slice(landing)];
+  let after: Node | undefined;
   try {
-    const after = parseLike(file, text) as Node | undefined;
+    after = parseLike(file, text) as Node | undefined;
     if (!after || shape(after).join("|") !== expected.join("|")) return { status: "refused", reason: "verify" };
     const landed = (after.children as Node[])[landing]!;
     if (text.slice(startOf(landed), endOf(landed)) !== source) return { status: "refused", reason: "verify" };
   } catch {
     return { status: "refused", reason: "verify" };
   }
-  return { status: "saved", text };
+  const placed = after.children as Node[];
+  const pairs = children.map((child, index) => {
+    const rank = index < from ? index : index - 1;
+    return [child, placed[index === from ? landing : rank < landing ? rank : rank + 1]!] as const;
+  });
+  const map: Relocation = pairs.map(([child, next]) => [startOf(child), endOf(child), startOf(next)]);
+  const exact =
+    map.every(([start, end, to]) => start >= 0 && to >= 0 && file.text.slice(start, end) === text.slice(to, to + end - start)) &&
+    pairs.every(([child, next]) => unplaced(child) === unplaced(next));
+  return { status: "saved", text, ...(exact && !defines(moved) && plainRef(tree, block, from) && plainRef(tree, beside, to) ? { map } : {}) };
 }
 
 export function insertItem(file: ReviewFile, start: number, end: number): StructureResult {
