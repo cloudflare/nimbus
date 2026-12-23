@@ -3169,10 +3169,62 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return found;
   };
 
+  const filesOf = (pos: number) => {
+    const node = view.state.doc.nodeAt(pos);
+    const dom = view.nodeDOM(pos);
+    const files = new Set<number>();
+    if (!node || !(dom instanceof Element) || dom.closest("[data-nbr-decoration]")) return files;
+    const add = (child: PMNode) => {
+      const source = child.type.spec.attrs?.uid ? parseSrc(child.attrs.src ?? null) : null;
+      if (source) files.add(source.file);
+    };
+    add(node);
+    node.descendants((child) => void add(child));
+    for (const element of [dom, ...dom.querySelectorAll("[data-nbr], [data-nbr-code]")]) {
+      const stamp = element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code");
+      if (stamp) files.add(Number(stamp.split(".")[0]));
+    }
+    return files;
+  };
+
+  const elsewhere = (pos: number, file: number) => {
+    const files = filesOf(pos);
+    return files.size > 0 && !files.has(file);
+  };
+
+  const crossing = (from: number, gap: number, file: number): { beside: number; side: "before" | "after" } | null => {
+    const { doc } = view.state;
+    if (gap === from || gap === from + 1) return null;
+    const mine = (index: number) => {
+      const ref = index !== from && doc.maybeChild(index) ? refOf(topPos(doc, index)) : null;
+      return ref?.file === file && !("side" in ref.ref) && !("inner" in ref.ref);
+    };
+    const foreign = (index: number) => !!doc.maybeChild(index) && !mine(index) && elsewhere(topPos(doc, index), file);
+    const passable = (low: number, high: number) => {
+      for (let index = low; index < high; index++) if (index !== from && !mine(index) && !foreign(index)) return false;
+      return true;
+    };
+    if (mine(gap - 1)) return passable(Math.min(from + 1, gap), Math.max(from, gap)) ? { beside: gap - 1, side: "after" } : null;
+    if (mine(gap)) return passable(Math.min(from + 1, gap), Math.max(from, gap)) ? { beside: gap, side: "before" } : null;
+    const up = gap <= from;
+    let at = up ? from - 1 : from + 1;
+    let previous: Set<number> | null = null;
+    while (foreign(at)) {
+      const files = filesOf(topPos(doc, at));
+      if ((previous && ![...files].some((other) => previous!.has(other))) || [...files].some((other) => [...bus.members].some((member) => member.repeats(other)))) return null;
+      previous = files;
+      at += up ? -1 : 1;
+    }
+    if (!mine(at) || (up ? gap <= at : gap > at)) return null;
+    return up ? { beside: at, side: "after" } : { beside: at, side: "before" };
+  };
+
   const sourcedAcross = (from: number, landed: number, file: number) => {
     const { doc } = view.state;
-    for (let at = Math.max(0, Math.min(from, landed) - 1); at <= Math.min(doc.childCount - 1, Math.max(from, landed) + 1); at++)
-      if (firstSource(doc.child(at), topPos(doc, at), at === landed ? file : null) === null) return false;
+    for (let at = Math.max(0, Math.min(from, landed) - 1); at <= Math.min(doc.childCount - 1, Math.max(from, landed) + 1); at++) {
+      const pos = topPos(doc, at);
+      if (firstSource(doc.child(at), pos, at === landed ? file : null) === null && (at === landed || !elsewhere(pos, file))) return false;
+    }
     return true;
   };
 
@@ -3197,7 +3249,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       await Promise.all([...bus.members].map((member) => member.flush()));
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
-      const { from: fromIndex, beside: besideIndex, side, back } = planned;
+      const { from: fromIndex, back } = planned;
+      let { beside: besideIndex, side } = planned;
+      const moved = refOf(topPos(view.state.doc, fromIndex));
+      const own = moved && !("side" in moved.ref) && !("inner" in moved.ref) ? moved.file : undefined;
+      if (own !== undefined && refOf(topPos(view.state.doc, besideIndex))?.file !== own && ![...bus.members].some((other) => other.repeats(own))) {
+        const retarget = crossing(fromIndex, side === "after" ? besideIndex + 1 : besideIndex, own);
+        if (retarget) ({ beside: besideIndex, side } = retarget);
+      }
       const from = topPos(view.state.doc, fromIndex);
       const beside = topPos(view.state.doc, besideIndex);
       const { doc, selection } = view.state;

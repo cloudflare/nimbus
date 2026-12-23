@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { JSDOM } from "jsdom";
+
+let editorModule: typeof import("../src/_internal/review/editor/index.ts");
+let dom: JSDOM;
+let pageFetches = 0;
+
+before(async () => {
+  dom = new JSDOM("<!doctype html><body></body>", { pretendToBeVisual: true });
+  const { window } = dom;
+  for (const key of ["window", "document", "Node", "HTMLElement", "Element", "Text", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "DOMParser", "KeyboardEvent", "Event", "navigator", "location"])
+    Object.defineProperty(globalThis, key, { value: key === "window" ? window : (window as unknown as Record<string, unknown>)[key], configurable: true, writable: true });
+  Object.defineProperty(globalThis, "fetch", {
+    value: async () => {
+      pageFetches++;
+      return new Response("");
+    },
+    configurable: true,
+    writable: true,
+  });
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.document.elementFromPoint = () => null;
+  Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }) });
+  editorModule = await import("../src/_internal/review/editor/index.ts");
+});
+
+after(() => dom.window.close());
+
+type Call = { action: string; body: Record<string, unknown> };
+
+const start = async (html: string, reply: (call: Call) => Record<string, unknown>) => {
+  const root = document.createElement("div");
+  root.innerHTML = html;
+  document.body.replaceChildren(root);
+  pageFetches = 0;
+  const calls: Call[] = [];
+  const toasts: string[] = [];
+  const editor = await editorModule.startEditor({
+    root,
+    toast: (message) => void toasts.push(message),
+    post: async (action, body = {}) => {
+      const call = { action, body };
+      calls.push(call);
+      return { status: "saved", ...reply(call) } as Record<string, unknown> & { status: string };
+    },
+  });
+  return { root, editor, calls, toasts };
+};
+
+const nudge = async (root: Element, text: string, key: "ArrowUp" | "ArrowDown") => {
+  const block = [...root.querySelectorAll("h2, p")].find((element) => element.textContent === text)!;
+  (root as HTMLElement).focus();
+  const range = document.createRange();
+  range.setStart(block.firstChild!, 1);
+  range.collapse(true);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+  block.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+};
+
+const order = (root: Element) => [...root.children].map((child) => (child.matches("h2, p") ? child.textContent : child.tagName.toLowerCase()));
+
+const moves = (calls: Call[]) => calls.filter((call) => call.action === "component").map(({ body }) => ({ block: body.block, beside: body.beside, side: body.side }));
+
+const partial =
+  '<details><summary><p>More</p></summary><p data-nbr="3.cc.0-20">Read <a href="https://example.com" data-nbr="3.cc.5-19">this<span data-nbr-decoration="">↗</span></a>.</p><p data-nbr="2.bb.10-20">Also this.</p></details>';
+
+describe("review editor: moving a block past another file's content", () => {
+  it("jumps a partial's output and lands next to the nearest block from the same file, without reloading", async () => {
+    const { root, calls, toasts } = await start(`<h2 data-nbr="1.aa.0-8" id="p">Prereqs</h2><p data-nbr="2.bb.0-8">Partial.</p>${partial}<h2 data-nbr="1.aa.20-28" id="c">Create</h2>`, ({ action }) =>
+      action === "component" ? { rev: "ab", map: [[0, 8, 0], [10, 18, 20], [20, 28, 10]] } : {},
+    );
+    await nudge(root, "Create", "ArrowUp");
+    assert.deepEqual(moves(calls), [{ block: { start: 20, end: 28 }, beside: { start: 0, end: 8 }, side: "after" }]);
+    assert.deepEqual(order(root), ["Prereqs", "Create", "Partial.", "details"]);
+    assert.deepEqual(toasts, []);
+    assert.equal(pageFetches, 0);
+  });
+
+  it("jumps it moving down too", async () => {
+    const { root, calls } = await start(`<h2 data-nbr="1.aa.0-8" id="p">Prereqs</h2><p data-nbr="2.bb.0-8">Partial.</p>${partial}<h2 data-nbr="1.aa.20-28" id="c">Create</h2>`, ({ action }) =>
+      action === "component" ? { rev: "ab", map: [[0, 8, 10], [10, 18, 0], [20, 28, 20]] } : {},
+    );
+    await nudge(root, "Prereqs", "ArrowDown");
+    assert.deepEqual(moves(calls), [{ block: { start: 0, end: 8 }, beside: { start: 20, end: 28 }, side: "before" }]);
+    assert.deepEqual(order(root), ["Partial.", "details", "Prereqs", "Create"]);
+    assert.equal(pageFetches, 0);
+  });
+
+  it("doesn't jump two separate partials in one step", async () => {
+    const { root, calls, toasts } = await start(
+      `<h2 data-nbr="1.aa.0-8" id="a">First</h2><p data-nbr="2.bb.0-8">One.</p><p data-nbr="3.cc.0-8">Two.</p><h2 data-nbr="1.aa.40-48" id="b">Second</h2>`,
+      () => ({}),
+    );
+    await nudge(root, "Second", "ArrowUp");
+    assert.deepEqual(moves(calls), []);
+    assert.deepEqual(toasts, ["That block can't be moved there."]);
+  });
+
+  it("doesn't land beside a component placed only by its neighbours", async () => {
+    const { root, calls, toasts } = await start(
+      `<h2 data-nbr="1.aa.0-8" id="a">First</h2><div class="widget"><svg></svg></div><p data-nbr="2.bb.0-8">One.</p><h2 data-nbr="1.aa.40-48" id="b">Second</h2>`,
+      () => ({}),
+    );
+    await nudge(root, "Second", "ArrowUp");
+    assert.deepEqual(moves(calls), []);
+    assert.deepEqual(toasts, ["That block can't be moved there."]);
+  });
+
+  it("doesn't jump a component whose output carries no source", async () => {
+    const { root, calls } = await start(
+      `<h2 data-nbr="1.aa.0-8" id="p">Prereqs</h2><p data-nbr="2.bb.0-8">Partial.</p><div class="widget"><svg></svg></div><h2 data-nbr="1.aa.20-28" id="c">Create</h2>`,
+      () => ({}),
+    );
+    await nudge(root, "Create", "ArrowUp");
+    assert.ok(!moves(calls).some((move) => JSON.stringify(move.beside) === JSON.stringify({ start: 0, end: 8 })));
+  });
+});
