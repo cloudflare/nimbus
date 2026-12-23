@@ -212,9 +212,26 @@ export function reviewClient(
   };
 
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshing = false;
+  let refreshAgain = false;
+  const runRefresh = async () => {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    try {
+      do {
+        refreshAgain = false;
+        await refreshDerived();
+      } while (refreshAgain);
+    } finally {
+      refreshing = false;
+    }
+  };
   const scheduleRefresh = () => {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => void refreshDerived(), 500);
+    refreshTimer = setTimeout(() => void runRefresh(), 500);
   };
   const remountComponents = () => document.dispatchEvent(new Event("nimbus:remount"));
 
@@ -245,6 +262,7 @@ export function reviewClient(
     for (let attempt = 0; attempt < 40; attempt++) {
       if (editor !== current || current.busy()) return;
       const fresh = await fetchRender();
+      if (refreshAgain) return;
       const freshRoot = fresh && contentRoot(fresh);
       if (!fresh || !freshRoot) return;
       const headings = [...freshRoot.querySelectorAll("h1[data-nbr], h2[data-nbr], h3[data-nbr], h4[data-nbr], h5[data-nbr], h6[data-nbr]")];
@@ -277,6 +295,19 @@ export function reviewClient(
   }
 
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let awaited: Record<number, string> | null = null;
+  let revisionTimer: ReturnType<typeof setTimeout> | undefined;
+  const checkRevisions = () => {
+    const current = editor;
+    if (!current || !awaited) return;
+    if (current.busy() || current.pending()) {
+      revisionTimer = setTimeout(checkRevisions, 100);
+      return;
+    }
+    const expected = awaited;
+    awaited = null;
+    if (!Object.entries(expected).every(([file, rev]) => current.revision(Number(file)) === rev)) scheduleReload(0);
+  };
   const scheduleReload = (delay: number, attempts = 40) => {
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => void reloadWhenIdle(attempts), delay);
@@ -592,7 +623,11 @@ export function reviewClient(
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
     const revs = data?.revs;
     if (data?.files?.length && revs) {
-      if (!data.files.filter((file) => mine.includes(file)).every((file) => revs[file] && revs[file] === current.revision(file))) scheduleReload(0);
+      const relevant = data.files.filter((file) => mine.includes(file));
+      if (relevant.every((file) => revs[file] && revs[file] === current.revision(file))) return;
+      awaited = { ...awaited, ...Object.fromEntries(relevant.map((file) => [file, revs[file]])) };
+      clearTimeout(revisionTimer);
+      checkRevisions();
       return;
     }
     if (!own) scheduleReload(0);
