@@ -19,7 +19,9 @@ import NimbusHead from "@cloudflare/nimbus-docs/components/NimbusHead.astro";
 import WebMCP from "@/components/WebMCP.astro";
 import type { BasePageProps } from "@cloudflare/nimbus-docs/types";
 
-type Props = BasePageProps;
+type Props = BasePageProps & {
+  paintAfter?: { id: string; media: string }[];
+};
 
 const {
   title,
@@ -36,6 +38,7 @@ const {
   entryId,
   apiVersion,
   coordinate,
+  paintAfter = [],
 } = Astro.props;
 
 // The page's language, or the site's; `dir="rtl"` for a right-to-left one.
@@ -74,6 +77,7 @@ const resolvedMarkdownUrl =
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {paintAfter.map(({ id, media }) => <link rel="expect" href={`#${id}`} blocking="render" media={media} />)}
     <link rel="preload" href={interLatin} as="font" type="font/woff2" crossorigin />
     <WebMCP />
 
