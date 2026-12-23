@@ -89,7 +89,7 @@ export function joinJournal(file: number, text: string): { before: string; dropp
 
 let contentChangedAt = 0;
 const changedFiles = new Set<number>();
-const absorbing = () => Date.now() - contentChangedAt < 10_000;
+const absorbing = () => Date.now() - contentChangedAt < 60_000;
 
 function softContentReloads(server: DevServer, root: string): void {
   const generated = (file: string) => path.relative(root, file).split(path.sep).some((part) => part.startsWith(".") && part !== "..");
