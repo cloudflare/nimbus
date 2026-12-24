@@ -1,7 +1,7 @@
-import { Schema, type DOMOutputSpec, type Node as PMNode } from "prosemirror-model";
+import { DOMSerializer, Schema, type DOMOutputSpec, type Node as PMNode } from "prosemirror-model";
 import { tableNodes } from "prosemirror-tables";
 
-const src = { src: { default: null as string | null }, uid: { default: null as string | null } };
+const src = { src: { default: null as string | null }, uid: { default: null as string | null }, shell: { default: null as string | null } };
 
 const stampOf = (element: HTMLElement) => {
   const stamp = element.getAttribute("data-nbr");
@@ -11,6 +11,25 @@ const stampOf = (element: HTMLElement) => {
 };
 
 const blockAttrs = (element: HTMLElement) => ({ src: stampOf(element) });
+
+export function shellFrame(shell: string | null): { dom: HTMLElement; slot: Element } | null {
+  if (!shell) return null;
+  const holder = document.createElement("div");
+  holder.innerHTML = shell;
+  const dom = holder.firstElementChild as HTMLElement | null;
+  const slot = dom?.querySelector("template[data-nbr-slot]");
+  if (!dom || !slot) return null;
+  for (const element of dom.querySelectorAll("*")) if (!element.contains(slot)) element.setAttribute("contenteditable", "false");
+  return { dom, slot };
+}
+
+const shelled = (node: PMNode, spec: DOMOutputSpec): DOMOutputSpec => {
+  const frame = shellFrame(node.attrs.shell as string | null);
+  if (!frame) return spec;
+  const rendered = DOMSerializer.renderSpec(document, spec);
+  frame.slot.replaceWith(rendered.dom);
+  return { dom: frame.dom, contentDOM: rendered.contentDOM };
+};
 
 const tables = tableNodes({
   tableGroup: "block",
@@ -53,7 +72,7 @@ export const schema = new Schema({
       content: "inline*",
       attrs: { ...src },
       parseDOM: [{ tag: "p", getAttrs: (dom) => blockAttrs(dom as HTMLElement) }],
-      toDOM: (): DOMOutputSpec => ["p", 0],
+      toDOM: (node: PMNode): DOMOutputSpec => shelled(node, ["p", 0]),
     },
     heading: {
       group: "block",
@@ -64,7 +83,8 @@ export const schema = new Schema({
         tag: `h${level}`,
         getAttrs: (dom: HTMLElement) => ({ level, id: dom.id || null, ...blockAttrs(dom) }),
       })),
-      toDOM: (node: PMNode): DOMOutputSpec => [`h${node.attrs.level}`, { ...(node.attrs.id ? { id: node.attrs.id } : {}), "data-heading-anchor-ready": "true" }, 0],
+      toDOM: (node: PMNode): DOMOutputSpec =>
+        shelled(node, [`h${node.attrs.level}`, { ...(node.attrs.id ? { id: node.attrs.id } : {}), "data-heading-anchor-ready": "true" }, 0]),
     },
     blockquote: {
       group: "block",
@@ -72,14 +92,14 @@ export const schema = new Schema({
       defining: true,
       attrs: { ...src },
       parseDOM: [{ tag: "blockquote", getAttrs: (dom) => blockAttrs(dom as HTMLElement) }],
-      toDOM: (): DOMOutputSpec => ["blockquote", 0],
+      toDOM: (node: PMNode): DOMOutputSpec => shelled(node, ["blockquote", 0]),
     },
     bullet_list: {
       group: "block",
       content: "list_item+",
       attrs: { ...src },
       parseDOM: [{ tag: "ul", getAttrs: (dom) => blockAttrs(dom as HTMLElement) }],
-      toDOM: (): DOMOutputSpec => ["ul", 0],
+      toDOM: (node: PMNode): DOMOutputSpec => shelled(node, ["ul", 0]),
     },
     ordered_list: {
       group: "block",
@@ -91,7 +111,7 @@ export const schema = new Schema({
           getAttrs: (dom) => ({ start: (dom as HTMLElement).hasAttribute("start") ? Number((dom as HTMLElement).getAttribute("start")) : 1, ...blockAttrs(dom as HTMLElement) }),
         },
       ],
-      toDOM: (node: PMNode): DOMOutputSpec => ["ol", node.attrs.start === 1 ? {} : { start: node.attrs.start }, 0],
+      toDOM: (node: PMNode): DOMOutputSpec => shelled(node, ["ol", node.attrs.start === 1 ? {} : { start: node.attrs.start }, 0]),
     },
     list_item: {
       content: "paragraph block*",
@@ -138,7 +158,7 @@ export const schema = new Schema({
       group: "block",
       attrs: { ...src },
       parseDOM: [{ tag: "hr", getAttrs: (dom) => blockAttrs(dom as HTMLElement) }],
-      toDOM: (): DOMOutputSpec => ["hr"],
+      toDOM: (node: PMNode): DOMOutputSpec => shelled(node, ["hr"]),
     },
     island: {
       group: "block",
@@ -232,7 +252,6 @@ export const schema = new Schema({
       toDOM: (): DOMOutputSpec => ["del", 0],
     },
     code: {
-      excludes: "_",
       inclusive: false,
       parseDOM: [{ tag: "code" }],
       toDOM: (): DOMOutputSpec => ["code", 0],

@@ -5,7 +5,8 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { fromHtml } from "hast-util-from-html";
-import { markdownToHtml, mdxToJs, type Features, type MdastPluginInput } from "satteri";
+import { markdownToHtml, mdxToJs, type Features, type HastPluginInput, type MdastPluginInput, type PluginFactoryContext } from "satteri";
+import { configureAdmonitions } from "../src/_internal/admonition-processor.ts";
 import { createDefaultMarkdownProcessor } from "../src/_internal/default-markdown-processor.ts";
 import { REVIEW_DECORATION } from "../src/_internal/review/hooks.ts";
 import { createOffsetMap } from "../src/_internal/review/offset-map.ts";
@@ -14,12 +15,16 @@ import { stampPlugin } from "../src/_internal/review/stamp.ts";
 import {
   blankFrontmatter,
   configureReview,
+  loadedSource,
   notePreparation,
+  noteSource,
   reviewFileById,
   reviewState,
   withPreparationScope,
 } from "../src/_internal/review/state.ts";
 import { externalLinks } from "../src/markdown/external-links.ts";
+import { reviewDecoration, reviewing, reviewWrapper, trustForReview } from "../src/markdown/review.ts";
+import { isTrustedPlugin } from "../src/markdown/trusted.ts";
 import { tableScroll } from "../src/markdown/table-scroll.ts";
 import { titleFigure } from "../src/markdown/title-figure.ts";
 
@@ -235,6 +240,68 @@ describe("review source map", () => {
     assert.ok(!sources.some((source) => source.includes("<Card")));
   });
 
+  it("maps .mdx a site's own Vite plugin rewrote before Nimbus, leaving only the rewritten blocks unstamped", () => {
+    const original = [
+      "---",
+      "title: Tabs",
+      "---",
+      "",
+      "Read [the guide](/guide/) first.",
+      "",
+      "<Tabs>",
+      '<TabItem label="Python" icon="seti:python">',
+      "",
+      "Inside the **tab**.",
+      "",
+      "</TabItem>",
+      "</Tabs>",
+      "",
+      'Its icon is "seti:python" today.',
+      "",
+      "Last words.",
+      "",
+    ].join("\n");
+    const fileURL = write("rewritten.mdx", original);
+    const rewritten = original.replaceAll('"seti:python"', '"vscode-icons:file-type-python"');
+    const compile = (transform: object) =>
+      mdxStamps(
+        compileMdxSource(notePreparation(fileURLToPath(fileURL), rewritten, prepare(rewritten), "mdx", loadedSource(transform)), fileURL, {
+          smartPunctuation: false,
+        }),
+      );
+    assert.deepEqual(compile({}), [], "no stamps without the text the transform started from");
+    const transform = {};
+    noteSource(transform, original);
+    noteSource(transform, rewritten);
+    const sources = compile(transform).map((item) => sourceOf(item).source);
+    assert.ok(sources.includes("Read [the guide](/guide/) first."));
+    assert.ok(sources.includes("Inside the **tab**."));
+    assert.ok(sources.includes("Last words."));
+    assert.ok(!sources.some((source) => source.includes("seti") || source.includes("vscode-icons")));
+  });
+
+  it("never maps a stale .mdx render onto matching text in the current file", () => {
+    const section = (heading: string, note: string) => `## ${heading}\n\nRun.\n\n${note}\n`;
+    const stale = `${section("Setup", "Linux only.")}\n${section("Setup", "Mac only.")}`;
+    const current = section("Setup", "Mac only.");
+    const fileURL = write("stale.mdx", current);
+    const older = {};
+    noteSource(older, stale);
+    const newer = {};
+    noteSource(newer, current);
+    const prepared = notePreparation(fileURLToPath(fileURL), stale, prepare(stale), "mdx", loadedSource(older));
+    assert.deepEqual(mdxStamps(compileMdxSource(prepared, fileURL)), [], "an older transform finishing after a newer one started");
+  });
+
+  it("gives an emptied text holder no caret when its source still has text", () => {
+    const original = "Before.\n\n<Aside>Existing</Aside>\n\nAfter.\n";
+    const emptied = original.replace("Existing", "");
+    const fileURL = write("emptied.mdx", original);
+    const prepared = notePreparation(fileURLToPath(fileURL), emptied, emptied, "mdx", original);
+    const sources = mdxStamps(compileMdxSource(prepared, fileURL)).map((item) => sourceOf(item).source);
+    assert.deepEqual(sources, ["Before.", "After."]);
+  });
+
   it("reports a stamp from an older revision as stale", () => {
     const fileURL = write("stale.md", "One.\n\nTwo.\n");
     const two = stamped(renderMd("One.\n\nTwo.\n", fileURL)).find((element) => element.text === "Two.")!;
@@ -411,6 +478,63 @@ describe("review source map", () => {
     assert.ok(html(createDefaultMarkdownProcessor({ hastPlugins: [tableScroll()] })).includes("data-nbr"));
     const impostor = { name: "nimbus:reorder", element: { filter: ["p"], visit() {} } };
     assert.ok(!html(createDefaultMarkdownProcessor({ hastPlugins: [impostor as never] })).includes("data-nbr"));
+    let ran = false;
+    const late: unknown[] = [];
+    const processor = createDefaultMarkdownProcessor({ hastPlugins: [tableScroll(), late as never] });
+    late.push({ name: "late", element: { filter: ["p"], visit: () => void (ran = true) } });
+    assert.ok(html(processor).includes("data-nbr"));
+    assert.equal(ran, false);
+    const extra = { name: "extra", element: { filter: ["p"], visit: () => void (ran = true) } };
+    assert.throws(() => (processor.options.hastPlugins as unknown[]).push(extra), TypeError);
+    assert.throws(() => (processor.options.mdastPlugins as unknown[]).unshift(extra), TypeError);
+    assert.throws(() => Object.assign(processor.options, { hastPlugins: [...processor.options.hastPlugins, extra] }), TypeError);
+    assert.throws(() => Object.assign(processor, { options: { ...processor.options, hastPlugins: [extra] } }), TypeError);
+    processor.options.features.gfm = true;
+    const admonished = configureAdmonitions(processor, { contentDirs: ["/docs"] });
+    assert.throws(() => (admonished.options.mdastPlugins as unknown[]).push(extra), TypeError);
+    assert.throws(() => Object.assign(admonished.options, { hastPlugins: [extra] }), TypeError);
+    assert.ok(html(processor).includes("data-nbr"));
+    assert.equal(ran, false);
+  });
+
+  it("stamps pages whose own HTML plugins are marked with trustForReview, and tells them review is on", () => {
+    const source = "## Title\n\n| A |\n| - |\n| 1 |\n";
+    const fileURL = write("trusted.md", source);
+    const seen: boolean[] = [];
+    const wrap = (ctx: PluginFactoryContext): HastPluginInput => ({
+      name: "site-wrap",
+      element: {
+        filter: ["h2"],
+        visit(node: never) {
+          seen.push(reviewing(ctx));
+          return { type: "element", tagName: "div", properties: reviewWrapper(ctx, { className: ["wrap"] }), children: [node, { type: "element", tagName: "a", properties: reviewDecoration(ctx, { href: "#title" }), children: [{ type: "text", value: "#" }] }] } as never;
+        },
+      },
+    });
+    const html = (hastPlugins: unknown[]) =>
+      withPreparationScope(() => {
+        notePreparation(fileURLToPath(fileURL), source, source, "markdown");
+        const processor = createDefaultMarkdownProcessor({ hastPlugins: hastPlugins as never });
+        return (markdownToHtml(source, { fileURL, mdastPlugins: processor.options.mdastPlugins, hastPlugins: processor.options.hastPlugins }) as unknown as { html: string }).html;
+      });
+    const trusted = trustForReview(wrap);
+    assert.equal(trusted.name, "wrap");
+    const reviewed = html([trusted]);
+    assert.match(reviewed, /<div class="wrap" data-nbr-wrapper=""><h2 data-nbr="[^"]+"/);
+    assert.match(reviewed, /<a href="#title" data-nbr-decoration="">/);
+    assert.deepEqual(seen, [true]);
+    assert.ok(!html([wrap]).includes("data-nbr"));
+    assert.ok(!html([trustForReview(wrap), { name: "other", element: { filter: ["p"], visit() {} } }]).includes("data-nbr"));
+    reviewState().active = false;
+    const off = html([trusted]);
+    reviewState().active = true;
+    assert.ok(off.startsWith('<div class="wrap"><h2>Title</h2><a href="#title">#</a></div>'));
+    assert.ok(!off.includes("data-nbr"));
+    assert.deepEqual(seen, [true, false, false, false]);
+    assert.equal(isTrustedPlugin(trusted, "mdast"), false);
+    const nimbusOwn = tableScroll();
+    assert.equal(trustForReview(nimbusOwn), nimbusOwn);
+    assert.throws(() => trustForReview([wrap] as never), TypeError);
   });
 
   it("stamps nothing once review hooks are removed, as in a build", () => {

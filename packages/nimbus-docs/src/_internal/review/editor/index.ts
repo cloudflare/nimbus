@@ -1,5 +1,5 @@
 import type { Node as PMNode, Mark as PMMark, MarkType, NodeType, ResolvedPos } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type SelectionBookmark, type Transaction } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Command, type SelectionBookmark, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
 import { baseKeymap, chainCommands, exitCode, lift, setBlockType, splitBlock, toggleMark, wrapIn } from "prosemirror-commands";
@@ -8,8 +8,8 @@ import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
 import { addColumnAfter, addColumnBefore, addRowAfter, addRowBefore, CellSelection, deleteColumn, deleteRow, TableMap, tableEditing } from "prosemirror-tables";
 import { dropCursor } from "prosemirror-dropcursor";
-import { Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
-import { IGNORED, schema } from "./schema.js";
+import { DOMSerializer, Fragment, DOMParser as PMDOMParser, Slice } from "prosemirror-model";
+import { IGNORED, schema, shellFrame } from "./schema.js";
 
 const OPAQUE = new Set(["island", "inline_island", "container"]);
 const clipboardParser = new PMDOMParser(schema, [
@@ -24,11 +24,17 @@ const clipboardParser = new PMDOMParser(schema, [
 ]);
 const MARKDOWN_HINT = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|~~~)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)/;
 
+const unshelled = (node: PMNode): PMNode => (node.attrs.shell ? node.type.create({ ...node.attrs, shell: null }, node.content, node.marks) : node);
+const withoutShells = (fragment: Fragment): Fragment => {
+  const kept: PMNode[] = [];
+  fragment.forEach((node) => kept.push(unshelled(node.isLeaf ? node : node.copy(withoutShells(node.content)))));
+  return Fragment.from(kept);
+};
 const withoutOpaque = (fragment: Fragment): Fragment => {
   const kept: PMNode[] = [];
   fragment.forEach((node) => {
     if (OPAQUE.has(node.type.name)) return;
-    kept.push(node.isLeaf ? node : node.copy(withoutOpaque(node.content)));
+    kept.push(unshelled(node.isLeaf ? node : node.copy(withoutOpaque(node.content))));
   });
   return Fragment.from(kept);
 };
@@ -54,7 +60,9 @@ const MAPPED_TYPES = new Set(["island", "container"]);
 import type { Shift as SaveResult } from "../apply.js";
 import { PLACEHOLDERS } from "../registry.js";
 import { createFields } from "./fields.js";
-import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
+import { awayFromInert } from "./inert.js";
+import { clearSlash } from "./slash.js";
+import { editableText, loadDocument, shownText, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
 
 type Post = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> & { status: string }>;
@@ -80,7 +88,9 @@ export interface ReviewEditor {
   pending(): boolean;
   busy(): boolean;
   files(): number[];
+  revision(file: number): string | undefined;
   headings(): string[];
+  headingTexts(headings: Element[]): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
   attachProps(): Promise<void>;
@@ -127,8 +137,8 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-table-add { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); font: 500 14px/1 system-ui, sans-serif; cursor: pointer; transition: background-color 120ms ease-out, color 120ms ease-out; }
 .nbr-table-add:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-add[hidden] { display: none; }
-.nbr-pm .nb-table-scroll:is(:hover, [data-nbr-caret]) :is(td, th) + :is(td, th) { box-shadow: inset 1px 0 0 var(--nb-border, #e5e5e5); }
-.nbr-pm .nb-table-scroll th:has(> br.ProseMirror-trailingBreak:only-child) { min-width: 7rem; }
+.nbr-pm :is([data-nbr-table]:hover, [data-nbr-caret] [data-nbr-table], [data-nbr-table][data-nbr-caret]) :is(td, th) + :is(td, th) { box-shadow: inset 1px 0 0 var(--nb-border, #e5e5e5); }
+.nbr-pm [data-nbr-table] th[data-nbr-blank] { min-width: 7rem; }
 .nbr-table-handle { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 4px; background: var(--nb-background, #fff); color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
 .nbr-table-handle:hover, .nbr-table-handle[aria-expanded="true"] { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-table-handle[data-axis="column"] { width: 24px; height: 12px; }
@@ -324,7 +334,7 @@ const uidPlugin = new Plugin({
         if (child.type.spec.attrs?.uid) {
           const uid = child.attrs.uid as string | null;
           if (!uid || keeper.get(uid)!.pos !== pos) {
-            tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src });
+            tr.setNodeMarkup(pos, null, { ...child.attrs, uid: freshUid(), src: uid ? null : child.attrs.src, ...(uid && "shell" in child.attrs ? { shell: null } : {}) });
             changed = true;
           }
         }
@@ -356,6 +366,27 @@ function highlightTokens(html: string | null, text: string): { from: number; to:
   return rendered.replace(/\n$/, "") === text.replace(/\n$/, "") ? tokens : [];
 }
 
+const blankHeaders = (doc: PMNode) => {
+  const decorations: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type !== N.table_row) return !node.isTextblock;
+    let labelled = false;
+    node.forEach((cell) => (labelled ||= cell.type === N.table_header && cell.content.size > 0));
+    if (labelled)
+      node.forEach((cell, offset) => {
+        if (cell.type === N.table_header && !cell.content.size) decorations.push(Decoration.node(pos + 1 + offset, pos + 1 + offset + cell.nodeSize, { "data-nbr-blank": "" }));
+      });
+    return false;
+  });
+  return DecorationSet.create(doc, decorations);
+};
+const blankHeaderKey = new PluginKey<DecorationSet>("nbr-blank-headers");
+const blankHeaderPlugin = new Plugin<DecorationSet>({
+  key: blankHeaderKey,
+  state: { init: (_config, state) => blankHeaders(state.doc), apply: (tr, set) => (tr.docChanged ? blankHeaders(tr.doc) : set) },
+  props: { decorations: (state): DecorationSet | undefined => blankHeaderKey.getState(state) },
+});
+
 const highlightKey = new PluginKey<DecorationSet>("nbr-highlight");
 const highlightPlugin = new Plugin<DecorationSet>({
   key: highlightKey,
@@ -365,13 +396,15 @@ const highlightPlugin = new Plugin<DecorationSet>({
       state.doc.descendants((node, pos) => {
         if (node.type !== N.code_block) return true;
         for (const token of highlightTokens(node.attrs.html, node.textContent))
-          decorations.push(Decoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }));
+          decorations.push(Decoration.inline(pos + 1 + token.from, pos + 1 + token.to, { class: token.className }, { className: token.className }));
         return false;
       });
       return DecorationSet.create(state.doc, decorations);
     },
     apply(tr, set) {
-      return set.map(tr.mapping, tr.doc);
+      const mapped = set.map(tr.mapping, tr.doc);
+      const carried = tr.getMeta(highlightKey) as Decoration[] | undefined;
+      return carried?.length ? mapped.add(tr.doc, carried) : mapped;
     },
   },
   props: {
@@ -931,6 +964,9 @@ const exitEmptyItem: Command = (state, dispatch) => {
 
 interface BusMember {
   shift(file: number, results: SaveResult[]): void;
+  relocate(file: number, to: (offset: number) => number): void;
+  repeats(file: number): boolean;
+  hold(moving: boolean): void;
   flush(): Promise<void>;
   busy(): boolean;
   view(): EditorView;
@@ -978,18 +1014,50 @@ function guardChrome(root: HTMLElement, editable: (target: Element) => boolean) 
 
 function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<ReviewEditor>) {
   const live = new Map<string, { editors: Promise<ReviewEditor>[]; uses: number }>();
+  const framed = (node: PMNode): NodeView => {
+    if (!node.attrs.shell) return null as unknown as NodeView;
+    const { dom, contentDOM } = DOMSerializer.renderSpec(document, node.type.spec.toDOM!(node));
+    return {
+      dom: dom as HTMLElement,
+      contentDOM: contentDOM as HTMLElement | undefined,
+      update: (next) => next.sameMarkup(node),
+      ignoreMutation: (mutation) => mutation.type !== "selection" && (mutation.type === "attributes" || !contentDOM?.contains(mutation.target)),
+    };
+  };
   return {
+    paragraph: framed,
+    heading: framed,
+    blockquote: framed,
+    bullet_list: framed,
+    ordered_list: framed,
+    horizontal_rule: framed,
     table: (node: PMNode): NodeView => {
-      const dom = document.createElement("div");
-      dom.className = "nb-table-scroll";
-      const contentDOM = dom.appendChild(document.createElement("table")).appendChild(document.createElement("tbody"));
-      return { dom, contentDOM, update: (next) => next.type === node.type };
+      const shell = shellFrame(node.attrs.shell as string | null);
+      const table = document.createElement("table");
+      const contentDOM = table.appendChild(document.createElement("tbody"));
+      let dom: HTMLElement;
+      if (shell) {
+        dom = shell.dom;
+        shell.slot.replaceWith(table);
+      } else {
+        dom = document.createElement("div");
+        dom.className = "nb-table-scroll";
+        dom.append(table);
+      }
+      table.parentElement!.setAttribute("data-nbr-table", "");
+      return {
+        dom,
+        contentDOM,
+        update: (next) => next.type === node.type && next.attrs.shell === node.attrs.shell,
+        ignoreMutation: (mutation) => mutation.type !== "selection" && (mutation.type === "attributes" || !contentDOM.contains(mutation.target)),
+      };
     },
     island: (node: PMNode): NodeView => {
       const key = node.attrs.html as string;
       const dom = (loaded.islands.get(key) as HTMLElement | undefined) ?? document.createElement("div");
       dom.setAttribute("contenteditable", "false");
       dom.setAttribute("data-nbr-island", "");
+      dom.toggleAttribute("data-nbr-inert", loaded.inert.has(key));
       dom.removeAttribute("data-nbr-lifted");
       const kept = live.get(key);
       const entry = kept ?? { editors: (loaded.regions.get(key) ?? []).map((holder) => spawn(holder as HTMLElement)), uses: 0 };
@@ -1083,7 +1151,7 @@ function nodeViews(loaded: Loaded, spawn: (holder: HTMLElement) => Promise<Revie
         contentDOM: code,
         stopEvent: (event) => !pre.contains(event.target as Node),
         update: (next) => {
-          if (next.type !== N.code_block || next.attrs.language !== node.attrs.language) return false;
+          if (next.type !== N.code_block || ["language", "meta", "html", "uid"].some((name) => next.attrs[name] !== node.attrs[name])) return false;
           sync(next);
           return true;
         },
@@ -1100,18 +1168,31 @@ interface Baseline {
 }
 
 const parseSrc = (src: string | null) => {
-  if (!src) return null;
-  const [file, range] = src.split(":");
-  const [start, end] = range!.split("-").map(Number);
-  return { file: Number(file), start: start!, end: end! };
+  const match = src ? /^(\d+):(\d+)-(\d+)$/.exec(src) : null;
+  return match ? { file: Number(match[1]), start: Number(match[2]), end: Number(match[3]) } : null;
+};
+
+type Relocation = [start: number, end: number, to: number][];
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+const slugText = (heading: Element) => (heading.textContent ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+const relocator = (map: Relocation) => (offset: number) => {
+  let before: Relocation[number] | undefined;
+  for (const segment of map) {
+    const [start, end, to] = segment;
+    if (offset >= start && offset <= end) return offset - start + to;
+    if (end < offset && (!before || end > before[1])) before = segment;
+  }
+  return before ? offset - before[1] + before[2] + before[1] - before[0] : offset;
 };
 
 const sameUnit = (a: PMNode, b: PMNode) => {
   if (a.type !== b.type) return false;
   if (a.type === N.container || a.type === N.island) return a.attrs.html === b.attrs.html;
-  const ignored = new Set(["src", "uid", "id"]);
+  const ignored = new Set(["src", "uid", "id", "shell"]);
   for (const key of Object.keys(a.attrs)) if (!ignored.has(key) && a.attrs[key] !== b.attrs[key]) return false;
-  const shared = { src: a.attrs.src, uid: a.attrs.uid, ...("id" in a.attrs ? { id: a.attrs.id } : {}) };
+  const shared = { src: a.attrs.src, uid: a.attrs.uid, ...("shell" in a.attrs ? { shell: a.attrs.shell } : {}), ...("id" in a.attrs ? { id: a.attrs.id } : {}) };
   return a.content.eq(b.content) && a.sameMarkup(a.type.create({ ...b.attrs, ...shared }, null, b.marks));
 };
 
@@ -1159,8 +1240,27 @@ const stampsOf = (root: ParentNode) =>
 
 const stampFiles = (root: ParentNode) => [...new Set(stampsOf(root).map(([file]) => Number(file)))];
 
+const repeatedFiles = (root: ParentNode) => {
+  const first = new Map<string, Element>();
+  const files = new Set<number>();
+  for (const element of root.querySelectorAll("[data-nbr], [data-nbr-code]")) {
+    const [file, , range] = (element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code")!).split(".");
+    const key = `${file}.${range}`;
+    const seen = first.get(key);
+    if (!seen) first.set(key, element);
+    else if (!seen.contains(element) && !element.contains(seen)) files.add(Number(file));
+  }
+  return files;
+};
+
+const doubted = new Set<number>();
+
 const noteBases = (root: ParentNode) => {
-  for (const [file, rev] of stampsOf(root)) if (rev) bases.set(Number(file), rev);
+  for (const [file, rev] of stampsOf(root))
+    if (rev) {
+      bases.set(Number(file), rev);
+      doubted.delete(Number(file));
+    }
 };
 
 export async function startEditor(options: EditorOptions): Promise<ReviewEditor> {
@@ -1176,6 +1276,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
 
   const files = stampFiles(root);
   let codeUnits = options.units ?? (((await post("units", { files })).code as CodeUnit[] | undefined) ?? []);
+  let repeated = repeatedFiles(root);
   let loaded = loadDocument(root, codeUnits);
   const islandText = () => new Map([...loaded.islands].map(([key, element]) => [key, element.textContent?.replace(/\s+/g, " ") ?? ""]));
   let plain = islandText();
@@ -1715,7 +1816,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     else newItem($from.start(), $from.start(), starter && !empty);
     return true;
   };
-  const isComponent = (node: PMNode | null | undefined) => node?.type === N.island || node?.type === N.container;
+  const isInert = (node: PMNode | null | undefined) => node?.type === N.island && loaded.inert.has(node.attrs.html);
+  const isComponent = (node: PMNode | null | undefined) => (node?.type === N.island && !isInert(node)) || node?.type === N.container;
+  const offInert = (selection: Selection, doc: PMNode, forward = true): Selection => {
+    const node = selection instanceof NodeSelection || selection instanceof BlockSelection ? selection.node : null;
+    if (!isInert(node)) return selection;
+    return awayFromInert(doc, selection.from, selection.to, forward, isInert) ?? new AllSelection(doc);
+  };
   const unseen = (pos: number) => {
     const block = view.nodeDOM(pos);
     if (!(block instanceof HTMLElement)) return false;
@@ -1822,7 +1929,8 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     (direction: 1 | -1): Command =>
     (state, dispatch) => {
       if (options.region || !wholeBlock(state.selection)) return false;
-      const other = neighbour(state, state.selection.$from.index(0), direction);
+      let other = neighbour(state, state.selection.$from.index(0), direction);
+      while (other >= 0 && isInert(state.doc.child(other))) other = neighbour(state, other, direction);
       if (dispatch && other >= 0) {
         const at = topPos(state.doc, other);
         dispatch(state.tr.setSelection(isComponent(state.doc.child(other)) ? NodeSelection.create(state.doc, at) : new BlockSelection(state.doc.resolve(at))));
@@ -1852,7 +1960,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     let at = direction < 0 ? $pos.before() : $pos.after();
     for (let index = $pos.index(depth) + direction; index >= 0 && index < holder.childCount; index += direction) {
       const sibling = holder.child(index);
-      if (sibling.type !== N.island) break;
+      if (sibling.type !== N.island || isInert(sibling)) break;
       if (direction < 0) at -= sibling.nodeSize;
       if (rendered(sibling)) return at;
       if (direction > 0) at += sibling.nodeSize;
@@ -1879,6 +1987,12 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return true;
   };
   const plugins = () => [
+    new Plugin({
+      appendTransaction: (_transactions, old, state) => {
+        const next = offInert(state.selection, state.doc, old.selection.head <= state.selection.from);
+        return next === state.selection ? null : state.tr.setSelection(next);
+      },
+    }),
     keepComponents((typed) => {
       if (Date.now() - blockedAt > 3000) toast("That selection covers a part of the page review mode can't remove, so it was kept.");
       blockedAt = Date.now();
@@ -1948,6 +2062,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     dropCursor(),
     placeholderPlugin,
     highlightPlugin,
+    blankHeaderPlugin,
     new Plugin({
       props: {
         handleDOMEvents: {
@@ -1970,11 +2085,15 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   const view: EditorView = new EditorView(
     { mount: root },
     {
-      state: EditorState.create({ doc: withUids(loaded.doc), plugins: plugins() }),
+      state: (() => {
+        const doc = withUids(loaded.doc);
+        return EditorState.create({ doc, selection: offInert(Selection.atStart(doc), doc), plugins: plugins() });
+      })(),
       nodeViews: nodeViews(loaded, spawn),
       domParser: loaded.parser,
       clipboardParser: clipboardParser,
       transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
+      transformCopied: (slice) => new Slice(withoutShells(slice.content), slice.openStart, slice.openEnd),
       attributes: { class: "nbr-pm", spellcheck: "false", ...(options.region ? {} : { role: "textbox", "aria-multiline": "true", "aria-label": "Page content" }) },
       handleKeyDown: (_view, event) => menu.key(view, event),
       handleKeyPress: (pressView, event) => {
@@ -2174,7 +2293,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
                 leftNode = candidate;
                 break;
               }
-              if (!candidate || (candidate.type !== N.island && candidate.type !== N.container)) break;
+              if (!candidate || !isComponent(candidate)) break;
               if (!INVISIBLE.has(loaded.islands.get(candidate.attrs.html)?.tagName ?? "")) skip++;
             }
           const anchorNode = leftSrc ? leftNode! : rightSrc ? right! : undefined;
@@ -2404,6 +2523,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     onSaved: options.onSaved,
     region: options.region,
     bus,
+    doubted,
     bases,
     files: fileIds,
     root: () => view.dom as HTMLElement,
@@ -2436,7 +2556,25 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       moveInside(file, results);
       fields.shift(file, results);
     },
+    relocate: (file, to) => {
+      const tr = view.state.tr;
+      view.state.doc.descendants((node, pos) => {
+        const source = node.type.spec.attrs?.uid ? parseSrc(node.attrs.src ?? null) : null;
+        const src = source?.file === file ? `${file}:${to(source.start)}-${to(source.end)}` : null;
+        if (src && src !== node.attrs.src) tr.setNodeAttribute(pos, "src", src);
+      });
+      if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
+      const { plugins } = view.state;
+      view.updateState(view.state.reconfigure({ plugins: plugins.filter((plugin) => (plugin as unknown as { key: string }).key !== "history$") }).reconfigure({ plugins }));
+      undoCarets.clear();
+      redoCarets.clear();
+      captureBaseline(view.state.doc);
+      findInside();
+      fields.relocate(file, to);
+    },
     inside: () => inside,
+    repeats: (file) => repeated.has(file),
+    hold: fields.hold,
     flush: async () => {
       await flush();
       await fields.flush();
@@ -2456,6 +2594,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     if (!stamps.length) return true;
     let holder: Element | null = stamps[0]!.parentElement;
     while (holder && !stamps.every((stamp) => holder!.contains(stamp))) holder = holder.parentElement;
+    while (holder?.closest("[data-nbr-wrapper], [data-nbr-decoration]")) holder = holder.closest("[data-nbr-wrapper], [data-nbr-decoration]")!.parentElement;
     if (!holder) return true;
     const scratch = document.createElement("article");
     scratch.innerHTML = holder.innerHTML;
@@ -2484,6 +2623,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     });
     const scroll = window.scrollY;
     codeUnits = (freshUnits.code as CodeUnit[] | undefined) ?? [];
+    repeated = repeatedFiles(scratch);
     loaded = loadDocument(scratch, codeUnits);
     plain = islandText();
     scratch.replaceChildren();
@@ -2525,7 +2665,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     page.setAttribute("data-nbr-still", "");
     requestAnimationFrame(() => requestAnimationFrame(() => page.removeAttribute("data-nbr-still")));
     const carry = options.carry?.(view.dom);
-    view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection, plugins: plugins() }) });
+    view.update({ ...view.props, nodeViews: nodeViews(loaded, spawn), domParser: loaded.parser, state: EditorState.create({ doc, selection: offInert(selection, doc, found), plugins: plugins() }) });
     undoCarets.clear();
     redoCarets.clear();
     window.scrollTo({ top: scroll });
@@ -2539,25 +2679,37 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
   }
 
   type UnitSource = { file: number; start: number; end: number; side: "after" | "before"; skip?: number; between?: number };
-  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | null => {
+  const sourceAround = (parent: PMNode, last: number, next: number): UnitSource | "blocked" | null => {
     let after: ReturnType<typeof parseSrc> = null;
     let between = 0;
     let skip = 0;
+    let blocked = false;
     for (let index = last; index >= 0 && !after; index--) {
       const child = parent.child(index);
+      if (isInert(child)) {
+        blocked = true;
+        break;
+      }
       after = parseSrc(child.attrs.src ?? null);
       if (after || (child.type !== N.island && child.type !== N.container)) continue;
       between++;
       if (!INVISIBLE.has(loaded.islands.get(child.attrs.html)?.tagName ?? "")) skip++;
     }
     let before: ReturnType<typeof parseSrc> = null;
-    for (let index = next; index < parent.childCount && !before; index++) before = parseSrc(parent.child(index).attrs.src ?? null);
+    for (let index = next; index < parent.childCount && !before; index++) {
+      const child = parent.child(index);
+      if (isInert(child) || (blocked && index > next)) {
+        blocked = true;
+        break;
+      }
+      before = parseSrc(child.attrs.src ?? null);
+    }
     if (after) return { ...after, side: "after", skip, between };
     if (before) return { ...before, side: "before" };
-    return null;
+    return blocked ? "blocked" : null;
   };
 
-  const unitSource = (state: EditorState, at?: number): UnitSource | null => {
+  const unitSource = (state: EditorState, at?: number): UnitSource | "blocked" | null => {
     const $from = at === undefined ? state.selection.$from : state.doc.resolve(at);
     if ($from.parent.type.name === "doc" || $from.parent.type === N.container) return sourceAround($from.parent, $from.index() - 1, $from.index());
     for (let depth = $from.depth; depth >= 1; depth--) {
@@ -2824,15 +2976,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     setHeld([]);
     let preview: HTMLElement | null = null;
     try {
-      const tr = view.state.tr.delete(from, to);
-      const { $from } = tr.selection;
-      if ($from.parent.type === N.paragraph && !$from.parent.content.size && $from.depth >= 2 && $from.node(-1).type === N.list_item && $from.node(-1).childCount === 1) {
-        const list = $from.node(-2);
-        if (list.childCount === 1) tr.delete($from.before(-2), $from.after(-2));
-        else tr.delete($from.before(-1), $from.after(-1));
-      }
-      const at = tr.mapping.map(from);
+      const tr = view.state.tr;
+      const { at, removed } = clearSlash(tr, from, to);
       view.dispatch(tr);
+      const redirected = removed || !view.state.selection.eq(tr.selection);
       preview = title && placeholder ? (bus.preview?.(view.dom, title, placeholder) ?? null) : null;
       const heading = preview?.querySelector("[data-nbr-preview='title']");
       if (heading) {
@@ -2847,7 +2994,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         };
       }
       await flush();
-      const anchor = unitSource(view.state) ?? unitSource(view.state, Math.min(at, view.state.doc.content.size)) ?? regionSource();
+      const near = redirected ? null : unitSource(view.state);
+      const found = near ?? unitSource(view.state, Math.min(at, view.state.doc.content.size));
+      if (found === "blocked") {
+        toast("A new block here has nothing next to it in the source to attach to.");
+        return;
+      }
+      const anchor = found ?? regionSource();
       if (!anchor) {
         toast("Write a line of text first, then add this after it.");
         return;
@@ -2901,12 +3054,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       return !own.length && child.type === N.container;
     });
     if (own[0]) return own[0];
+    if (isInert(node)) return null;
     const $pos = doc.resolve(pos);
     const parent = $pos.parent;
     for (const side of ["after", "before"] as const) {
       let skip = 0;
       for (let index = $pos.index() + (side === "after" ? -1 : 1); index >= 0 && index < parent.childCount; index += side === "after" ? -1 : 1) {
         const sibling = parent.child(index);
+        if (isInert(sibling)) return null;
         const source = parseSrc(sibling.attrs.src ?? null);
         if (source) return { ...source, side, skip };
         if (!isComponent(sibling)) break;
@@ -2999,15 +3154,110 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return run;
   }
 
+  const firstSource = (node: PMNode, pos: number, file: number | null) => {
+    let found: number | null = null;
+    const look = (root: PMNode) =>
+      root.descendants((child) => {
+        const source = found === null && child.type.spec.attrs?.uid ? parseSrc(child.attrs.src ?? null) : null;
+        if (source && (file === null || source.file === file)) found = source.start;
+        return found === null;
+      });
+    const own = node.type.spec.attrs?.uid ? parseSrc(node.attrs.src ?? null) : null;
+    if (own && (file === null || own.file === file)) return own.start;
+    look(node);
+    const dom = view.nodeDOM(pos);
+    if (found === null && dom instanceof Element) for (const other of bus.members) if (found === null && other !== member && dom.contains(other.view().dom)) look(other.view().state.doc);
+    return found;
+  };
+
+  const filesOf = (pos: number) => {
+    const node = view.state.doc.nodeAt(pos);
+    const dom = view.nodeDOM(pos);
+    const files = new Set<number>();
+    if (!node || !(dom instanceof Element) || dom.closest("[data-nbr-decoration]")) return files;
+    const add = (child: PMNode) => {
+      const source = child.type.spec.attrs?.uid ? parseSrc(child.attrs.src ?? null) : null;
+      if (source) files.add(source.file);
+    };
+    add(node);
+    node.descendants((child) => void add(child));
+    for (const element of [dom, ...dom.querySelectorAll("[data-nbr], [data-nbr-code]")]) {
+      const stamp = element.getAttribute("data-nbr") ?? element.getAttribute("data-nbr-code");
+      if (stamp) files.add(Number(stamp.split(".")[0]));
+    }
+    return files;
+  };
+
+  const elsewhere = (pos: number, file: number) => {
+    const files = filesOf(pos);
+    return files.size > 0 && !files.has(file);
+  };
+
+  const crossing = (from: number, gap: number, file: number): { beside: number; side: "before" | "after" } | null => {
+    const { doc } = view.state;
+    if (gap === from || gap === from + 1) return null;
+    const mine = (index: number) => {
+      const ref = index !== from && doc.maybeChild(index) ? refOf(topPos(doc, index)) : null;
+      return ref?.file === file && !("side" in ref.ref) && !("inner" in ref.ref);
+    };
+    const foreign = (index: number) => !!doc.maybeChild(index) && !mine(index) && elsewhere(topPos(doc, index), file);
+    const passable = (low: number, high: number) => {
+      for (let index = low; index < high; index++) if (index !== from && !mine(index) && !foreign(index)) return false;
+      return true;
+    };
+    if (mine(gap - 1)) return passable(Math.min(from + 1, gap), Math.max(from, gap)) ? { beside: gap - 1, side: "after" } : null;
+    if (mine(gap)) return passable(Math.min(from + 1, gap), Math.max(from, gap)) ? { beside: gap, side: "before" } : null;
+    const up = gap <= from;
+    let at = up ? from - 1 : from + 1;
+    let previous: Set<number> | null = null;
+    while (foreign(at)) {
+      const files = filesOf(topPos(doc, at));
+      if ((previous && ![...files].some((other) => previous!.has(other))) || [...files].some((other) => [...bus.members].some((member) => member.repeats(other)))) return null;
+      previous = files;
+      at += up ? -1 : 1;
+    }
+    if (!mine(at) || (up ? gap <= at : gap > at)) return null;
+    return up ? { beside: at, side: "after" } : { beside: at, side: "before" };
+  };
+
+  const sourcedAcross = (from: number, landed: number, file: number) => {
+    const { doc } = view.state;
+    for (let at = Math.max(0, Math.min(from, landed) - 1); at <= Math.min(doc.childCount - 1, Math.max(from, landed) + 1); at++) {
+      const pos = topPos(doc, at);
+      if (firstSource(doc.child(at), pos, at === landed ? file : null) === null && (at === landed || !elsewhere(pos, file))) return false;
+    }
+    return true;
+  };
+
+  const inOrder = (file: number, to: (offset: number) => number) => {
+    let last = -1;
+    let ordered = true;
+    view.state.doc.forEach((child, pos) => {
+      const at = ordered ? firstSource(child, pos, file) : null;
+      if (at === null) return;
+      ordered = to(at) > last;
+      last = to(at);
+    });
+    return ordered;
+  };
+
   async function moveNow(plan: () => Move | null, landed: () => void, keep: boolean): Promise<boolean> {
     for (let wait = 0; held !== null && wait < 60; wait++) await new Promise((resolve) => setTimeout(resolve, 25));
     if (held !== null || view.isDestroyed) return false;
     setHeld(parked.splice(0));
     try {
+      const edited = bus.edits;
       await Promise.all([...bus.members].map((member) => member.flush()));
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
-      const { from: fromIndex, beside: besideIndex, side, back } = planned;
+      const { from: fromIndex, back } = planned;
+      let { beside: besideIndex, side } = planned;
+      const moved = refOf(topPos(view.state.doc, fromIndex));
+      const own = moved && !("side" in moved.ref) && !("inner" in moved.ref) ? moved.file : undefined;
+      if (own !== undefined && refOf(topPos(view.state.doc, besideIndex))?.file !== own && ![...bus.members].some((other) => other.repeats(own))) {
+        const retarget = crossing(fromIndex, side === "after" ? besideIndex + 1 : besideIndex, own);
+        if (retarget) ({ beside: besideIndex, side } = retarget);
+      }
       const from = topPos(view.state.doc, fromIndex);
       const beside = topPos(view.state.doc, besideIndex);
       const { doc, selection } = view.state;
@@ -3020,9 +3270,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
         return false;
       }
       const inside = keep && selection.from > from && selection.to < from + node.nodeSize ? { anchor: selection.anchor - from, head: selection.head - from } : null;
+      const highlighted = (highlightKey.getState(view.state) as DecorationSet | undefined)?.find(from, from + node.nodeSize) ?? [];
       const tr = view.state.tr.delete(from, from + node.nodeSize);
       const to = tr.mapping.map(side === "before" ? beside : beside + other.nodeSize, side === "before" ? -1 : 1);
       tr.insert(to, node);
+      tr.setMeta(
+        highlightKey,
+        highlighted.map((decoration) => Decoration.inline(decoration.from - from + to, decoration.to - from + to, { class: decoration.spec.className }, decoration.spec)),
+      );
       tr.setSelection(
         inside
           ? TextSelection.between(tr.doc.resolve(to + inside.anchor), tr.doc.resolve(to + inside.head))
@@ -3030,18 +3285,46 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
             ? NodeSelection.create(tr.doc, to)
             : new BlockSelection(tr.doc.resolve(to)),
       );
+      const order: unknown[] = [];
+      doc.forEach((child) => void order.push(child.attrs.uid));
       if (!back) view.focus();
+      for (const member of bus.members) member.hold(true);
       view.dispatch(tr.setMeta("nbr-sync", true).setMeta("addToHistory", false));
       const landedAt = tr.doc.resolve(to).index(0);
+      order.splice(landedAt, 0, ...order.splice(fromIndex, 1));
+      const placedDoc = view.state.doc;
+      const placedOrder: unknown[] = [];
+      placedDoc.forEach((child) => void placedOrder.push(child.attrs.uid));
+      const placed = view.nodeDOM(topPos(placedDoc, landedAt));
+      const headings = placed instanceof Element ? [placed, ...placed.querySelectorAll(HEADINGS)].filter((element) => element.matches(HEADINGS)) : [];
+      const local =
+        working === 0 &&
+        bus.edits === edited &&
+        sourcedAcross(fromIndex, landedAt, block.file) &&
+        placedDoc.eq(tr.doc) &&
+        placedOrder.length === order.length &&
+        placedOrder.every((uid, index) => uid === order[index]) &&
+        !(headings.length && view.dom.querySelector(`[data-nbr-island] :is(${HEADINGS})`)) &&
+        !headings.some((heading) => [...document.querySelectorAll(`.nbr-pm :is(${HEADINGS})`)].some((other) => !headings.includes(other) && slugText(other) === slugText(heading))) &&
+        !(placed instanceof Element && placed.querySelector("[data-footnote-ref]")) &&
+        ![...bus.members].some((member) => member.repeats(block.file));
       reveal(landedAt, keep);
       landed();
-      const result = await post("component", { op: "move", file: block.file, block: block.ref, beside: target.ref, side });
+      const rev = bases.get(block.file);
+      const result = await post("component", { op: "move", file: block.file, rev, block: block.ref, beside: target.ref, side });
       if (result.status === "saved") bus.record(result);
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
-      await bus.reloadAll();
+      const relocate = result.status === "saved" && Array.isArray(result.map) ? relocator(result.map as Relocation) : null;
+      if (relocate && local && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc && typeof result.rev === "string" && inOrder(block.file, relocate)) {
+        bases.set(block.file, result.rev);
+        for (const member of bus.members) member.relocate(block.file, relocate);
+        scheduleRemount();
+        if (headings.length) options.onSaved?.();
+      } else await bus.reloadAll();
       await back?.(landedAt);
       return result.status === "saved";
     } finally {
+      for (const member of bus.members) member.hold(false);
       release();
     }
   }
@@ -3176,21 +3459,34 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     pending: () => held !== null || working > 0,
     busy: () => [...bus.members].some((other) => other.busy()),
     files: () => [...new Set(fileIds())],
+    revision: (file) => (doubted.has(file) ? undefined : bases.get(file)),
     headings: () => {
       const texts: string[] = [];
+      const shown = document.createElement("template");
       view.state.doc.descendants((node) => {
-        if (node.type === N.heading) texts.push(node.textContent.replace(/\s+/g, " ").trim());
-        return true;
+        if (node.type !== N.heading) return true;
+        let text = "";
+        node.descendants((child) => {
+          if (child.isText) text += child.text;
+          else if (child.type === N.inline_island && !child.attrs.decoration) {
+            shown.innerHTML = child.attrs.html;
+            text += shownText(shown.content);
+          }
+          return true;
+        });
+        texts.push(text.replace(/\s+/g, " ").trim());
+        return false;
       });
       return texts;
     },
+    headingTexts: (headings) => headings.map((heading) => editableText(heading).replace(/\s+/g, " ").trim()),
     syncHeadingIds(ids: (string | null)[]) {
       const tr = view.state.tr;
       let index = 0;
       view.state.doc.descendants((node, pos) => {
         if (node.type !== N.heading) return true;
         const id = ids[index++];
-        if (id !== undefined && id !== node.attrs.id) tr.setNodeMarkup(pos, null, { ...node.attrs, id });
+        if (id !== undefined && id !== node.attrs.id) tr.setNodeAttribute(pos, "id", id);
         return false;
       });
       if (tr.steps.length) view.dispatch(tr.setMeta("addToHistory", false).setMeta("nbr-sync", true));
@@ -3431,7 +3727,7 @@ function createTableAdders(view: EditorView) {
   const anchor = () => (open ? ((open.axis === "row" ? open.grid.rows[open.index]?.cells[0] : open.grid.rows[0]?.cells[open.index]) ?? null) : cell);
   const placeHandles = () => {
     const target = anchor();
-    const wrapper = target?.closest<HTMLElement>(".nb-table-scroll");
+    const wrapper = target?.closest<HTMLElement>("[data-nbr-table]");
     if (!target?.isConnected || !wrapper) {
       handles.row.hidden = handles.column.hidden = true;
       return;
@@ -3488,7 +3784,7 @@ function createTableAdders(view: EditorView) {
     const cells = axis === "row" ? [...grid.rows[index]!.cells] : [...grid.rows].map((line) => line.cells[index]!);
     const first = cells[0]!.getBoundingClientRect();
     const last = cells.at(-1)!.getBoundingClientRect();
-    const frame = (grid.closest(".nb-table-scroll") ?? grid).getBoundingClientRect();
+    const frame = (grid.closest("[data-nbr-table]") ?? grid).getBoundingClientRect();
     const start = Math.max(first.left, frame.left);
     Object.assign(pick.style, { left: `${start + window.scrollX}px`, top: `${first.top + window.scrollY}px`, width: `${Math.min(last.right, frame.right) - start}px`, height: `${last.bottom - first.top}px` });
     const choices: [string, () => void][] =
@@ -3607,7 +3903,7 @@ function createTableAdders(view: EditorView) {
     view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(target))).scrollIntoView());
     const landed = view.domAtPos(target).node;
     const box = (landed instanceof Element ? landed : landed.parentElement)?.closest("td, th");
-    const wrapper = box?.closest<HTMLElement>(".nb-table-scroll");
+    const wrapper = box?.closest<HTMLElement>("[data-nbr-table]");
     if (!box || !wrapper) return;
     const inner = box.getBoundingClientRect();
     const outer = wrapper.getBoundingClientRect();
@@ -3630,7 +3926,7 @@ function createTableAdders(view: EditorView) {
     if (axis === "row") focusCell(fresh, after.height - 1, 0);
     else focusCell(fresh, 0, after.width - 1);
   };
-  const tables = () => [...view.dom.querySelectorAll<HTMLElement>(".nb-table-scroll")].filter((each) => each.closest(".ProseMirror") === view.dom);
+  const tables = () => [...view.dom.querySelectorAll<HTMLElement>("[data-nbr-table]")].filter((each) => each.closest(".ProseMirror") === view.dom);
   for (const axis of ["row", "column"] as const) {
     deferred.set(axis === "row" ? row : column, () => {
       const index = current ? tables().indexOf(current) : -1;
@@ -3644,7 +3940,7 @@ function createTableAdders(view: EditorView) {
           };
     });
     deferred.set(handles[axis], () => {
-      const wrapper = cell?.closest<HTMLElement>(".nb-table-scroll");
+      const wrapper = cell?.closest<HTMLElement>("[data-nbr-table]");
       const index = wrapper ? tables().indexOf(wrapper) : -1;
       if (!cell || index < 0) return null;
       const at = [(cell.parentElement as HTMLTableRowElement).rowIndex, cell.cellIndex] as const;
@@ -3673,7 +3969,7 @@ function createTableAdders(view: EditorView) {
     }, 250);
   };
   const onMove = (event: MouseEvent) => {
-    const wrapper = (event.target as Element | null)?.closest?.(".nb-table-scroll") as HTMLElement | null;
+    const wrapper = (event.target as Element | null)?.closest?.("[data-nbr-table]") as HTMLElement | null;
     if (wrapper && wrapper.closest(".ProseMirror") === view.dom) {
       clearTimeout(hideTimer);
       const over = (event.target as Element).closest<HTMLTableCellElement>("td, th");
@@ -3750,7 +4046,7 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (!view.hasFocus() || !(selection instanceof NodeSelection || selection instanceof BlockSelection) || selection.$from.depth !== 0) return null;
     let element = view.nodeDOM(selection.from) as HTMLElement | null;
     while (element && element.parentElement !== view.dom) element = element.parentElement;
-    return element;
+    return element?.hasAttribute("data-nbr-inert") ? null : element;
   };
   const spot = (block: HTMLElement) => {
     const rect = block.getBoundingClientRect();
@@ -3761,7 +4057,8 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     if (drag?.ghost) return;
     const busy = held !== null && !moving;
     const chosen = busy ? null : picked();
-    const block = busy ? null : ((hovered?.isConnected ? hovered : null) ?? chosen);
+    const found = busy ? null : ((hovered?.isConnected ? hovered : null) ?? chosen);
+    const block = found?.hasAttribute("data-nbr-inert") ? null : found;
     button.hidden = !block;
     bin.hidden = !chosen;
     shown = block;
@@ -3843,14 +4140,16 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     const rects = items.map((item) => item.getBoundingClientRect());
     let index = rects.findIndex((rect) => drag!.py < (rect.top + rect.bottom) / 2);
     if (index < 0) index = items.length;
+    const open = (item: HTMLElement | undefined) => (item?.hasAttribute("data-nbr-inert") ? undefined : item);
     const before = items[index - 1];
     const after = items[index];
-    if (!within || (!before && !after) || !source || before === source || after === source) {
+    const beside = open(before) ? { beside: before!, side: "after" as const } : open(after) ? { beside: after!, side: "before" as const } : null;
+    if (!within || !beside || !source || before === source || after === source) {
       drag.drop = null;
       line.hidden = true;
       return;
     }
-    drag.drop = before ? { beside: before, side: "after" } : { beside: after!, side: "before" };
+    drag.drop = beside;
     const y = before && after ? (rects[index - 1]!.bottom + rects[index]!.top) / 2 : before ? rects[index - 1]!.bottom + 8 : rects[index]!.top - 8;
     line.hidden = false;
     Object.assign(line.style, { left: `${root.left + window.scrollX}px`, top: `${y + window.scrollY}px`, width: `${root.width}px` });

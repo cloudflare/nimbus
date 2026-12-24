@@ -11,7 +11,9 @@ type Editor = {
   pending(): boolean;
   busy(): boolean;
   files(): number[];
+  revision(file: number): string | undefined;
   headings(): string[];
+  headingTexts(headings: Element[]): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
   attachProps(): Promise<void>;
@@ -30,7 +32,7 @@ type EditorModule = {
 
 export function reviewClient(
   token: string,
-  hot: { on(event: string, listener: (data?: { files?: number[] }) => void): void } | undefined,
+  hot: { on(event: string, listener: (data?: { files?: number[]; revs?: Record<string, string | null> }) => void): void } | undefined,
   contentChanged: string,
   loadEditor: () => Promise<EditorModule>,
   keys: ReviewShortcut | null,
@@ -44,13 +46,15 @@ export function reviewClient(
         : [needs.ctrl && "Ctrl", needs.alt && "Alt", needs.shift && "Shift", needs.meta && "Meta", keys.key].filter(Boolean).join("+")
       : "";
   const STORAGE = "nimbus-review";
-  const stored = (() => {
+  const RETRY = "retry";
+  const saved = () => {
     try {
-      return sessionStorage.getItem(STORAGE) === "on";
+      return sessionStorage.getItem(STORAGE);
     } catch {
-      return false;
+      return null;
     }
-  })();
+  };
+  const stored = saved() === "on" || saved() === RETRY;
   const remember = (on: boolean) => {
     try {
       if (on) sessionStorage.setItem(STORAGE, "on");
@@ -61,6 +65,13 @@ export function reviewClient(
   let editor: Editor | null = null;
   let reviewing = false;
   let leaving = false;
+  let departing = false;
+  window.addEventListener("beforeunload", () => {
+    departing = true;
+  });
+  window.addEventListener("pageshow", () => {
+    departing = false;
+  });
   let ownWriteAt = 0;
 
   const post: Post = async (action, body = {}) => {
@@ -71,7 +82,7 @@ export function reviewClient(
         headers: { "content-type": "application/json" },
         body: payload,
         keepalive: leaving && payload.length < 60_000,
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(action === "activate" ? 600_000 : 15_000),
       });
       const json = (await response.json()) as Record<string, unknown> & { status: string };
       if (json.status === "saved") ownWriteAt = Date.now();
@@ -133,6 +144,7 @@ export function reviewClient(
     if (!stamps.length) return null;
     let root: Element | null = stamps[0]!.parentElement;
     while (root && !stamps.every((stamp) => root!.contains(stamp))) root = root.parentElement;
+    while (root?.closest("[data-nbr-wrapper], [data-nbr-decoration]")) root = root.closest("[data-nbr-wrapper], [data-nbr-decoration]")!.parentElement;
     while (
       root &&
       root.parentElement &&
@@ -171,26 +183,69 @@ export function reviewClient(
       ),
       element.getAttribute("href") ?? "",
     ].join("\u0000");
+  const LINKS = "a[href], area[href], [data-nb-slug]";
+  const targets = (element: Element) =>
+    [element, ...element.querySelectorAll(LINKS)]
+      .filter((node) => node.matches(LINKS))
+      .map((node) => `${node.getAttribute("href") ?? ""}#${node.getAttribute("data-nb-slug") ?? ""}`)
+      .filter((target) => target !== "#")
+      .join("\u0000");
   const served = (element: Element) => [...element.children].filter((child) => !child.matches(OWN_UI) && child.tagName !== "SCRIPT");
   const sameTags = (a: Element[], b: Element[]) => a.length === b.length && a.every((child, index) => child.tagName === b[index]!.tagName);
-
-  function morphOutside(live: Element, before: Element, after: Element, editorRoot: Element): boolean {
-    if (live === editorRoot || live.matches(OWN_UI)) return false;
-    if (live.contains(editorRoot)) {
-      const liveChildren = served(live);
-      const beforeChildren = served(before);
-      const afterChildren = served(after);
-      if (!sameTags(liveChildren, beforeChildren) || !sameTags(beforeChildren, afterChildren)) return false;
-      let changed = false;
-      liveChildren.forEach((child, index) => {
-        if (morphOutside(child, beforeChildren[index]!, afterChildren[index]!, editorRoot)) changed = true;
-      });
-      return changed;
+  const renderedOf = (live: Element[], rendered: Element[]) => {
+    const first: number[] = [];
+    let at = 0;
+    for (const child of rendered) {
+      while (at < live.length && live[at]!.tagName !== child.tagName) at++;
+      if (at === live.length) return null;
+      first.push(at++);
     }
-    if (signature(before) === signature(after)) return false;
-    live.replaceWith(document.importNode(after, true));
-    return true;
+    at = live.length - 1;
+    for (let index = rendered.length - 1; index >= 0; index--) {
+      while (at >= 0 && live[at]!.tagName !== rendered[index]!.tagName) at--;
+      if (at !== first[index]) return null;
+      at--;
+    }
+    return first.map((index) => live[index]!);
+  };
+
+  type Anchors = { editor: Element; before: Element; after: Element };
+  function replacementsIn(live: Element, before: Element, after: Element, anchors: Anchors): [Element, Element][] | null {
+    if (live === anchors.editor) return before === anchors.before && after === anchors.after ? [] : null;
+    if (live.matches(OWN_UI)) return [];
+    if (!live.contains(anchors.editor)) {
+      if (signature(before) === signature(after)) return [];
+      if (targets(before)) return targets(live) === targets(before) ? [[live, after]] : null;
+      return flat(before.textContent) && signature(live) === signature(before) ? [[live, after]] : null;
+    }
+    const beforeChildren = served(before);
+    const afterChildren = served(after);
+    const liveChildren = served(live);
+    const mine = liveChildren.findIndex((child) => child.contains(anchors.editor));
+    const theirs = beforeChildren.findIndex((child) => child.contains(anchors.before));
+    if (theirs < 0 || afterChildren.findIndex((child) => child.contains(anchors.after)) !== theirs) return null;
+    if (!sameTags(beforeChildren, afterChildren) || liveChildren[mine]!.tagName !== beforeChildren[theirs]!.tagName) return null;
+    const head = renderedOf(liveChildren.slice(0, mine), beforeChildren.slice(0, theirs));
+    const tail = renderedOf(liveChildren.slice(mine + 1), beforeChildren.slice(theirs + 1));
+    if (!head || !tail) return null;
+    const replacements: [Element, Element][] = [];
+    for (const [index, child] of [...head, liveChildren[mine]!, ...tail].entries()) {
+      const inner = replacementsIn(child, beforeChildren[index]!, afterChildren[index]!, anchors);
+      if (!inner) return null;
+      replacements.push(...inner);
+    }
+    return replacements;
   }
+  const replacementsOutside = (editorRoot: Element, before: Document | null, after: Document) => {
+    if (!before) return null;
+    const beforeRoot = contentRoot(before);
+    const afterRoot = contentRoot(after);
+    if (!beforeRoot || !afterRoot) return null;
+    return replacementsIn(document.body, before.body, after.body, { editor: editorRoot, before: beforeRoot, after: afterRoot });
+  };
+  const replace = (replacements: [Element, Element][]) => {
+    for (const [live, after] of replacements) live.replaceWith(document.importNode(after, true));
+  };
 
   let lastRender: Document | null = null;
   const fetchRender = async () => {
@@ -201,9 +256,26 @@ export function reviewClient(
   };
 
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshing = false;
+  let refreshAgain = false;
+  const runRefresh = async () => {
+    if (refreshing) {
+      refreshAgain = true;
+      return;
+    }
+    refreshing = true;
+    try {
+      do {
+        refreshAgain = false;
+        await refreshDerived();
+      } while (refreshAgain);
+    } finally {
+      refreshing = false;
+    }
+  };
   const scheduleRefresh = () => {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => void refreshDerived(), 500);
+    refreshTimer = setTimeout(() => void runRefresh(), 500);
   };
   const remountComponents = () => document.dispatchEvent(new Event("nimbus:remount"));
 
@@ -230,22 +302,25 @@ export function reviewClient(
   async function refreshDerived() {
     const current = editor;
     if (!current) return;
-    const wanted = current.headings();
     for (let attempt = 0; attempt < 40; attempt++) {
       if (editor !== current || current.busy()) return;
       const fresh = await fetchRender();
+      if (refreshAgain) return;
       const freshRoot = fresh && contentRoot(fresh);
       if (!fresh || !freshRoot) return;
       const headings = [...freshRoot.querySelectorAll("h1[data-nbr], h2[data-nbr], h3[data-nbr], h4[data-nbr], h5[data-nbr], h6[data-nbr]")];
-      const texts = headings.map((heading) =>
-        flat(
-          [...heading.childNodes]
-            .filter((node) => !(node instanceof Element && node.matches(".heading-anchor")))
-            .map((node) => node.textContent)
-            .join(""),
-        ),
+      const texts = current.headingTexts(headings);
+      const wanted = current.headings();
+      const aligned = texts.length === wanted.length && texts.every((text, index) => text === wanted[index]);
+      const stamps = new Set(
+        [...freshRoot.querySelectorAll("[data-nbr], [data-nbr-code]")].map((stamp) => (stamp.getAttribute("data-nbr") ?? stamp.getAttribute("data-nbr-code")!).split(".").slice(0, 2).join(".")),
       );
-      if (texts.join("\u0000") !== wanted.join("\u0000")) {
+      const stamped = new Set([...stamps].map((stamp) => stamp.split(".")[0]));
+      const caughtUp = current.files().every((file) => {
+        const rev = current.revision(file);
+        return rev === undefined || !stamped.has(String(file)) || stamps.has(`${file}.${rev}`);
+      });
+      if (!caughtUp || !aligned || current.pending()) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
@@ -255,9 +330,11 @@ export function reviewClient(
         document.addEventListener("focusout", scheduleRefresh, { once: true });
         return;
       }
-      const before = lastRender;
+      const replacements = replacementsOutside(current.root(), lastRender, fresh);
+      if (!replacements) return;
       lastRender = fresh;
-      if (before && morphOutside(document.body, before.body, fresh.body, current.root())) {
+      replace(replacements);
+      if (replacements.length) {
         remountComponents();
         await current.attachProps();
       }
@@ -266,6 +343,19 @@ export function reviewClient(
   }
 
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let awaited: Record<number, string> | null = null;
+  let revisionTimer: ReturnType<typeof setTimeout> | undefined;
+  const checkRevisions = () => {
+    const current = editor;
+    if (!current || !awaited) return;
+    if (current.busy() || current.pending()) {
+      revisionTimer = setTimeout(checkRevisions, 100);
+      return;
+    }
+    const expected = awaited;
+    awaited = null;
+    if (!Object.entries(expected).every(([file, rev]) => current.revision(Number(file)) === rev)) scheduleReload(0);
+  };
   const scheduleReload = (delay: number, attempts = 40) => {
     clearTimeout(reloadTimer);
     reloadTimer = setTimeout(() => void reloadWhenIdle(attempts), delay);
@@ -438,7 +528,8 @@ export function reviewClient(
     if (editor !== current || !settled) return;
     const root = current.root();
     const freshRoot = fresh && contentRoot(fresh);
-    if (!fresh || !freshRoot || !root.isConnected || freshRoot.tagName !== root.tagName || freshRoot.className !== plainClass) {
+    const replacements = fresh && replacementsOutside(root, lastRender, fresh);
+    if (!fresh || !freshRoot || !replacements || !root.isConnected || freshRoot.tagName !== root.tagName || freshRoot.className !== plainClass) {
       remember(false);
       location.reload();
       return;
@@ -453,7 +544,7 @@ export function reviewClient(
     root.replaceChildren(...scratch.childNodes);
     for (const { name } of [...root.attributes]) root.removeAttribute(name);
     for (const { name, value } of freshRoot.attributes) root.setAttribute(name, value);
-    if (lastRender) morphOutside(document.body, lastRender.body, fresh.body, root);
+    replace(replacements);
     rebindHeadingLinks(root);
     remountComponents();
     carry();
@@ -462,18 +553,34 @@ export function reviewClient(
   };
 
   const enter = async () => {
+    departing = false;
+    if (!saved()) remember(true);
+    const preparing = setTimeout(() => toast("Preparing review mode…", true), 400);
     const result = await post("activate");
+    clearTimeout(preparing);
+    if (departing) return;
+    if (!result.activated) document.querySelector(".nbr-toast")?.remove();
     if (result.status !== "ok") {
+      remember(false);
       toast("Review mode isn't available on this server.");
       return;
     }
     if (result.activated) {
-      remember(true);
       toast("Preparing review mode…", true);
       setTimeout(() => location.reload(), 400);
       return;
     }
     if (!(await mountEditor())) {
+      const fresh = await fetchRender();
+      if (departing) return;
+      if (saved() !== RETRY && !contentRoot(document) && fresh && contentRoot(fresh)) {
+        try {
+          sessionStorage.setItem(STORAGE, RETRY);
+        } catch {}
+        location.reload();
+        return;
+      }
+      remember(false);
       toast("There's nothing on this page to review.");
       return;
     }
@@ -560,10 +667,19 @@ export function reviewClient(
       return;
     }
     const current = editor;
-    if (!current || own) return;
+    if (!current) return;
     const mine = current.files();
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
-    scheduleReload(0);
+    const revs = data?.revs;
+    if (data?.files?.length && revs) {
+      const relevant = data.files.filter((file) => mine.includes(file));
+      if (relevant.every((file) => revs[file] && revs[file] === current.revision(file))) return;
+      awaited = { ...awaited, ...Object.fromEntries(relevant.map((file) => [file, revs[file]])) };
+      clearTimeout(revisionTimer);
+      checkRevisions();
+      return;
+    }
+    if (!own) scheduleReload(0);
   });
 
   if (stored) void setReviewing(true);

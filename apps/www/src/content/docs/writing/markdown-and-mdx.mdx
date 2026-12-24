@@ -179,6 +179,28 @@ export function mermaidFence(): HastPluginDefinition {
 }
 ```
 
+### Plugins and review mode
+
+[Review mode](/writing/review-mode) edits a page only when it knows what each plugin did to the page's HTML. Your own plugins turn it off until you mark them with `trustForReview()`:
+
+```ts title="astro.config.ts"
+import { trustForReview } from "@cloudflare/nimbus-docs/markdown";
+
+nimbus(config, {
+  markdown: { hastPlugins: [trustForReview(mermaidFence())] },
+});
+```
+
+Mark a plugin once it does these three things while `reviewing(ctx)` is true:
+
+- **Keeps content as written.** Leave words, links, image sources, heading levels and the order and nesting of blocks as Markdown produced them. Skip work such as turning IDs into links.
+- **Marks a wrapper.** Pass the properties of an element it puts around one block through `reviewWrapper(ctx, properties)`. The block stays editable inside it.
+- **Marks what it adds.** Pass the properties of an element it adds, such as an anchor icon or a diagram, through `reviewDecoration(ctx, properties)`. Review mode keeps it on the page and leaves it as it is.
+
+`mdastPlugins` of your own still turn review mode off.
+
+A Vite plugin that rewrites `.mdx` source before Nimbus reads it, such as one that renames icons, leaves the rest of the page editable. Only the blocks it changed are locked.
+
 Remark and rehype plugins passed to `mdx()` silently do nothing, because Nimbus parses Markdown with Sätteri, not unified. Use `markdown.mdastPlugins` and `markdown.hastPlugins` instead.
 
 To keep a unified plugin you can't replace, set `markdown.processor` to a unified processor, and turn off features that need Sätteri, such as admonitions.

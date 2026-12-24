@@ -12,9 +12,10 @@
  * make scrolling boxes focusable on its own. Being focusable, it is a named
  * region: named by the table's caption, else its column headings.
  */
-import type { HastElement, HastPluginDefinition } from "./types";
+import type { HastElement, HastPluginDefinition, HastVisitorContext } from "./types";
 import { classNames } from "./types";
 import { trustPlugin } from "./trusted";
+import { reviewWrapper } from "./review";
 
 export interface TableScrollOptions {
   /** Class on the generated scroll container. Default `"nb-table-scroll"`. */
@@ -30,14 +31,14 @@ export function tableScroll(
     name: "nimbus:table-scroll",
     element: {
       filter: ["table"],
-      visit(node: HastElement) {
+      visit(node: HastElement, ctx: HastVisitorContext) {
         if (classNames(node).length > 0) return;
         const label = tableLabel(node);
 
         return {
           type: "element",
           tagName: "div",
-          properties: { className: [wrapperClass], tabIndex: 0, role: "region", ariaLabel: label },
+          properties: reviewWrapper(ctx, { className: [wrapperClass], tabIndex: 0, role: "region", ariaLabel: label }),
           children: [
             {
               type: "element",

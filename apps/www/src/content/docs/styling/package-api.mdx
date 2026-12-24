@@ -202,7 +202,14 @@ From `@cloudflare/nimbus-docs/markdown`, in `markdown.hastPlugins` in the integr
 | `titleFigure(options)` | Turns an image with a title into a figure with a caption. |
 | `math(options)` | Renders math as MathML at build time; turn on `features: { math: true }` too. |
 
-Type your own plugins with `HastPluginDefinition` and `HastVisitorContext` from the same entry.
+Type your own plugins with `HastPluginDefinition` and `HastVisitorContext` from the same entry. To open their pages in review mode, see [Plugins and review mode](/writing/markdown-and-mdx#plugins-and-review-mode).
+
+| Helper | What it does |
+| --- | --- |
+| `trustForReview(plugin)` | Returns your plugin marked as safe for review mode. |
+| `reviewing(ctx)` | Whether review mode is on for the page being compiled. |
+| `reviewWrapper(ctx, properties)` | Marks an element your plugin wraps around one block. |
+| `reviewDecoration(ctx, properties)` | Marks an element your plugin adds. |
 
 ## Components
 

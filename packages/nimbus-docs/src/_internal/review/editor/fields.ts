@@ -29,6 +29,7 @@ interface PropField {
 interface FieldsOptions extends Pick<EditorOptions, "post" | "toast" | "onSaved" | "region"> {
   bus: Bus;
   bases: Map<number, string>;
+  doubted: Set<number>;
   files: () => number[];
   root: () => HTMLElement;
   removeItem: (at: () => { file: number; start: number; end: number }, element: HTMLElement) => Promise<boolean>;
@@ -45,9 +46,13 @@ const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLEle
       accept(element),
   );
 
-export function createFields({ post, toast, onSaved, region, bus, bases, files, root, removeItem }: FieldsOptions) {
+export function createFields({ post, toast, onSaved, region, bus, bases, doubted, files, root, removeItem }: FieldsOptions) {
   let fields: PropField[] = [];
   let closed = false;
+  let relocations = 0;
+  let moving = false;
+  let latest = 0;
+  let mounted = false;
 
   const removes = (event: KeyboardEvent, field: PropField, text: string) => (event.key === "Backspace" || event.key === "Delete") && !event.repeat && Boolean(field.entry.item) && !text;
 
@@ -86,6 +91,15 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     }
   }
 
+  function relocate(file: number, to: (offset: number) => number) {
+    relocations++;
+    for (const field of fields) {
+      if (field.entry.file !== file) continue;
+      field.entry.start = to(field.entry.start);
+      field.entry.end = to(field.entry.end);
+    }
+  }
+
   function detach() {
     for (const field of fields) field.cleanup();
     fields = [];
@@ -119,12 +133,26 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
     return ((await post("props", { files: wanted })).entries as PropEntry[] | undefined) ?? [];
   }
 
-  async function attach() {
-    mount(await fetchEntries());
+  async function attach(): Promise<void> {
+    const mine = ++latest;
+    while (moving) await new Promise((resolve) => setTimeout(resolve, 25));
+    if (mine !== latest) return;
+    const at = relocations;
+    const entries = await fetchEntries();
+    if (mine !== latest) return;
+    if (at !== relocations || moving) return mounted && fields.every((field) => field.element.isConnected) ? undefined : attach();
+    mount(entries);
+  }
+
+  function hold(on: boolean) {
+    moving = on;
+    relocations++;
   }
 
   function mount(entries: PropEntry[] | null) {
     if (!entries || closed) return;
+    latest++;
+    mounted = true;
     detach();
     const editorRoot = root();
     const inChrome = (element: HTMLElement) => editorRoot.contains(element) && Boolean(element.closest("[contenteditable='false']")) && !element.closest("[data-nbr-content], .nbr-pm .nbr-pm");
@@ -400,6 +428,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       }
       return;
     }
+    if (bases.has(entry.file) && bases.get(entry.file) !== result.prior) doubted.add(entry.file);
     if (typeof result.rev === "string") bases.set(entry.file, result.rev);
     bus.record(result);
     const moved: Shift = { start: Number(result.from), end: Number(result.to), delta: Number(result.delta), ranges: [] };
@@ -422,6 +451,8 @@ export function createFields({ post, toast, onSaved, region, bus, bases, files, 
       detach();
     },
     shift,
+    relocate,
+    hold,
     flush: () => {
       for (const field of fields) field.finish?.(true);
       return Promise.all(fields.map(save));

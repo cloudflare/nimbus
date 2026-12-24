@@ -6,9 +6,15 @@ interface Run {
 
 export interface OffsetMap {
   toOriginal(offset: number, side: "start" | "end"): number | undefined;
+  unchanged(from: number, to: number): boolean;
 }
 
 const MAX_EDITS = 2000;
+const MAX_TOTAL_EDITS = 20_000;
+
+interface Budget {
+  left: number;
+}
 
 export interface Hunk {
   fromStart: number;
@@ -54,6 +60,7 @@ export function createOffsetMap(original: string, compiled: string): OffsetMap |
         ? last.original + last.length
         : undefined;
     },
+    unchanged: (from, to) => runs.some((run) => from >= run.original && to <= run.original + run.length),
   };
 }
 
@@ -62,14 +69,15 @@ const lines = (text: string) => text.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) 
 function diffRuns(a: string, b: string): Run[] | undefined {
   const aLines = lines(a);
   const bLines = lines(b);
-  if (aLines.length !== bLines.length) return diffChars(a, b);
+  if (aLines.length !== bLines.length) return diffChars(a, b, { left: MAX_EDITS });
+  const budget: Budget = { left: MAX_TOTAL_EDITS };
   const runs: Run[] = [];
   let original = 0;
   let compiled = 0;
   for (let index = 0; index < aLines.length; index++) {
     const from = aLines[index]!;
     const to = bLines[index]!;
-    const lineRuns = from === to ? [{ original: 0, compiled: 0, length: from.length }] : (diffChars(from, to) ?? []);
+    const lineRuns = from === to ? [{ original: 0, compiled: 0, length: from.length }] : (diffChars(from, to, budget) ?? []);
     for (const run of lineRuns) {
       if (!run.length) continue;
       const shifted = { original: run.original + original, compiled: run.compiled + compiled, length: run.length };
@@ -85,7 +93,7 @@ function diffRuns(a: string, b: string): Run[] | undefined {
   return runs;
 }
 
-function diffChars(a: string, b: string): Run[] | undefined {
+function diffChars(a: string, b: string, budget: Budget): Run[] | undefined {
   let prefix = 0;
   const shortest = Math.min(a.length, b.length);
   while (prefix < shortest && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
@@ -95,7 +103,7 @@ function diffChars(a: string, b: string): Run[] | undefined {
     a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)
   )
     suffix++;
-  const middle = myers(a.slice(prefix, a.length - suffix), b.slice(prefix, b.length - suffix));
+  const middle = myers(a.slice(prefix, a.length - suffix), b.slice(prefix, b.length - suffix), budget);
   if (!middle) return undefined;
   const runs: Run[] = [];
   const push = (original: number, compiled: number, length: number) => {
@@ -112,10 +120,10 @@ function diffChars(a: string, b: string): Run[] | undefined {
   return runs;
 }
 
-function myers(a: string, b: string): Run[] | undefined {
+function myers(a: string, b: string, budget: Budget): Run[] | undefined {
   const n = a.length;
   const m = b.length;
-  const max = Math.min(n + m, MAX_EDITS);
+  const max = Math.min(n + m, MAX_EDITS, budget.left);
   const offset = max + 1;
   const v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];
@@ -142,6 +150,7 @@ function myers(a: string, b: string): Run[] | undefined {
       }
     }
   }
+  budget.left -= found === -1 ? max : found;
   if (found === -1) return undefined;
   const runs: Run[] = [];
   let x = n;

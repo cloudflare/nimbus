@@ -409,6 +409,68 @@ describe("review structure", () => {
     assert.equal(moveBlock(file, range("Second body."), range("Intro."), "before").status, "stale");
   });
 
+  it("maps every top-level block of a moved file to where its text now starts", () => {
+    const text = `---\ntitle: T\n---\n\nIntro.\n\n## Heading\n\n${STEPS}\n\n- one\n- two\n\nLast.\n`;
+    const { file } = open("move-map.mdx", text);
+    const range = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    for (const [block, beside, side] of [
+      [range("Last."), range("Intro."), "before"],
+      [range("Intro."), range("Last."), "after"],
+      [{ start: text.indexOf("Second body."), end: text.indexOf("Second body."), inner: true }, range("Intro."), "before"],
+    ] as const) {
+      const result = moveBlock(file, block, beside, side) as { status: string; text: string; map?: [number, number, number][] };
+      assert.equal(result.status, "saved");
+      assert.ok(result.map && result.map.length >= 5);
+      for (const [start, end, to] of result.map) assert.equal(result.text.slice(to, to + end - start), text.slice(start, end));
+      const body = text.indexOf("Second body.");
+      const segment = result.map.find(([start, end]) => start <= body && body <= end)!;
+      assert.equal(result.text.slice(body - segment[0] + segment[2]).startsWith("Second body."), true);
+    }
+  });
+
+  it("leaves out the block map when a component reference lands on a block other than a component", () => {
+    const text = 'Intro.\n\n[ref]: /url\n\n<Card title="Test" />\n\nLast.\n';
+    const { file } = open("move-definition.mdx", text);
+    const range = (part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    const result = moveBlock(file, { ...range("Intro."), side: "after", skip: 0 }, range("Last."), "after") as { map?: unknown };
+    assert.equal(result.map, undefined);
+  });
+
+  it("leaves out the block map when a component reference passes an expression or fragment", () => {
+    const range = (text: string, part: string) => ({ start: text.indexOf(part), end: text.indexOf(part) + part.length });
+    const expression = 'Intro.\n\n{null}\n\n<Card title="Test" />\n\nLast.\n';
+    const passed = moveBlock(open("move-expression.mdx", expression).file, { ...range(expression, "Intro."), side: "after", skip: 0 }, range(expression, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(passed.status, "saved");
+    assert.equal(passed.map, undefined);
+    const fragment = 'Intro.\n\n<>\n<Aside>\nA.\n</Aside>\n<Card title="B" />\n</>\n\nLast.\n';
+    const inner = fragment.indexOf("A.");
+    const grouped = moveBlock(open("move-fragment.mdx", fragment).file, { start: inner, end: inner, inner: true }, range(fragment, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(grouped.status, "saved");
+    assert.equal(grouped.map, undefined);
+    const plain = 'Intro.\n\n<Card title="Test" />\n\nLast.\n';
+    const named = moveBlock(open("move-named.mdx", plain).file, { ...range(plain, "Intro."), side: "after", skip: 0 }, range(plain, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(named.status, "saved");
+    assert.ok(Array.isArray(named.map));
+    const backward = '<Card title="Test" />\n\nIntro.\n\nLast.\n';
+    const back = moveBlock(open("move-backward.mdx", backward).file, { ...range(backward, "Intro."), side: "before", skip: 0 }, range(backward, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(back.status, "saved");
+    assert.ok(Array.isArray(back.map));
+    const fence = "  ~~~js\n  x\n  ~~~\n\nB.\n";
+    const indented = moveBlock(open("move-indented-fence.mdx", fence).file, range(fence, "~~~js\n  x\n  ~~~"), range(fence, "B."), "after") as { status: string; map?: unknown };
+    assert.equal(indented.map, undefined);
+    const inherited = "Intro.\n\n<constructor />\n\nLast.\n";
+    const own = moveBlock(open("move-inherited.mdx", inherited).file, { ...range(inherited, "Intro."), side: "after", skip: 0 }, range(inherited, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(own.map, undefined);
+    const custom = 'Intro.\n\n<Hidden />\n\n<Card title="A" />\n\nLast.\n';
+    const unknown = moveBlock(open("move-custom.mdx", custom).file, { ...range(custom, "Intro."), side: "after", skip: 1 }, range(custom, "Last."), "after") as { status: string; map?: unknown };
+    assert.equal(unknown.status, "saved");
+    assert.equal(unknown.map, undefined);
+    const quoted = "See [x].\n\n> A.\n>\n> [x]: /a\n\n> B.\n>\n> [x]: /b\n";
+    const definition = moveBlock(open("move-definition-order.mdx", quoted).file, range(quoted, "> B.\n>\n> [x]: /b"), range(quoted, "> A.\n>\n> [x]: /a"), "before") as { status: string; map?: unknown };
+    assert.equal(definition.status, "saved");
+    assert.equal(definition.map, undefined);
+  });
+
   it("removes an item from a position in its opening tag", () => {
     const text = `Intro.\n\n${STEPS}\n`;
     const { file } = open("remove-by-title.mdx", text);
