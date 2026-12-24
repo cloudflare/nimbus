@@ -182,26 +182,69 @@ export function reviewClient(
       ),
       element.getAttribute("href") ?? "",
     ].join("\u0000");
+  const LINKS = "a[href], area[href], [data-nb-slug]";
+  const targets = (element: Element) =>
+    [element, ...element.querySelectorAll(LINKS)]
+      .filter((node) => node.matches(LINKS))
+      .map((node) => `${node.getAttribute("href") ?? ""}#${node.getAttribute("data-nb-slug") ?? ""}`)
+      .filter((target) => target !== "#")
+      .join("\u0000");
   const served = (element: Element) => [...element.children].filter((child) => !child.matches(OWN_UI) && child.tagName !== "SCRIPT");
   const sameTags = (a: Element[], b: Element[]) => a.length === b.length && a.every((child, index) => child.tagName === b[index]!.tagName);
-
-  function morphOutside(live: Element, before: Element, after: Element, editorRoot: Element): boolean {
-    if (live === editorRoot || live.matches(OWN_UI)) return false;
-    if (live.contains(editorRoot)) {
-      const liveChildren = served(live);
-      const beforeChildren = served(before);
-      const afterChildren = served(after);
-      if (!sameTags(liveChildren, beforeChildren) || !sameTags(beforeChildren, afterChildren)) return false;
-      let changed = false;
-      liveChildren.forEach((child, index) => {
-        if (morphOutside(child, beforeChildren[index]!, afterChildren[index]!, editorRoot)) changed = true;
-      });
-      return changed;
+  const renderedOf = (live: Element[], rendered: Element[]) => {
+    const first: number[] = [];
+    let at = 0;
+    for (const child of rendered) {
+      while (at < live.length && live[at]!.tagName !== child.tagName) at++;
+      if (at === live.length) return null;
+      first.push(at++);
     }
-    if (signature(before) === signature(after)) return false;
-    live.replaceWith(document.importNode(after, true));
-    return true;
+    at = live.length - 1;
+    for (let index = rendered.length - 1; index >= 0; index--) {
+      while (at >= 0 && live[at]!.tagName !== rendered[index]!.tagName) at--;
+      if (at !== first[index]) return null;
+      at--;
+    }
+    return first.map((index) => live[index]!);
+  };
+
+  type Anchors = { editor: Element; before: Element; after: Element };
+  function replacementsIn(live: Element, before: Element, after: Element, anchors: Anchors): [Element, Element][] | null {
+    if (live === anchors.editor) return before === anchors.before && after === anchors.after ? [] : null;
+    if (live.matches(OWN_UI)) return [];
+    if (!live.contains(anchors.editor)) {
+      if (signature(before) === signature(after)) return [];
+      if (targets(before)) return targets(live) === targets(before) ? [[live, after]] : null;
+      return flat(before.textContent) && signature(live) === signature(before) ? [[live, after]] : null;
+    }
+    const beforeChildren = served(before);
+    const afterChildren = served(after);
+    const liveChildren = served(live);
+    const mine = liveChildren.findIndex((child) => child.contains(anchors.editor));
+    const theirs = beforeChildren.findIndex((child) => child.contains(anchors.before));
+    if (theirs < 0 || afterChildren.findIndex((child) => child.contains(anchors.after)) !== theirs) return null;
+    if (!sameTags(beforeChildren, afterChildren) || liveChildren[mine]!.tagName !== beforeChildren[theirs]!.tagName) return null;
+    const head = renderedOf(liveChildren.slice(0, mine), beforeChildren.slice(0, theirs));
+    const tail = renderedOf(liveChildren.slice(mine + 1), beforeChildren.slice(theirs + 1));
+    if (!head || !tail) return null;
+    const replacements: [Element, Element][] = [];
+    for (const [index, child] of [...head, liveChildren[mine]!, ...tail].entries()) {
+      const inner = replacementsIn(child, beforeChildren[index]!, afterChildren[index]!, anchors);
+      if (!inner) return null;
+      replacements.push(...inner);
+    }
+    return replacements;
   }
+  const replacementsOutside = (editorRoot: Element, before: Document | null, after: Document) => {
+    if (!before) return null;
+    const beforeRoot = contentRoot(before);
+    const afterRoot = contentRoot(after);
+    if (!beforeRoot || !afterRoot) return null;
+    return replacementsIn(document.body, before.body, after.body, { editor: editorRoot, before: beforeRoot, after: afterRoot });
+  };
+  const replace = (replacements: [Element, Element][]) => {
+    for (const [live, after] of replacements) live.replaceWith(document.importNode(after, true));
+  };
 
   let lastRender: Document | null = null;
   const fetchRender = async () => {
@@ -284,9 +327,11 @@ export function reviewClient(
         document.addEventListener("focusout", scheduleRefresh, { once: true });
         return;
       }
-      const before = lastRender;
+      const replacements = replacementsOutside(current.root(), lastRender, fresh);
+      if (!replacements) return;
       lastRender = fresh;
-      if (before && morphOutside(document.body, before.body, fresh.body, current.root())) {
+      replace(replacements);
+      if (replacements.length) {
         remountComponents();
         await current.attachProps();
       }
@@ -480,7 +525,8 @@ export function reviewClient(
     if (editor !== current || !settled) return;
     const root = current.root();
     const freshRoot = fresh && contentRoot(fresh);
-    if (!fresh || !freshRoot || !root.isConnected || freshRoot.tagName !== root.tagName || freshRoot.className !== plainClass) {
+    const replacements = fresh && replacementsOutside(root, lastRender, fresh);
+    if (!fresh || !freshRoot || !replacements || !root.isConnected || freshRoot.tagName !== root.tagName || freshRoot.className !== plainClass) {
       remember(false);
       location.reload();
       return;
@@ -495,7 +541,7 @@ export function reviewClient(
     root.replaceChildren(...scratch.childNodes);
     for (const { name } of [...root.attributes]) root.removeAttribute(name);
     for (const { name, value } of freshRoot.attributes) root.setAttribute(name, value);
-    if (lastRender) morphOutside(document.body, lastRender.body, fresh.body, root);
+    replace(replacements);
     rebindHeadingLinks(root);
     remountComponents();
     carry();
