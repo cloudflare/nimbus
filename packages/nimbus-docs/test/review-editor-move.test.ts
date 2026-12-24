@@ -119,3 +119,20 @@ describe("review editor: moving a block past another file's content", () => {
     assert.ok(!moves(calls).some((move) => JSON.stringify(move.beside) === JSON.stringify({ start: 0, end: 8 })));
   });
 });
+
+describe("review editor: heading text", () => {
+  const headingsIn = (html: string) => {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    return [...holder.querySelectorAll("h2")];
+  };
+
+  it("reads a rendered heading the way it reads its own, past components, decorations and anchors", async () => {
+    const page = `<h2 data-nbr="1.aa.0-14" id="f">Forward <span class="badge">Beta<span data-nbr-decoration="">↗</span></span><a class="heading-anchor" data-nbr-decoration="" href="#f">#</a></h2><h2 data-nbr="1.aa.20-30" id="d"><a href="https://example.com" data-nbr="1.aa.23-29">Docs<span data-nbr-decoration="">↗</span></a><sup>1</sup></h2><h2 data-nbr="1.aa.40-48" id="p"><strong>Plain</strong> <code>text</code></h2><h2 data-nbr="1.aa.50-58" id="b">Line<br> break</h2><h2 data-nbr="1.aa.60-68" id="n">Kept<br>&nbsp;space</h2><h2 data-nbr="1.aa.70-84" id="c">In <code>x<br> y</code></h2>`;
+    const { editor } = await start(page, () => ({}));
+    assert.deepEqual(editor.headings(), ["Forward Beta", "Docs1", "Plain text", "Linebreak", "Kept space", "In x y"]);
+    assert.deepEqual(editor.headingTexts(headingsIn(page)), editor.headings());
+    assert.deepEqual(editor.headingTexts(headingsIn(page.replaceAll('<span data-nbr-decoration="">↗</span>', ""))), editor.headings());
+    assert.notDeepEqual(editor.headingTexts(headingsIn(page.replace("Beta", "Gamma"))), editor.headings());
+  });
+});

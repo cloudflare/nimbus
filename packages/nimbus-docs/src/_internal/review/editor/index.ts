@@ -62,7 +62,7 @@ import { PLACEHOLDERS } from "../registry.js";
 import { createFields } from "./fields.js";
 import { awayFromInert } from "./inert.js";
 import { clearSlash } from "./slash.js";
-import { loadDocument, type CodeUnit, type Loaded } from "./load.js";
+import { editableText, loadDocument, shownText, type CodeUnit, type Loaded } from "./load.js";
 import { toMdast, type Md } from "./mdast.js";
 
 type Post = (action: string, body?: Record<string, unknown>) => Promise<Record<string, unknown> & { status: string }>;
@@ -90,6 +90,7 @@ export interface ReviewEditor {
   files(): number[];
   revision(file: number): string | undefined;
   headings(): string[];
+  headingTexts(headings: Element[]): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
   attachProps(): Promise<void>;
@@ -3461,12 +3462,24 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     revision: (file) => (doubted.has(file) ? undefined : bases.get(file)),
     headings: () => {
       const texts: string[] = [];
+      const shown = document.createElement("template");
       view.state.doc.descendants((node) => {
-        if (node.type === N.heading) texts.push(node.textContent.replace(/\s+/g, " ").trim());
-        return true;
+        if (node.type !== N.heading) return true;
+        let text = "";
+        node.descendants((child) => {
+          if (child.isText) text += child.text;
+          else if (child.type === N.inline_island && !child.attrs.decoration) {
+            shown.innerHTML = child.attrs.html;
+            text += shownText(shown.content);
+          }
+          return true;
+        });
+        texts.push(text.replace(/\s+/g, " ").trim());
+        return false;
       });
       return texts;
     },
+    headingTexts: (headings) => headings.map((heading) => editableText(heading).replace(/\s+/g, " ").trim()),
     syncHeadingIds(ids: (string | null)[]) {
       const tr = view.state.tr;
       let index = 0;

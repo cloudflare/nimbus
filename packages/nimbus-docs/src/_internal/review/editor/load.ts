@@ -22,6 +22,18 @@ export interface Loaded {
 const INLINE_TAGS = new Set(["A", "EM", "I", "STRONG", "B", "DEL", "S", "CODE", "BR", "IMG", "SPAN"]);
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "PRE", "HR", "FIGURE", "DIV", "SECTION", "ASIDE", "DETAILS"]);
 const PART_TAGS = new Set(["LI", "THEAD", "TBODY", "TR", "TD", "TH"]);
+const UNREAD = "[data-nbr-decoration], a[data-footnote-backref], .heading-anchor, input, button";
+
+export const shownText = (node: Node): string =>
+  node.nodeType === Node.TEXT_NODE ? (node.textContent ?? "") : node instanceof Element && node.matches(UNREAD) ? "" : [...node.childNodes].map(shownText).join("");
+
+export const editableText = (node: Node): string => {
+  if (node.nodeType === Node.TEXT_NODE)
+    return node.previousSibling?.nodeName === "BR" && !node.parentElement?.closest("code") ? (node.textContent ?? "").replace(/^[ \t\r\n\f]+/, "") : (node.textContent ?? "");
+  if (!(node instanceof Element) || node.matches(UNREAD)) return "";
+  const island = node.tagName === "SUP" || (node.tagName === "SPAN" ? node.attributes.length > 0 : !INLINE_TAGS.has(node.tagName) && !BLOCK_TAGS.has(node.tagName));
+  return island ? shownText(node) : [...node.childNodes].map(editableText).join("");
+};
 
 let counter = 0;
 

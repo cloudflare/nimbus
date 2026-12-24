@@ -13,6 +13,7 @@ type Editor = {
   files(): number[];
   revision(file: number): string | undefined;
   headings(): string[];
+  headingTexts(headings: Element[]): string[];
   syncHeadingIds(ids: (string | null)[]): void;
   root(): HTMLElement;
   attachProps(): Promise<void>;
@@ -301,7 +302,6 @@ export function reviewClient(
   async function refreshDerived() {
     const current = editor;
     if (!current) return;
-    const wanted = current.headings();
     for (let attempt = 0; attempt < 40; attempt++) {
       if (editor !== current || current.busy()) return;
       const fresh = await fetchRender();
@@ -309,15 +309,18 @@ export function reviewClient(
       const freshRoot = fresh && contentRoot(fresh);
       if (!fresh || !freshRoot) return;
       const headings = [...freshRoot.querySelectorAll("h1[data-nbr], h2[data-nbr], h3[data-nbr], h4[data-nbr], h5[data-nbr], h6[data-nbr]")];
-      const texts = headings.map((heading) =>
-        flat(
-          [...heading.childNodes]
-            .filter((node) => !(node instanceof Element && node.matches(".heading-anchor")))
-            .map((node) => node.textContent)
-            .join(""),
-        ),
+      const texts = current.headingTexts(headings);
+      const wanted = current.headings();
+      const aligned = texts.length === wanted.length && texts.every((text, index) => text === wanted[index]);
+      const stamps = new Set(
+        [...freshRoot.querySelectorAll("[data-nbr], [data-nbr-code]")].map((stamp) => (stamp.getAttribute("data-nbr") ?? stamp.getAttribute("data-nbr-code")!).split(".").slice(0, 2).join(".")),
       );
-      if (texts.join("\u0000") !== wanted.join("\u0000")) {
+      const stamped = new Set([...stamps].map((stamp) => stamp.split(".")[0]));
+      const caughtUp = current.files().every((file) => {
+        const rev = current.revision(file);
+        return rev === undefined || !stamped.has(String(file)) || stamps.has(`${file}.${rev}`);
+      });
+      if (!caughtUp || !aligned || current.pending()) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }

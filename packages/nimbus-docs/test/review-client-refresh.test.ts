@@ -15,6 +15,11 @@ let headings: string[] = [];
 let renders = 0;
 let reloads = 0;
 let saved: (() => void) | undefined;
+let files = [0];
+let revisions: Record<number, string> = {};
+let synced = 0;
+let onRender: (() => void) | undefined;
+let boots = 0;
 
 afterEach(() => dom?.window.close());
 
@@ -28,6 +33,11 @@ const boot = async (html: string, rootSelector: string, failFirstRender = false)
   renders = 0;
   reloads = 0;
   saved = undefined;
+  files = [0];
+  revisions = {};
+  synced = 0;
+  onRender = undefined;
+  const generation = ++boots;
   const virtualConsole = new VirtualConsole();
   virtualConsole.on("jsdomError", (error) => {
     if (/navigation/i.test(error.message)) reloads++;
@@ -41,6 +51,7 @@ const boot = async (html: string, rootSelector: string, failFirstRender = false)
     value: async (url: string) => {
       if (url.includes("/_nimbus/review/")) return new Response(JSON.stringify({ status: "ok" }));
       renders++;
+      onRender?.();
       if (failing) {
         failing = false;
         throw new TypeError("offline");
@@ -62,11 +73,14 @@ const boot = async (html: string, rootSelector: string, failFirstRender = false)
         latest: async () => new DOMParser().parseFromString(render, "text/html"),
         edits: () => 0,
         pending: () => false,
-        busy: () => false,
-        files: () => [0],
-        revision: () => undefined,
+        busy: () => generation !== boots,
+        files: () => files,
+        revision: (file) => revisions[file],
         headings: () => headings,
-        syncHeadingIds() {},
+        headingTexts: (elements) => elements.map((element) => element.textContent ?? ""),
+        syncHeadingIds() {
+          synced++;
+        },
         root: () => root,
         attachProps: async () => {},
       };
@@ -187,4 +201,105 @@ it("reloads on leaving when the content moved into a new element of its own", as
   render = `<!doctype html><html><head></head><body><div><div>${headingsOf(["a", "b"])}</div>${tocOf(["a", "b"])}</div><footer></footer></body></html>`;
   await leave(pill);
   assert.equal(reloads, 1);
+});
+
+const stampedPage = (toc: string[], rev: string, order = ["a", "b"]) =>
+  page(order).replace(/data-nbr="0\.\d+"/g, `data-nbr="0.${rev}.0-1"`).replace(tocOf(order), tocOf(toc));
+
+const saveAndWait = async (count: number) => {
+  const before = renders;
+  saved!();
+  for (let wait = 0; wait < 80 && renders < before + count; wait++) await settle(25);
+  await settle(50);
+};
+
+it("waits for the render of the saved revision, even when an older one's headings read the same", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r2" };
+  render = stampedPage(["a", "b", "old"], "r1");
+  await saveAndWait(2);
+  assert.equal(toc(), "A,B", "an older render is not taken");
+  render = stampedPage(["a", "b", "new"], "r2");
+  const before = renders;
+  for (let wait = 0; wait < 40 && renders === before; wait++) await settle(25);
+  await settle(100);
+  assert.equal(toc(), "A,B,NEW");
+  assert.equal(synced, 1);
+});
+
+it("waits while a caught-up render's headings don't line up, then takes the one that does", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r2" };
+  headings = ["A", "B", "C"];
+  render = stampedPage(["a", "b", "old"], "r2");
+  await saveAndWait(2);
+  assert.equal(toc(), "A,B", "headings that don't line up are not taken");
+  assert.equal(synced, 0);
+  render = stampedPage(["a", "b", "new"], "r2").replace("</h2></div>", '</h2><h2 data-nbr="0.r2.4-5" id="c">C</h2></div>');
+  const before = renders;
+  for (let wait = 0; wait < 40 && renders === before; wait++) await settle(25);
+  await settle(100);
+  assert.equal(toc(), "A,B,NEW");
+  assert.equal(synced, 1);
+});
+
+it("reads a code block's revision too", async () => {
+  const code = (rev: string) => `<figure class="nb-code-figure"><pre data-nbr-code="1.${rev}.0-9"><code>x</code></pre></figure>`;
+  await boot(stampedPage(["a", "b"], "r1").replace("</h2></div>", `</h2>${code("c1")}</div>`), ".main");
+  files = [0, 1];
+  revisions = { 0: "r1", 1: "c2" };
+  render = stampedPage(["a", "b", "old"], "r1").replace("</h2></div>", `</h2>${code("c1")}</div>`);
+  await saveAndWait(2);
+  assert.equal(toc(), "A,B", "an older render of the code block's file is not taken");
+  render = stampedPage(["a", "b", "new"], "r1").replace("</h2></div>", `</h2>${code("c2")}</div>`);
+  const before = renders;
+  for (let wait = 0; wait < 40 && renders === before; wait++) await settle(25);
+  await settle(100);
+  assert.equal(toc(), "A,B,NEW");
+});
+
+it("doesn't take a render that leaves out a file unless its headings line up", async () => {
+  const partial = `<h2 data-nbr="1.p2.0-1" id="c">C</h2>`;
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  files = [0, 1];
+  revisions = { 0: "r1", 1: "p2" };
+  headings = ["A", "B", "C"];
+  render = stampedPage(["a", "b", "old"], "r1");
+  await saveAndWait(2);
+  assert.equal(toc(), "A,B", "a render without the file is not taken");
+  render = stampedPage(["a", "b", "new"], "r1").replace("</h2></div>", `</h2>${partial}</div>`);
+  const before = renders;
+  for (let wait = 0; wait < 40 && renders === before; wait++) await settle(25);
+  await settle(100);
+  assert.equal(toc(), "A,B,NEW");
+});
+
+it("doesn't pair an empty heading with no heading at all", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r2" };
+  headings = [];
+  render = stampedPage(["new"], "r2").replace(/<h2 [^>]*>A<\/h2><h2 [^>]*>B<\/h2>/, '<h2 data-nbr="0.r2.0-1" id="x"></h2>');
+  await saveAndWait(1);
+  await settle(300);
+  assert.equal(toc(), "A,B");
+  assert.equal(synced, 0);
+});
+
+it("judges each render against the editor's headings as they are when it arrives", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r2" };
+  render = stampedPage(["a", "b", "old"], "r2");
+  onRender = () => {
+    headings = ["B", "A"];
+    onRender = undefined;
+  };
+  await saveAndWait(2);
+  assert.equal(toc(), "A,B", "a render of the earlier order is not taken once the editor has moved on");
+  assert.equal(synced, 0);
+  render = stampedPage(["b", "a", "new"], "r2", ["b", "a"]);
+  const before = renders;
+  for (let wait = 0; wait < 40 && renders === before; wait++) await settle(25);
+  await settle(100);
+  assert.equal(toc(), "B,A,NEW");
+  assert.equal(synced, 1);
 });
