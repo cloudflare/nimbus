@@ -113,6 +113,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 test("the three components render reference data into a prerendered guide", async () => {
   const dist = await buildSite({
     example: '<ApiExample coordinate="api:getForecast" response={["location.name"]} />',
+    named: '<ApiExample coordinate="api:createSubscription" example="weekly" response={["id"]} />',
     deprecated: '<ApiExample coordinate="api:ping" response={false} />',
     fields: '<ApiFields coordinate="api:getForecast.query" />',
     older: '<ApiFields coordinate="api@v1:getForecast.query" />',
@@ -128,6 +129,11 @@ test("the three components render reference data into a prerendered guide", asyn
   assert.match(text(example), /"location"/);
   assert.doesNotMatch(text(example), /"days"/);
   assert.doesNotMatch(example, /<div[^>]*\sdata-nb-ax-peek/);
+
+  const named = text(await page("named"));
+  assert.match(named, /subscribe_weekly/);
+  assert.doesNotMatch(named, /subscribe_daily|"active"/);
+  assert.match(named, /"id"\s*:\s*42/);
 
   const deprecated = await page("deprecated");
   assert.match(deprecated, /<span class="[^"]*nb-ax-deprecated[^"]*"[^>]*>Ping<\/span>/);

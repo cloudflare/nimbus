@@ -43,6 +43,7 @@ import type {
 import { dedupeParameters, mediaExample, resolveAuth } from "./facts.js";
 import {
   buildOperationSamples,
+  type OperationSampleInput,
   sampleParamValues,
   resolveExampleValue,
   resolveNamedExampleValues,
@@ -505,26 +506,26 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
     if (requestExamples.length > 0) facts.requestExamples = requestExamples;
   }
   if (site.sampleTarget) {
-    facts.samples = buildOperationSamples(ctx.sampleTools, {
-      method: site.sampleTarget.method,
-      path: site.sampleTarget.path,
+    const { method, path } = site.sampleTarget;
+    const samples = (body: OperationSampleInput["body"]) => buildOperationSamples(ctx.sampleTools, {
+      method,
+      path,
       openapiVersion: ctx.doc.openapi,
       server: ctx.sampleServer,
       params: allParams,
-      body: facts.example
-        ? {
-          mediaType: facts.example.mediaType,
-          value: facts.example.value,
-          ...(requestEntry?.media.schema ? { schema: requestEntry.media.schema } : {}),
-          ...(requestEntry?.media.encoding ? { encoding: requestEntry.media.encoding } : {}),
-        }
-        : undefined,
+      body: body && {
+        ...body,
+        schema: requestEntry?.media.schema,
+        encoding: requestEntry?.media.encoding,
+      },
       securitySchemes: ctx.doc.components?.securitySchemes,
       auth,
       xCodeSamples: op["x-codeSamples"] ?? op["x-code-samples"],
       generate: ctx.samples.generate,
       keepGenerated: ctx.samples.keepGenerated,
     });
+    facts.samples = samples(facts.example);
+    for (const example of facts.requestExamples ?? []) example.samples = samples(example);
   }
   if (site.sampleTarget && ctx.tryIt && op["x-nimbus-try-it"] !== false) {
     const pathItem = ctx.doc.paths?.[site.sampleTarget.path];

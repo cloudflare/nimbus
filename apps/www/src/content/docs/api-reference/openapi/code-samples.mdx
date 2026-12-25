@@ -100,13 +100,36 @@ curl --request GET \
 
 ## Authored samples
 
-An operation's `x-codeSamples` replace the generated samples, and Nimbus never changes their text. Each entry is `{ lang, label?, source }`. Every entry is shown, in order, including several in one language. Authored samples don't need `openapi-sampler`; a site that authors every sample can set `samples.generate: []` and build without it. It's an optional peer, so under pnpm a removal takes effect once the lockfile no longer lists it.
+An operation's `x-codeSamples` replace the generated samples, and Nimbus never changes their text. Each entry is `{ lang, label?, source, example? }`. Entries without `example` appear in order on the operation page, including several in one language. Authored samples don't need `openapi-sampler`; a site that authors every sample can set `samples.generate: []` and build without it. It's an optional peer, so under pnpm a removal takes effect once the lockfile no longer lists it.
 
 Each entry's `label` names it in the code rail and the Markdown version. Without one, its `lang` is used, and repeats are numbered: `Python`, `Python (2)`.
 
 An authored sample is highlighted when its `lang`, in any case, is a language Shiki knows, such as `hcl`, `rust` or `kotlin`; any other `lang` renders as plain text. A `curl` sample is highlighted as `bash`, and its Markdown fence says `bash`; every other fence keeps the authored `lang`.
 
 The request body appears inside the code samples, and the Markdown version also lists it as an example request. An operation with no samples at all shows its request example on the page instead.
+
+### Samples for a named request
+
+To use an SDK call in a [guide that names a request](/api-reference/guide-components/#choose-a-named-request), set `example` on the sample to the request's key under `examples`. Here the operation page shows the first Python call. A guide with `example="cancelled"` shows the second.
+
+```yaml
+requestBody:
+  content:
+    application/json:
+      examples:
+        issued:
+          value: { url: "https://example.com/hooks/weather", events: [alert.issued] }
+        cancelled:
+          value: { url: "https://example.com/hooks/weather", events: [alert.cancelled] }
+x-codeSamples:
+  - lang: python
+    source: client.subscribe(url="https://example.com/hooks/weather", events=["alert.issued"])
+  - lang: python
+    example: cancelled
+    source: client.subscribe(url="https://example.com/hooks/weather", events=["alert.cancelled"])
+```
+
+[Language settings](#choose-languages) apply to each request separately. With no matching authored sample, Nimbus generates samples from the named request body. To keep cURL alongside the Python call, include `curl` in `samples.keepGenerated`.
 
 ## Choose languages
 
@@ -133,7 +156,7 @@ The code rail remembers the reader's language, not the exact sample. A `?lang=` 
 
 ## Render prepared code in your own components
 
-`apiCollection()` highlights request samples, primary and named request examples, responses, and the examples of additional request body and response media types while it builds the content index. OpenAPI `requestBody.content.*.examples` entries are available as `ApiOperationPage.requestExamples`, preserving each key, summary, description, media type, and inline value. External-only examples are not fetched.
+`apiCollection()` highlights request samples, primary and named request examples, responses, and the examples of additional request body and response media types while it builds the content index. OpenAPI `requestBody.content.*.examples` entries are available as `ApiOperationPage.requestExamples`, preserving each key, summary, description, media type, and inline value. Each entry includes the code samples for that request in `samples`. Nimbus skips examples that only have an `externalValue`.
 
 User-owned renderers should render `highlightedHtml` with Astro's `set:html` rather than importing Shiki or Astro's `Code` component into a request-rendered route:
 

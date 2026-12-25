@@ -89,6 +89,33 @@ test("an example renders its samples and the picked part of its response", async
   assert.deepEqual(JSON.parse(response![1]!), { location: { name: "Oslo" } });
 });
 
+test("a named request uses its own SDK samples or generates from its body", async () => {
+  const request = '<ApiExample coordinate="api:createSubscription"';
+  const ordinary = await markdown(request + ' />');
+  assert.match(ordinary, /subscribe_daily/);
+  assert.doesNotMatch(ordinary, /subscribe_weekly/);
+
+  const weekly = await markdown(request + ' example="weekly" samples={["python"]} response={["id"]} />');
+  assert.match(weekly, /subscribe_weekly/);
+  assert.doesNotMatch(weekly, /subscribe_daily|"active"/);
+  assert.match(weekly, /"id": 42/);
+  const escaped = await markdown(request + String.raw` example={"\u0077eekly"} samples={["python"]} response={["id"]} />`);
+  assert.equal(escaped, weekly);
+
+  const monthly = await markdown(request + ' example="monthly" samples={["curl"]} response={false} />');
+  assert.match(monthly, /curl .*POST/);
+  assert.match(monthly, /"interval":\s*"month"/);
+  assert.doesNotMatch(monthly, /subscribe_|"day"|Response/);
+});
+
+test("a guide must name an existing request example with a literal key", async () => {
+  const request = '<ApiExample coordinate="api:createSubscription"';
+  await assert.rejects(markdown(request + ' example="wekly" />'), /no request example "wekly".*Did you mean "weekly"/);
+  await assert.rejects(markdown(request + ' example=" weekly " />'), /no request example " weekly "/);
+  await assert.rejects(markdown(request + ' example={key} />'), /takes example as a string/);
+  await assert.rejects(markdown(request + ' example="weekly" samples={["curl"]} />'), /no "curl" sample/);
+});
+
 test("an example without its response, and one with an unknown sample or path", async () => {
   assert.doesNotMatch(await markdown('<ApiExample coordinate="api:getForecast" response={false} />'), /Response/);
   await assert.rejects(markdown('<ApiExample coordinate="api:getForecast" samples={["cobol"]} />'), /has no "cobol" sample\. It has: /);

@@ -84,3 +84,31 @@ paths:
       responses:
         "200":
           description: OK
+  /subscriptions:
+    post:
+      operationId: createSubscription
+      summary: Create a subscription
+      tags: [Subscriptions]
+      x-codeSamples:
+        - lang: python
+          source: subscribe_daily()
+        - lang: python
+          example: weekly
+          source: subscribe_weekly()
+      requestBody:
+        content:
+          application/json:
+            examples:
+              daily:
+                value: { interval: day }
+              weekly:
+                summary: Every week
+                value: { interval: week }
+              monthly:
+                value: { interval: month }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              example: { id: 42, active: true }
