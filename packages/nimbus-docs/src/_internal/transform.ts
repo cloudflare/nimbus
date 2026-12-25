@@ -28,6 +28,7 @@ import {
   COORDINATE_COMPONENTS,
   isCoordinateComponent,
   stringList,
+  stringLiteral,
   type CoordinateComponent,
   type CoordinateTarget,
 } from "./api/coordinate-components.js";
@@ -516,8 +517,9 @@ function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
   if (names.includes(undefined) || new Set(names).size < names.length) {
     throw new Error(`nimbus-docs: <${node.name}> takes each prop once, written out, not spread.`);
   }
+  const prop = (name: string) => node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);
   const expression = (name: string) => {
-    const attribute = node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);
+    const attribute = prop(name);
     if (!attribute) return undefined;
     return attribute.value && typeof attribute.value === "object" ? attribute.value.value.trim() : "";
   };
@@ -541,13 +543,21 @@ function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
     }
     case "ApiFields":
       return { name: node.name, coordinates: [coordinate()], fields: list("fields") };
-    case "ApiExample":
+    case "ApiExample": {
+      // An OpenAPI key is exact, including any surrounding spaces.
+      const value = prop("example")?.value;
+      const example = typeof value === "string" ? value : value ? stringLiteral(value.value) : undefined;
+      if (names.includes("example") && !example) {
+        throw new Error('nimbus-docs: <ApiExample> takes example as a string, such as example="weekly".');
+      }
       return {
         name: node.name,
         coordinates: [coordinate()],
+        example,
         samples: list("samples"),
         response: expression("response") === "false" ? (false as const) : list("response"),
       };
+    }
   }
 }
 

@@ -128,6 +128,15 @@ test("a sample is named by its id, language or label, in any case", () => {
   assert.equal(named("cURL"), "curl");
 });
 
+test("a named request never falls back to the operation's default samples", () => {
+  const page = {
+    title: "Create a subscription",
+    samples: [{ id: "curl", source: "daily" }],
+    requestExamples: [{ id: "weekly", samples: [] }],
+  } as unknown as ApiOperationPage;
+  assert.throws(() => exampleSamples(page, undefined, "weekly"), /no code samples for request example "weekly"/);
+});
+
 test("a whole response keeps every field", () => {
   assert.deepEqual(JSON.parse(exampleResponse(operation(forecast), undefined)!.source), forecast);
 });

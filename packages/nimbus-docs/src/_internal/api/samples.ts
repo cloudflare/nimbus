@@ -210,6 +210,8 @@ export interface OperationSampleInput {
   /** The pre-resolved request example (see `resolveExampleValue`) — feeds the
    *  snippet body so an authored example and the rendered example never diverge. */
   body?: {
+    /** OpenAPI example key for a named request. Absent for the operation's usual samples. */
+    id?: string;
     mediaType: string;
     value: unknown;
     /** The media's schema: a multipart body reads its file fields from it. */
@@ -226,9 +228,9 @@ export interface OperationSampleInput {
 }
 
 /**
- * Per-language request snippets for one operation, in the `generate`
- * languages. A spec's own `x-codeSamples` win; `keepGenerated` languages they
- * don't already cover follow them.
+ * Code samples for one request. Only `x-codeSamples` with the same example
+ * key apply. The operation's default samples use entries without a key.
+ * Languages in `keepGenerated` that the authored samples don't cover follow them.
  * Best-effort: one pathological operation degrades to an empty list, never
  * aborts the build. The call site sits inside the fatal parse try/catch, so
  * this is the last line holding the contract.
@@ -239,7 +241,7 @@ export function buildOperationSamples(
 ): CodeSample[] {
   const generated = LANGS.filter((l) => input.generate?.includes(l.lang) ?? true);
   const fromTools = (langs: readonly HttpSampleTarget[]) => (tools ? generateSamples(tools, input, langs) : []);
-  const authored = fromSpecCodeSamples(input.xCodeSamples);
+  const authored = fromSpecCodeSamples(input.xCodeSamples, input.body?.id);
   if (authored.length === 0) return withIds(fromTools(generated));
   const keep = input.keepGenerated ?? [];
   if (keep.length === 0) return withIds(authored);
@@ -723,18 +725,20 @@ function applyAuth(
 }
 
 interface SpecCodeSample {
+  example?: string;
   lang?: string;
   label?: string;
   source?: string;
 }
 
-// Every valid entry, in spec order. Several may share a `lang` (a Python SDK
+// Entries for this request, in spec order. Several may share a `lang` (a Python SDK
 // call and a raw `requests` call); `withIds` keeps them apart.
-function fromSpecCodeSamples(raw: unknown): Omit<CodeSample, "id">[] {
+function fromSpecCodeSamples(raw: unknown, exampleId?: string): Omit<CodeSample, "id">[] {
   if (!Array.isArray(raw)) return [];
   const out: Omit<CodeSample, "id">[] = [];
   for (const entry of raw as SpecCodeSample[]) {
     if (!entry || typeof entry.source !== "string" || typeof entry.lang !== "string") continue;
+    if (entry.example !== exampleId) continue;
     const label = typeof entry.label === "string" ? entry.label : entry.lang;
     out.push({ lang: entry.lang, label, source: entry.source });
   }

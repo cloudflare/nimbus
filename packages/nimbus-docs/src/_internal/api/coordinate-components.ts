@@ -316,16 +316,28 @@ export function exampleResponse(operation: ApiOperationPage, pick: readonly stri
   return { status: response.status, lang, source: exampleSource(example, pickJson(example.value, pick) ?? {}) };
 }
 
-export function exampleSamples(operation: ApiOperationPage, names: readonly string[] | undefined): ApiCodeSampleView[] {
-  if (!names) return operation.samples;
+export function exampleSamples(operation: ApiOperationPage, names: readonly string[] | undefined, example?: string): ApiCodeSampleView[] {
+  let samples = operation.samples;
+  if (example !== undefined) {
+    const examples = operation.requestExamples ?? [];
+    const selected = examples.find((entry) => entry.id === example);
+    if (!selected) {
+      throw new Error(`nimbus-docs: ${operation.title} has no request example "${example}".${nearest(example, examples.map((entry) => entry.id))}`);
+    }
+    if (!selected.samples?.length) {
+      throw new Error(`nimbus-docs: ${operation.title} has no code samples for request example "${example}".`);
+    }
+    samples = selected.samples;
+  }
+  if (!names) return samples;
   return names.map((name) => {
     const key = name.toLowerCase();
     const sample =
-      operation.samples.find((candidate) => candidate.id === name) ??
-      operation.samples.find((candidate) => candidate.id.toLowerCase() === key) ??
-      operation.samples.find((candidate) => candidate.lang.toLowerCase() === key || candidate.label.toLowerCase() === key);
+      samples.find((candidate) => candidate.id === name) ??
+      samples.find((candidate) => candidate.id.toLowerCase() === key) ??
+      samples.find((candidate) => candidate.lang.toLowerCase() === key || candidate.label.toLowerCase() === key);
     if (!sample) {
-      throw new Error(`nimbus-docs: ${operation.title} has no "${name}" sample. It has: ${operation.samples.map((s) => s.id).join(", ")}.`);
+      throw new Error(`nimbus-docs: ${operation.title} has no "${name}" sample. It has: ${samples.map((s) => s.id).join(", ")}.`);
     }
     return sample;
   });
@@ -351,12 +363,12 @@ const operationLink = (operation: ApiOperationPage, base: string) =>
 
 export function apiExampleMarkdown(
   target: CoordinateTarget,
-  { samples, response: pick }: { samples?: readonly string[]; response?: readonly string[] | false },
+  { example, samples, response: pick }: { example?: string; samples?: readonly string[]; response?: readonly string[] | false },
   base: string,
 ): string {
   const operation = operationOf(target);
   const out = [operationLink(operation, base)];
-  for (const sample of exampleSamples(operation, samples)) out.push(`${lineStart(plainText(sample.label))}:`, fence(sampleLang(sample.lang), sample.source));
+  for (const sample of exampleSamples(operation, samples, example)) out.push(`${lineStart(plainText(sample.label))}:`, fence(sampleLang(sample.lang), sample.source));
   const response = exampleResponse(operation, pick);
   if (response) out.push(`Response ${inlineCode(response.status)}:`, fence(response.lang, response.source));
   return out.join("\n\n");
@@ -394,17 +406,25 @@ export function apiOperationsMarkdown(targets: readonly CoordinateTarget[], base
 }
 
 const STRING = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
+const STRING_LITERAL = new RegExp(`^(?:${STRING})$`);
 const STRING_LIST = new RegExp(String.raw`^\[\s*(?:(?:${STRING})\s*(?:,\s*(?:${STRING})\s*)*,?\s*)?\]$`);
 const ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]{1,6})\}|(.))/g;
 const ESCAPED: Record<string, string> = { b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", 0: "\0" };
 
+function decodeString(literal: string): string {
+  return literal.slice(1, -1).replace(ESCAPE, (_escape, hex?: string, unit?: string, point?: string, char = "") => {
+    const code = hex ?? unit ?? point;
+    return code ? String.fromCodePoint(Number.parseInt(code, 16)) : (ESCAPED[char] ?? char);
+  });
+}
+
+export function stringLiteral(source: string): string | undefined {
+  const trimmed = source.trim();
+  return STRING_LITERAL.test(trimmed) ? decodeString(trimmed) : undefined;
+}
+
 export function stringList(source: string): string[] | undefined {
   const trimmed = source.trim();
   if (!STRING_LIST.test(trimmed)) return undefined;
-  return [...trimmed.matchAll(new RegExp(STRING, "g"))].map(([literal]) =>
-    literal.slice(1, -1).replace(ESCAPE, (_escape, hex?: string, unit?: string, point?: string, char = "") => {
-      const code = hex ?? unit ?? point;
-      return code ? String.fromCodePoint(Number.parseInt(code, 16)) : (ESCAPED[char] ?? char);
-    }),
-  );
+  return [...trimmed.matchAll(new RegExp(STRING, "g"))].map(([literal]) => decodeString(literal));
 }

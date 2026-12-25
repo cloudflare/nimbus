@@ -197,6 +197,7 @@ export const collections = { api: defineCollection(apiCollection()) };`,
 test("the components render another site's operations, linking to that site", async () => {
   const { dist, build } = await guide({
     example: '<ApiExample coordinate="api:getForecast" response={["location.name"]} />',
+    named: '<ApiExample coordinate="api:createSubscription" example="monthly" samples={["curl"]} response={false} />',
     fields: '<ApiFields coordinate="api:getForecast.query" />',
     older: '<ApiFields coordinate="api@v1:getForecast.query" />',
     operations: '<ApiOperations coordinates={["api:getForecast", "api:zones.list", "api:ping"]} />',
@@ -208,6 +209,10 @@ test("the components render another site's operations, linking to that site", as
   assert.match(text(example), /200 response/);
   assert.match(text(example), /"location"/);
   assert.doesNotMatch(text(example), /"days"/);
+
+  const named = text(await page("named"));
+  assert.match(named, /"month"/);
+  assert.doesNotMatch(named, /subscribe_daily|201 response/);
 
   const fields = await page("fields");
   const rows = [...fields.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) => text(row[1]!).trim());

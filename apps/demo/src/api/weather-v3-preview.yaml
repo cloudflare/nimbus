@@ -2498,6 +2498,20 @@ paths:
                     - severe
                     - extreme
                   example: moderate
+            examples:
+              issued:
+                value:
+                  url: https://example.com/hooks/weather
+                  events:
+                    - alert.issued
+                  zones:
+                    - zone_no_03
+                  min_severity: moderate
+              cancelled:
+                value:
+                  url: https://example.com/hooks/weather
+                  events:
+                    - alert.cancelled
       responses:
         "201":
           description: Created

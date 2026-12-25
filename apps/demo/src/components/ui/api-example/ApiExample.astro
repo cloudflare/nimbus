@@ -5,8 +5,9 @@
  * Markdown spells it out whole.
  *
  *   <ApiExample coordinate="api:getDailyForecast" response={["location.name", "days.date"]} />
- *   <ApiExample coordinate="api:createSubscription" samples={["curl"]} response={false} />
+ *   <ApiExample coordinate="api:createSubscription" example="cancelled" samples={["curl"]} response={false} />
  *
+ * `example` selects a named request body by its OpenAPI key.
  * `samples` shows only the named languages, in that order; without it every
  * language shows, under tabs that share the reader's language with the API
  * reference. `response` keeps only the named paths; `response={false}` shows
@@ -24,6 +25,7 @@ import {
 
 interface Props {
   coordinate: string;
+  example?: string;
   samples?: string[];
   response?: string[] | false;
 }
@@ -32,7 +34,7 @@ const PEEK_LINES = 10;
 const PEEK_OVER = 20;
 
 const operation = operationOf(await getApiCoordinate(Astro, Astro.props.coordinate));
-const samples = exampleSamples(operation, Astro.props.samples);
+const samples = exampleSamples(operation, Astro.props.samples, Astro.props.example);
 const response = exampleResponse(operation, Astro.props.response);
 const responseHtml = response && (await highlightedResponse(response));
 const lines = response ? response.source.split("\n").length : 0;

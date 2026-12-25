@@ -166,7 +166,7 @@ export interface OperationFacts {
   example?: DerivedExample;
   /** Authored named examples for the primary request media type. */
   requestExamples?: NamedRequestExample[];
-  /** Per-language; `x-codeSamples` from the spec always win. */
+  /** Default request samples. The spec's `x-codeSamples` without `example` win. */
   samples: CodeSample[];
   /**
    * The effective server base URL (first declared server), so the header can
@@ -384,10 +384,12 @@ export interface NamedRequestExample extends DerivedExample {
   id: string;
   label: string;
   description?: string;
+  /** Code samples for this request body. Absent for webhooks. */
+  samples?: CodeSample[];
 }
 
 export interface CodeSample {
-  /** Unique within the operation: the language for its first sample, then
+  /** Unique within this list of samples: the language for its first sample, then
    *  `<lang>-2`, `<lang>-3`, … for further samples in the same language. */
   id: string;
   /** `curl`, `typescript`, `python`, …: the syntax, not the sample's identity. */

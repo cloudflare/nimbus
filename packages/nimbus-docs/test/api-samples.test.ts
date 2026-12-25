@@ -132,7 +132,7 @@ describe("derived example + code samples", () => {
     assert.deepEqual(page.samples, [{ id: "go", lang: "go", label: "Go", source: "client.Ping(ctx)" }]);
   });
 
-  test("every x-codeSamples entry is kept, with an id unique within the operation", async () => {
+  test("every x-codeSamples entry for the same request is kept, each with a unique id", async () => {
     // Two samples may share a syntax (an SDK call and a raw request). The rail
     // keys options and panels by id; the first in each language keeps the
     // language as its id, so saved and linked language choices still match.
@@ -506,7 +506,12 @@ describe("derived response examples", () => {
       },
     };
     const page = await operationPage(spec, "changeThing");
-    assert.deepEqual(page.requestExamples, [
+    const examples = page.requestExamples ?? [];
+    for (const { id, samples } of examples) {
+      const curl = samples?.find((s) => s.lang === "curl");
+      assert.ok(curl?.source.includes(JSON.stringify(id)));
+    }
+    assert.deepEqual(examples.map(({ samples: _samples, ...example }) => example), [
       {
         id: "pause",
         label: "Pause",
