@@ -45,15 +45,28 @@ They're yours to restyle, like every component in `src/components/ui/`.
 
 A response over 20 lines shows its first 10, and the reader can open the rest. The page's Markdown always has the whole response.
 
-Two props narrow it:
+You can choose the request, languages and response fields.
 
 | Prop | Shows |
 | --- | --- |
+| `example="cancelled"` | Code samples for the named request. Without it, the operation's usual samples. |
 | `samples={["curl"]}` | Only the languages named, in that order. Without it, every language, and the reader's choice carries across the site. |
 | `response={["days.date", "days.temperature_max"]}` | Only those fields of the example response. |
 | `response={false}` | No response. |
 
 A sample name matches a sample's id, language or label.
+
+### Choose a named request
+
+In the weather demo, `createSubscription` shows how to subscribe to new alerts by default. To show how to subscribe to cancellations, pick the `cancelled` example.
+
+```mdx
+<ApiExample coordinate="api:createSubscription" example="cancelled" response={false} />
+```
+
+Use the exact key under `examples` on the request body's primary media type. Nimbus [generates the samples](/api-reference/openapi/code-samples/) from that example's `value` and uses only [authored samples](/api-reference/openapi/code-samples/#samples-for-a-named-request) with the same key. The response stays the same unless you narrow it or hide it with `response`.
+
+If you installed `api-example` before it had this prop, update your copy of `ApiExample.astro`. In a customized copy, add `example?: string` to `Props` and pass `Astro.props.example` as the third argument to `exampleSamples`.
 
 ## Show fields
 
@@ -118,7 +131,7 @@ A component reads the spec as it is at build time, so a changed type, descriptio
 
 ## Mistakes fail the build
 
-An unknown coordinate, field, response path or sample name fails the build. Most errors suggest the nearest name, or list what exists.
+An unknown coordinate, field, request example, response path or sample name fails the build. So does a named request with no code samples. Most errors suggest the nearest name, or list what exists.
 
 On a page rendered on request, two cases are checked when the page is requested instead:
 
