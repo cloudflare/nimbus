@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -73,6 +74,63 @@ function withPath(t: TestContext, value: string): void {
     else process.env.PATH = original;
   });
 }
+
+test("Pagefind invokes the bare command name so cross-spawn resolves PATHEXT on Windows", async (t) => {
+  const root = await site(t);
+  let invokedBin: string | undefined;
+
+  await runPagefind(root, [], {
+    root,
+    execute: async (bin) => {
+      invokedBin = bin;
+      return { error: null, stdout: "", stderr: "" };
+    },
+  });
+
+  assert.equal(invokedBin, "pagefind");
+});
+
+test(
+  "Pagefind resolves a .exe binary without a .cmd shim on Windows",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const comspec = process.env.ComSpec ?? process.env.COMSPEC;
+    if (!comspec || !fs.existsSync(comspec)) {
+      t.skip("ComSpec executable is unavailable");
+      return;
+    }
+    const workspace = await site(t);
+    const project = path.join(workspace, "apps", "docs");
+    const siteDir = path.join(project, "dist");
+    const binDir = path.join(workspace, "node_modules", ".bin");
+    await mkdir(siteDir, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    // Bun on Windows installs `pagefind.exe` without a `.cmd` shim. Copy a
+    // real Windows executable (`cmd.exe`, which exits 0 immediately when stdin
+    // is ignored) so cross-spawn resolves it via PATHEXT.
+    await copyFile(comspec, path.join(binDir, "pagefind.exe"));
+    withPath(t, path.dirname(process.execPath));
+
+    const warnings: string[] = [];
+    const originalWarn = console.warn;
+    const originalStdoutWrite = process.stdout.write;
+    let stdout = "";
+    console.warn = (message?: unknown) => warnings.push(String(message));
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      stdout += String(chunk);
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      await runPagefind(siteDir, [], { root: project });
+    } finally {
+      console.warn = originalWarn;
+      process.stdout.write = originalStdoutWrite;
+    }
+
+    assert.deepEqual(warnings, []);
+    assert.ok(stdout.length > 0, "expected pagefind.exe to launch and run");
+  },
+);
 
 test("Pagefind launches the command on PATH with the site path intact", async (t) => {
   const root = await site(t);
