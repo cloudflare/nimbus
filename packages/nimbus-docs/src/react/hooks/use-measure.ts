@@ -122,7 +122,7 @@ export function useMeasure<T extends HTMLElement | SVGElement, R = DOMRectReadOn
   // Re-sample when caller-supplied deps change.
   useLayoutEffect(() => {
     sampleRef.current();
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  }, deps); // oxlint-disable-line react/exhaustive-deps
 
   return { rect, selected };
 }

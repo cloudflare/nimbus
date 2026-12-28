@@ -605,7 +605,7 @@ export interface ApiSpec {
  * }
  * ```
  */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- empty until a site augments it
+// oxlint-disable-next-line typescript/no-empty-object-type -- empty until a site augments it
 export interface ApiExtensions {}
 
 /** A JSON value, as an `x-*` extension holds. */

@@ -8,8 +8,8 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm --filter ./packages/nimbus-docs build && pnpm -r typecheck",
-    "lint": "eslint",
-    "lint:fix": "eslint --fix",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
     "dev": "pnpm --filter nimbus-starter-source dev",
     "build:templates": "node packages/create-nimbus-docs/scripts/copy-template.mjs",
     "api-reference:check": "node scripts/api-reference-check.mjs",
@@ -35,14 +35,13 @@
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^2.31.0",
-    "@eslint/js": "^10.0.1",
+    "@cloudflare/oxlint-config": "0.4.0",
     "@playwright/test": "1.65.0",
     "cross-spawn": "7.1.2",
-    "eslint": "^10.14.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
+    "oxlint": "^1.99.0",
     "pkg-pr-new": "^0.0.93",
     "semver": "7.8.6",
-    "typescript-eslint": "^8.72.2",
+    "tsrs": "^7.1.0",
     "yaml": "2.9.1"
   }
 }
