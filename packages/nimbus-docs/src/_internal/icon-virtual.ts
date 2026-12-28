@@ -209,7 +209,7 @@ async function loadLocalCollection(
 }
 
 async function convertToCurrentColor(svg: Parameters<typeof parseColors>[0]) {
-  await parseColors(svg, {
+  parseColors(svg, {
     defaultColor: "currentColor",
     callback: (_, colorStr, color) => {
       return color === null || isEmptyColor(color) || isWhite(color)
@@ -221,7 +221,7 @@ async function convertToCurrentColor(svg: Parameters<typeof parseColors>[0]) {
 
 async function isMonochrome(svg: Parameters<typeof parseColors>[0]) {
   let monochrome = true;
-  await parseColors(svg, {
+  parseColors(svg, {
     defaultColor: "currentColor",
     callback: (_, colorStr, color) => {
       if (!monochrome) return colorStr;

@@ -67,7 +67,7 @@ export function useMeasure<T extends HTMLElement | SVGElement, R = DOMRectReadOn
     // observed container's box — the ResizeObserver never fires. Re-sample
     // once font metrics settle.
     let cancelled = false;
-    el.ownerDocument.fonts?.ready.then(() => {
+    void el.ownerDocument.fonts?.ready.then(() => {
       if (!cancelled) sampleRef.current();
     });
 

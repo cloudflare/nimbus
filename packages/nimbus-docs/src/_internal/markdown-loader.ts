@@ -6,6 +6,7 @@ import type { Loader, LoaderContext } from "astro/loaders";
 import { collectionUrlsKey, getMountContext } from "./collection-mount.js";
 import { runInPageLoadScope } from "./page-load-scope.js";
 import {
+  type PreparedHeadingsRenderer,
   type PreparedMarkdownCollision,
   type PreparedMarkdownFiles,
   abortPreparedMarkdownLoad,
@@ -18,7 +19,6 @@ import {
   runPreparedMarkdownTransaction,
   setPreparedHeadingsRenderer,
 } from "./prepared-markdown-registry.js";
-import type { PreparedHeadingsRenderer } from "./prepared-markdown-registry.js";
 import { renderPreparedMarkdown } from "./markdown-processor-decorator.js";
 import { transparentProxy } from "./transparent-proxy.js";
 

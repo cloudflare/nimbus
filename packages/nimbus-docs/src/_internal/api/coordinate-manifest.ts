@@ -6,7 +6,7 @@
 
 import type { ApiReference, CoordinateDocument, CoordinatesManifest } from "../../types.js";
 import { isSafeCitationPath } from "./citations.js";
-import { CoordinateIndex, coordinateDocumentHash, validateCoordinateDocument } from "./coordinate-document.js";
+import { type CoordinateIndex, coordinateDocumentHash, validateCoordinateDocument } from "./coordinate-document.js";
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

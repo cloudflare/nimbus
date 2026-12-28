@@ -853,7 +853,7 @@ function spawnInstall(bin: string, args: string[], cwd: string): Promise<void> {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
-main().catch((err) => {
+main().catch((err: unknown) => {
   p.log.error(`${(err as Error).message}`);
   process.exit(1);
 });

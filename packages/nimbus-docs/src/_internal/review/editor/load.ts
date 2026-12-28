@@ -177,8 +177,8 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     let holder: Element | null = members[0]!.parentElement;
     while (holder && holder !== element && !members.every((member) => holder!.contains(member))) holder = holder.parentElement;
     if (!holder) return undefined;
-    const direct = [...holder.children];
-    const covered = members.every((member) => direct.includes(outerShell(member)));
+    const direct = new Set(holder.children);
+    const covered = members.every((member) => direct.has(outerShell(member)));
     return covered ? holder : undefined;
   };
 
