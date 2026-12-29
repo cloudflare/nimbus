@@ -23,6 +23,7 @@ import {
   loadVersionAlternates,
 } from "./_internal/runtime-config.js";
 import { notAPageCollectionMessage } from "./_internal/page-collection-error.js";
+import { proseRenderError } from "./_internal/prose-render-error.js";
 import { loadCollectionOrWarn } from "./_internal/load-collection.js";
 import { runtimeWarn } from "./_internal/runtime-warn.js";
 import { parseContentSourcePath } from "./_internal/source-paths.js";
@@ -1386,10 +1387,7 @@ async function resolveAstroProsePage(
         try {
           rendered = await render(entry);
         } catch (error) {
-          throw new Error(
-            `nimbus-docs: failed to render prose entry "${entry.collection}:${entry.id}".`,
-            { cause: error },
-          );
+          throw proseRenderError(entry, error);
         }
         const { Content, headings } = rendered;
         const { getPreparedHeadings } =
