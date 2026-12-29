@@ -388,6 +388,7 @@ test("fixPaths writes atomically and rewrites the file on disk", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `${VALID_FRONTMATTER}\n## Title:\n\n* one\n`);
     const before = fs.readFileSync(file, "utf8");
+    if (process.platform !== "win32") fs.chmodSync(file, 0o600);
 
     const result = fixPaths([file], root, {
       rules: {
@@ -403,6 +404,8 @@ test("fixPaths writes atomically and rewrites the file on disk", () => {
     assert.ok(after.includes("## Title\n"), "trailing colon removed");
     assert.ok(after.includes("- one"), "bullet normalized");
 
+    if (process.platform !== "win32") assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+
     // No stray tmp file lingering after a successful write.
     const stray = fs
       .readdirSync(path.dirname(file))
@@ -411,6 +414,41 @@ test("fixPaths writes atomically and rewrites the file on disk", () => {
   } finally {
     cleanup();
   }
+});
+
+test("fixPaths keeps a concurrent save and reports only the fixes it wrote", (t) => {
+  const { root, cleanup } = withTmpProject();
+  t.after(cleanup);
+  const page = path.join(root, "page.mdx");
+  const next = path.join(root, "next.mdx");
+  const original = `${VALID_FRONTMATTER}\n## Title:\n`;
+  const saved = `${VALID_FRONTMATTER}\nNew paragraph.\n\n## Updated!\n`;
+  fs.writeFileSync(page, original);
+  fs.writeFileSync(next, original);
+  const stderr = t.mock.method(process.stderr, "write", () => true);
+
+  let edited = false;
+  const result = fixPaths([page, next], root, {
+    only: "nimbus/heading-punctuation",
+    collectionOf(file) {
+      // Save once after the first read, without relying on timing.
+      if (file === page && !edited) {
+        edited = true;
+        fs.writeFileSync(page, saved);
+      }
+      return "docs";
+    },
+  });
+
+  assert.equal(fs.readFileSync(page, "utf8"), saved);
+  assert.equal(fs.readFileSync(next, "utf8"), original.replace("Title:", "Title"));
+  assert.equal(result.fixed, 1);
+  assert.equal(result.filesChanged, 1);
+  assert.deepEqual(codes(result.diagnostics), ["nimbus/heading-punctuation"]);
+  assert.equal(result.diagnostics[0]?.file, "page.mdx");
+  assert.equal(result.diagnostics[0]?.line, lineOf(saved, "## Updated!"));
+  assert.match(String(stderr.mock.calls[0]?.arguments[0]), /skipped page.mdx/);
+  assert.deepEqual(fs.readdirSync(root).sort(), ["next.mdx", "page.mdx"]);
 });
 
 test("fixPaths skips a missing file and continues fixing the rest", () => {
