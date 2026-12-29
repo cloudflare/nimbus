@@ -105,3 +105,32 @@ test("check --fix without a terminal names the skipped prompt even when only a w
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("lint and check finish writing large JSON reports to a pipe before exiting", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-json-pipe-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "src/content/docs"), { recursive: true });
+  const count = 1200;
+  fs.writeFileSync(
+    path.join(dir, "src/content/docs/page.mdx"),
+    "---\ntitle: Page\n---\n" + "* item\n".repeat(count),
+  );
+  fs.mkdirSync(path.join(dir, ".nimbus"));
+  fs.writeFileSync(
+    path.join(dir, ".nimbus/lint.json"),
+    JSON.stringify({ version: 1, rules: { "nimbus/list-marker-style": "error" } }),
+  );
+
+  for (const args of [
+    ["lint", "--format", "json"],
+    ["check", "--lint", "--json"],
+  ]) {
+    const res = spawnSync(process.execPath, ["--import", TSX, CLI, ...args], {
+      cwd: dir,
+      encoding: "utf8",
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    assert.equal(res.status, 1, res.stderr);
+    assert.equal(JSON.parse(res.stdout).summary.errors, count);
+  }
+});

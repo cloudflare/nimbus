@@ -235,8 +235,8 @@ export async function lintCommand(flags: LintCliFlags): Promise<void> {
   // Only `error`-severity findings fail the command. Warnings are advisory.
   // SIGINT during --fix exits 130 (standard interrupted exit code) so CI
   // can distinguish a clean run from a partial one.
-  if (interrupted) process.exit(130);
-  process.exit(summary.errors > 0 ? 1 : 0);
+  // Let stdout finish writing the report when it is piped to another process.
+  process.exitCode = interrupted ? 130 : summary.errors > 0 ? 1 : 0;
 }
 
 /**

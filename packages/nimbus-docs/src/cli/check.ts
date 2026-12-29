@@ -109,8 +109,8 @@ export async function checkCommand(flags: CheckCliFlags): Promise<void> {
     );
   }
 
-  if (interrupted) process.exit(130);
-  process.exit(exitCodeFor(result.summary));
+  // Let stdout finish writing the report when it is piped to another process.
+  process.exitCode = interrupted ? 130 : exitCodeFor(result.summary);
 }
 
 export function resolveScopes(flags: CheckCliFlags): CheckScopes {
