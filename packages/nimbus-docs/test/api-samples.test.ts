@@ -331,7 +331,17 @@ describe("resilience — best-effort, never fatal", () => {
         [
           "typescript",
           "const url = '<base-url>/x';\nconst options = {method: 'GET', headers: {cookie: 'session=<session>'}};\n\n" +
-            "fetch(url, options)\n  .then(res => res.json())\n  .then(json => console.log(json))\n  .catch(err => console.error(err));",
+            [
+              "fetch(url, options)",
+              "  .then(async res => {",
+              "    const text = await res.text();",
+              "    if (!text) return res.status;",
+              "    const type = res.headers.get('content-type')?.replace(/;.*/, '').trim() ?? '';",
+              "    return /^(application|text)\\/(x-)?json$|\\+json$/i.test(type) ? JSON.parse(text) : text;",
+              "  })",
+              "  .then(data => console.log(data))",
+              "  .catch(err => console.error(err));",
+            ].join("\n"),
         ],
         [
           "python",

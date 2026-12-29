@@ -235,7 +235,9 @@ function shellQuote(text: string): string {
 }
 
 export function renderCurl(request: SampleRequest): string | undefined {
-  const lines: string[] = [`curl --request ${request.method}`, `--url ${shellArg(sampleUrl(request))}`];
+  // --request HEAD changes only the verb, so cURL still waits for a response body.
+  const method = request.method === "HEAD" && !request.body ? "--head" : `--request ${request.method}`;
+  const lines: string[] = [`curl ${method}`, `--url ${shellArg(sampleUrl(request))}`];
   const headers = headerMap(request.headers);
   const body = request.body;
   if ([...headers.keys()].some((name) => name.toLowerCase() === "accept-encoding")) lines.push("--compressed");
@@ -438,7 +440,17 @@ export function renderFetch(request: SampleRequest): string | undefined {
   if (bodyNode) entries.push(["body", bodyNode]);
   lines.push(`const url = '${inLiteral(sampleUrl(request), "node", (t) => escapeForTarget("node", t))}';`);
   lines.push(`const options = ${renderJsNode({ kind: "object", entries }, "", "const options = ".length, 1)};`, "");
-  lines.push("fetch(url, options)", "  .then(res => res.json())", "  .then(json => console.log(json))", "  .catch(err => console.error(err));");
+  lines.push(
+    "fetch(url, options)",
+    "  .then(async res => {",
+    "    const text = await res.text();",
+    "    if (!text) return res.status;",
+    "    const type = res.headers.get('content-type')?.replace(/;.*/, '').trim() ?? '';",
+    "    return /^(application|text)\\/(x-)?json$|\\+json$/i.test(type) ? JSON.parse(text) : text;",
+    "  })",
+    "  .then(data => console.log(data))",
+    "  .catch(err => console.error(err));",
+  );
   return lines.join("\n");
 }
 

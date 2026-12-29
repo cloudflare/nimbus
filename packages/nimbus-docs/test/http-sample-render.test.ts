@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
+import { sampleClientUnavailable, startSampleCapture } from "./_api-sample-wire.js";
 import { placeholder, text, type SampleRequest } from "../src/_internal/api/http-sample.js";
 import { HTTP_SAMPLE_TARGETS, renderCurl, renderFetch, renderPython, sampleUrl } from "../src/_internal/api/http-sample-render.js";
 
@@ -34,6 +35,33 @@ describe("HTTP sample renderers, without an API front-end", () => {
     );
   });
 
+  test(
+    "cURL accepts a HEAD response with a nonzero Content-Length",
+    { skip: sampleClientUnavailable.curl },
+    async (t) => {
+      const capture = await startSampleCapture();
+      t.after(() => capture.close());
+      const source = renderCurl({ ...get, method: "HEAD", url: [text(capture.origin)] })!;
+      await capture.run({ lang: "curl", source }, { methods: ["HEAD"] });
+    },
+  );
+
+  test("TypeScript prints the status for empty responses and parses only JSON bodies", async () => {
+    const run = (response: Response) =>
+      new Promise<unknown>((resolve, reject) => {
+        const sample = new Function("fetch", "console", renderFetch(get)!);
+        sample(async () => response, { log: resolve, error: reject });
+      });
+    assert.equal(await run(new Response(null, { status: 204 })), 204);
+    assert.equal(await run(new Response("", { headers: { "Content-Type": "application/json" } })), 200);
+    assert.equal(await run(new Response("ENGM")), "ENGM");
+    assert.equal(await run(new Response("false")), "false");
+    assert.deepEqual(await run(Response.json({ ok: true })), { ok: true });
+    const headers = { "Content-Type": "application/problem+json; charset=utf-8" };
+    assert.deepEqual(await run(new Response('{"status":400}', { headers, status: 400 })), { status: 400 });
+    await assert.rejects(run(new Response("invalid", { headers })), SyntaxError);
+  });
+
   test("TypeScript (fetch)", () => {
     assert.equal(
       renderFetch(get),
@@ -42,8 +70,13 @@ describe("HTTP sample renderers, without an API front-end", () => {
         "const options = {method: 'GET', headers: {'X-API-Key': '<X-API-Key>'}};",
         "",
         "fetch(url, options)",
-        "  .then(res => res.json())",
-        "  .then(json => console.log(json))",
+        "  .then(async res => {",
+        "    const text = await res.text();",
+        "    if (!text) return res.status;",
+        "    const type = res.headers.get('content-type')?.replace(/;.*/, '').trim() ?? '';",
+        "    return /^(application|text)\\/(x-)?json$|\\+json$/i.test(type) ? JSON.parse(text) : text;",
+        "  })",
+        "  .then(data => console.log(data))",
         "  .catch(err => console.error(err));",
       ].join("\n"),
     );
