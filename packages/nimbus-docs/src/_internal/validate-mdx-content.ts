@@ -184,7 +184,7 @@ function scanFile(
 }
 
 function stripFrontmatter(source: string): { body: string; bodyOffset: number } {
-  const match = source.match(/^---\n[\s\S]*?\n---\n?/);
+  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
   if (!match) return { body: source, bodyOffset: 0 };
   return { body: source.slice(match[0].length), bodyOffset: match[0].length };
 }
