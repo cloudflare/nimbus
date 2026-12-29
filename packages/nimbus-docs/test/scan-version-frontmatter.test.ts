@@ -63,3 +63,36 @@ test("a previousSlug written as an index file path names the section's entry id"
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("version scans respect YAML comments on drafts and renamed pages", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-scan-versions-"));
+  try {
+    const docs = path.join(root, "src/content/docs");
+    fs.mkdirSync(docs, { recursive: true });
+    const write = (name: string, fields: string) =>
+      fs.writeFileSync(path.join(docs, name), `---\ntitle: Page\n${fields}\n---\n`);
+
+    write("draft.md", "draft: true # not published");
+    write("configuration.mdx", "previousSlug: config # was /config in v1");
+    write("guide.md", 'previousSlug: ["old,guide", setup/index] # earlier names');
+    write("start.md", "previousSlug:\n  - install # v2\n  - setup # v1");
+
+    const entries = await scanVersionFrontmatter({
+      projectRoot: root,
+      versions: {
+        current: "v3",
+        others: ["v2", "v1"],
+        all: ["v3", "v2", "v1"],
+        deprecated: [],
+        hidden: [],
+      },
+    });
+    assert.deepEqual(Object.fromEntries(entries.map((e) => [e.id, e.previousSlug])), {
+      configuration: "config",
+      guide: ["old,guide", "setup"],
+      start: ["install", "setup"],
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

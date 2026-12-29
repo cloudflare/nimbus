@@ -1,11 +1,11 @@
 /**
  * Walk every version-collection directory and extract the frontmatter
- * fields the alternates table needs (`previousSlug`, `draft`).
+ * fields the alternates table needs (`slug`, `previousSlug`, `draft`).
  *
  * Runs at `astro:config:setup` — before Astro's content layer is
  * initialized, so we can't use `getCollection()`. Walks the filesystem
  * directly, slices the YAML frontmatter from each MDX/MD file, and
- * pulls the two fields we care about. Same "never execute user code"
+ * pulls the fields we care about. Same "never execute user code"
  * posture as `parse-content-collections.ts` and `parse-components-registry.ts`.
  *
  * Returns one `VersionEntryInput` per visible entry across the
@@ -60,11 +60,11 @@ export async function scanVersionFrontmatter(
       }
       const front = extractFrontmatter(source);
       if (front === null) continue;
-      if (parseBoolField(front, "draft") === true) continue;
+      const { draft, slug, previousSlug } = parseVersionFields(front);
+      if (draft) continue;
 
-      const previousSlug = withoutIndexSuffix(parsePreviousSlugField(front));
       // Astro's glob loader uses a frontmatter `slug` as the entry ID.
-      const id = parseSlugField(front) ?? idFromPath(dir, file);
+      const id = slug ?? idFromPath(dir, file);
       out.push({ collection, id, previousSlug });
     }
   }
@@ -110,134 +110,45 @@ function extractFrontmatter(source: string): string | null {
 }
 
 /**
- * Find a top-level boolean field in YAML frontmatter. Returns the
- * boolean value or `undefined` if the field is absent / malformed.
- *
- * Handles only the shape Nimbus uses: `<field>: true` / `<field>: false`
- * on a single line, no indentation, no quotes.
- */
-function parseBoolField(yaml: string, field: string): boolean | undefined {
-  const re = new RegExp(`^${escapeRe(field)}\\s*:\\s*(true|false)\\s*$`, "m");
-  const m = yaml.match(re);
-  if (!m) return undefined;
-  return m[1] === "true";
-}
-
-/**
  * A file's frontmatter `slug`, which Astro's glob loader uses as the entry
  * ID in place of the path.
  */
 export function frontmatterSlug(source: string): string | undefined {
   const front = extractFrontmatter(source);
-  return front === null ? undefined : parseSlugField(front);
+  return front === null ? undefined : parseVersionFields(front).slug;
 }
 
-/** The top-level `slug` field, read as YAML like Astro does (comments, quotes). */
-function parseSlugField(yaml: string): string | undefined {
-  if (!/^slug\s*:/m.test(yaml)) return undefined;
+function parseVersionFields(front: string): {
+  slug?: string;
+  draft?: boolean;
+  previousSlug?: string | string[];
+} {
+  // Most pages don't override any of these fields. Only parse candidates.
+  if (!/\b(?:slug|draft|previousSlug)\b/.test(front)) return {};
+  let fields: Record<string, unknown>;
   try {
-    const slug = (parseYaml(yaml) as { slug?: unknown } | null)?.slug;
-    return typeof slug === "string" && slug.length > 0 ? slug : undefined;
+    fields = parseYaml(front) ?? {};
   } catch {
-    return undefined;
+    // Leave malformed frontmatter diagnostics to Astro's content layer.
+    return {};
   }
+
+  const { slug, draft, previousSlug } = fields;
+  return {
+    slug: typeof slug === "string" && slug.length > 0 ? slug : undefined,
+    draft: draft === true,
+    previousSlug: withoutIndexSuffix(previousSlug),
+  };
 }
 
-/**
- * Find the top-level `previousSlug` field in YAML frontmatter. Accepts:
- *   - scalar: `previousSlug: foo`
- *   - inline array: `previousSlug: [foo, "bar", 'baz']`
- *   - multiline block array:
- *       ```yaml
- *       previousSlug:
- *         - foo
- *         - bar
- *       ```
- *
- * Returns:
- *   - `string` for a scalar
- *   - `string[]` for either array form
- *   - `undefined` if absent
- *
- * All three forms are accepted: scalar, inline array, and the multiline
- * block list (canonical YAML list syntax). The schema validates the
- * post-parse shape; the scanner has to match it.
- */
-function parsePreviousSlugField(yaml: string): string | string[] | undefined {
-  // First locate the `previousSlug:` line. If the right-hand side is
-  // empty (just whitespace), it's the lead-in to a block list — parse
-  // the indented `- value` lines that follow.
-  const blockHeader = yaml.match(/^previousSlug\s*:\s*$/m);
-  if (blockHeader && blockHeader.index !== undefined) {
-    const after = yaml.slice(blockHeader.index + blockHeader[0].length + 1);
-    return parseBlockList(after);
-  }
-
-  // Inline array form: previousSlug: [foo, "bar", 'baz']
-  const arr = yaml.match(/^previousSlug\s*:\s*\[([^\]]*)\]\s*$/m);
-  if (arr) {
-    const inner = arr[1]!;
-    return inner
-      .split(",")
-      .map((s) => unquote(s.trim()))
-      .filter((s) => s.length > 0);
-  }
-
-  // Scalar form: previousSlug: foo  OR  previousSlug: "foo"
-  const scalar = yaml.match(/^previousSlug\s*:\s*(?!\[)(.+?)\s*$/m);
-  if (scalar) {
-    const raw = scalar[1]!.trim();
-    if (raw.length === 0) return undefined;
-    return unquote(raw);
-  }
-
-  return undefined;
-}
-
-/**
- * Parse a YAML block list (one `- value` per line, leading indent).
- * Stops at the first non-list, non-blank line (i.e. the next sibling
- * frontmatter field at the same indentation as the list header).
- *
- *   previousSlug:
- *     - foo
- *     - "bar"
- *     - 'baz'
- *   title: Whatever            ← stops here
- */
-function parseBlockList(source: string): string[] {
-  const lines = source.split("\n");
-  const out: string[] = [];
-  for (const line of lines) {
-    if (line.trim().length === 0) continue;
-    const m = line.match(/^\s+-\s+(.+?)\s*$/);
-    if (!m) break;
-    const value = unquote(m[1]!.trim());
-    if (value.length > 0) out.push(value);
-  }
-  return out;
-}
-
-function unquote(s: string): string {
-  if (
-    (s.startsWith('"') && s.endsWith('"')) ||
-    (s.startsWith("'") && s.endsWith("'"))
-  ) {
-    return s.slice(1, -1);
-  }
-  return s;
-}
-
-// Entry IDs never end in `/index` (Astro drops it), so a `previousSlug`
-// written as the old file path, `guides/index`, names the ID `guides`.
-function withoutIndexSuffix<T extends string | string[] | undefined>(value: T): T {
+// Astro drops a nested `/index`, so `guides/index` names the entry `guides`.
+function withoutIndexSuffix(value: unknown): string | string[] | undefined {
   const strip = (slug: string) => slug.replace(/\/index$/, "");
-  if (value === undefined) return value;
-  return (Array.isArray(value) ? value.map(strip) : strip(value)) as T;
-}
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (typeof value === "string") return strip(value);
+  if (Array.isArray(value) && value.every((slug) => typeof slug === "string")) {
+    return value.map(strip);
+  }
+  return undefined;
 }
 
 /**
