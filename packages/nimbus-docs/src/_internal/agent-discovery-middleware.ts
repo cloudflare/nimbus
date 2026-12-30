@@ -224,7 +224,7 @@ export const onRequest: MiddlewareHandler = async (context, next) => {
   const response = await next();
   if (options.output === "server" && isMissingPage(response)) {
     // Both forms vary on Accept, so a cache never serves one for the other.
-    return prefersMarkdown(context.request.headers.get("Accept"))
+    return live && prefersMarkdown(context.request.headers.get("Accept"))
       ? notFoundMarkdown(context, response)
       : withHeaders(response, varyOnAccept);
   }

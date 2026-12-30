@@ -33,6 +33,7 @@ export interface OpenApiSecurityScheme {
   bearerFormat?: string;
   flows?: Record<string, { scopes?: Record<string, string> }>;
   openIdConnectUrl?: string;
+  "x-displayName"?: unknown;
 }
 
 export interface OpenApiInfo {
@@ -130,8 +131,12 @@ export interface OpenApiRequestBody {
 
 export interface OpenApiResponse {
   description?: string;
+  headers?: Record<string, OpenApiHeader | undefined>;
   content?: Record<string, OpenApiMediaType>;
 }
+
+/** A Parameter Object without `name` and `in`: a response's map key names it. */
+export type OpenApiHeader = Omit<OpenApiParameter, "name" | "in">;
 
 export interface OpenApiMediaType {
   schema?: OpenApiSchema;

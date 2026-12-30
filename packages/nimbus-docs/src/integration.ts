@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AstroIntegration, ShikiConfig } from "astro";
 import mdx from "@astrojs/mdx";
+import { spawn as crossSpawn } from "cross-spawn";
 import type {
   Features as SatteriFeatures,
   HastPluginInput,
@@ -66,6 +67,7 @@ import {
   type MountWarning,
   type UnreadRoute,
 } from "./_internal/collection-routes.js";
+import { cloudflareProject } from "./_internal/cloudflare-project.js";
 import { cloudflareRequestSignalWarning, cloudflareTrailingSlashWarning } from "./_internal/cloudflare-trailing-slash.js";
 import { copyMarkdownImages } from "./_internal/markdown-images-copy.js";
 import { setMarkdownImageSlicePrefix } from "./_internal/markdown-images.js";
@@ -148,7 +150,7 @@ import {
 } from "./_internal/agent-discovery.js";
 import { virtualAgentCapabilitiesPlugin } from "./_internal/virtual-agent-capabilities.js";
 import { API_CATALOG_PATH } from "./_internal/agent-api-catalog.js";
-import { publishOpenApiSpec } from "./_internal/api/publish-spec.js";
+import { publishesPages, publishOpenApiSpec } from "./_internal/api/publish-spec.js";
 import type { PublishSpecResult } from "./_internal/api/publish-spec.js";
 import type { AgentApiPublication } from "./types.js";
 import {
@@ -164,9 +166,11 @@ import { virtualCoordinatesPlugin } from "./_internal/virtual-coordinates.js";
 import { createAuthoredCitationResolver } from "./_internal/api/authored-citations.js";
 import {
   buildCitationIndex,
+  buildCoordinateSources,
   type CoordinatesManifest,
 } from "./_internal/api/citation-index.js";
 import { ingestApiReferences } from "./_internal/api/ingest-references.js";
+import { CoordinateIndex } from "./_internal/api/coordinate-document.js";
 import {
   iconVirtualPlugin,
   type IconPluginOptions,
@@ -246,6 +250,7 @@ import {
   normalizeSourceRouteEntrypoint,
   STARTER_ROUTE_INVENTORY,
 } from "./_internal/route-ownership.js";
+import { COORDINATES_PATH, coordinatesRouteOwner, isCoordinatesOwnerPath } from "./_internal/coordinates-route.js";
 import type { RequestRouteInventoryEntry } from "./_internal/request-route-url.js";
 import { safeDecode, setLinkPolicy, stripBase, toDocumentHref, toRouteKey, withBase } from "./_internal/url.js";
 import { OG_CARD } from "./_internal/page-urls.js";
@@ -254,6 +259,10 @@ import { createSitemapSerialize, sitemapSources } from "./_internal/sitemap-last
 import { isSitemapRoutePattern, sitemapAliasIntegration } from "./_internal/sitemap-alias.js";
 import { setMarkdownFeatures } from "./_internal/markdown-features.js";
 import { MATH_PLUGIN } from "./markdown/math.js";
+import { notePreparation } from "./_internal/review/state.js";
+import { reviewClient } from "./_internal/review/client.js";
+import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
+import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
 import { SHALLOW_CLONE_MESSAGE, loadLastUpdatedIndex } from "./_internal/git-last-updated.js";
 import { virtualLastUpdatedPlugin } from "./_internal/last-updated-virtual.js";
 import {
@@ -313,10 +322,6 @@ import {
   stageDevSpecLeases,
   restoreBuiltSpecTransforms,
 } from "./_internal/api/spec-transform.js";
-
-const crossSpawn = createRequire(import.meta.url)(
-  "cross-spawn",
-) as typeof import("node:child_process").spawn;
 
 /**
  * Common shorthand fences that Shiki doesn't recognise out of the box.
@@ -716,6 +721,10 @@ export function nimbus(
   // What that map was resolved from, so the dev server can tell when a route
   // file change moves a collection.
   let mountStampForSetup = "";
+  // What serves `/nimbus-api/coordinates.json`: the project's own file or
+  // redirect, when one exists; otherwise Nimbus injects the route.
+  let coordinatesOwnerForSetup: string | undefined;
+  let coordinatesRouteInjected = false;
   let collectionRoutesTimer: ReturnType<typeof setTimeout> | undefined;
   const decideMounts = (found: readonly FoundRoute[]) => decideCollectionMounts(found, versionMounts());
   // Written by the dev server when a route file change moves a collection;
@@ -831,7 +840,57 @@ export function nimbus(
   // Built eagerly at config:setup, reassigned by the dev re-bake; both the
   // authored-source citation resolver and virtual:nimbus/coordinates read it
   // through a getter.
-  let citationIndex = new Map<string, string>();
+  let citationIndex = new CoordinateIndex();
+  const pick = <T,>(byCollection: Record<string, T>, collections: readonly string[]) =>
+    Object.fromEntries(Object.entries(byCollection).filter(([collection]) => collections.includes(collection)));
+  let remoteOperationsLoaded: Promise<import("./_internal/api/remote-operations-plugin.js").RemoteOperations> | undefined;
+  const loadRemoteOperations = () =>
+    (remoteOperationsLoaded ??= import("./_internal/api/remote-operations-plugin.js").then(({ remoteOperations }) =>
+      remoteOperations({
+        root: () => projectRootForBuild,
+        pagesDir: () => path.join(srcDirForBuild, "pages"),
+        index: () => citationIndex,
+        referenced: (collection) =>
+          config.apiReferences?.find((reference) => reference.collection === collection)?.manifest,
+      }),
+    ));
+  /** The citation index, with other sites' references. */
+  const buildCitations = async (root: string, logger: { warn: (message: string) => void }, proxyRuns: boolean) => {
+    const built = await buildCitationIndex(
+      config.api,
+      root,
+      await prepareCitationSources(root, (message) => logger.warn(message), proxyRuns),
+    );
+    await ingestApiReferences(config.apiReferences, built.index, root, logger);
+    return built;
+  };
+  /**
+   * Read the operations this site's pages show from other sites, after content
+   * sync and before anything renders. Their files outlive one deploy of the
+   * other site; if it has deployed twice since its references were read, they
+   * are read again, once.
+   */
+  const prepareRemoteOperations = async (logger: { warn: (message: string) => void }) => {
+    if (!config.apiReferences?.length) return;
+    const remote = await loadRemoteOperations();
+    try {
+      await remote.prepare();
+    } catch (error) {
+      const { RemotePagesGone } = await import("./_internal/api/remote-operations-plugin.js");
+      if (!(error instanceof RemotePagesGone)) throw error;
+      logger.warn(`nimbus-docs: an API reference changed during this build (${error.message}); reading it again.`);
+      const { index, manifest, documents, unpublished } = await buildCitations(
+        projectRootForBuild,
+        logger,
+        adapterNameForBuild !== null,
+      );
+      citationIndex = index;
+      unpublishedCitations = unpublished;
+      coordinatesManifest = manifest;
+      coordinateDocuments = documents;
+      await remote.prepare();
+    }
+  };
   const prepareCitationSources = async (
     root: string,
     warn: (message: string) => void,
@@ -841,25 +900,45 @@ export function nimbus(
       string,
       import("./_internal/api/citation-index.js").PreparedApiCitationSource
     >();
-    const { prepareApiAssetFamily } =
+    const { prepareApiAssetFamily, getApiPageAssetManifest } =
       await import("./_internal/api/page-assets-build.js");
     for (const entry of config.api ?? []) {
-      if (!pageAssetCollections.includes(entry.collection)) continue;
-      const { versions } = await prepareApiAssetFamily(root, entry, warn, { proxyRuns });
+      const publishOnly = !pageAssetCollections.includes(entry.collection);
+      if (publishOnly && !publishesPages(entry)) continue;
+      const { versions } = await prepareApiAssetFamily(root, entry, warn, { proxyRuns, publishOnly });
+      if (publishOnly) continue;
       for (const { target, prepared } of versions) {
         const filename = prepared.citationSummaryPath;
         preparedVersions.set(target.versionKey, {
           read: () => JSON.parse(fs.readFileSync(filename, "utf8")),
+          document: {
+            path: prepared.coordinateDocumentPath,
+            hash: prepared.coordinateDocumentHash,
+          },
         });
       }
     }
-    return { preparedVersions };
+    return {
+      preparedVersions,
+      pageIndex: (target: import("./_internal/api/resolve-versions.js").ResolvedApiVersion) => {
+        const entry = config.api?.find((candidate) => candidate.collection === target.namespace);
+        const deployed = !buildSliceForBuild || buildSliceForBuild.includes(target.namespace);
+        return entry && deployed && publishesPages(entry)
+          ? getApiPageAssetManifest(root)[target.namespace]?.[target.version ?? ""]
+          : undefined;
+      },
+    };
   };
   let unpublishedCitations = new Map<string, string>();
   let coordinatesManifest: CoordinatesManifest = {
-    version: 2,
+    version: 3,
     collections: {},
   };
+  // Each published version's document, by the file the index names it.
+  let coordinateDocuments = new Map<
+    string,
+    import("./_internal/api/citation-index.js").PublishedCoordinateDocument
+  >();
 
   // Memoized per version on the mtimes of every file the last bundle read, so
   // the build bundles once and dev follows edits to referenced files too.
@@ -1270,7 +1349,14 @@ export function nimbus(
         const projectRoot = fileURLToPath(astroConfig.root);
         // Collection URLs come from route files; resolved first, since every
         // URL built below depends on them.
-        if (command === "dev") addWatchFile(collectionRoutesSentinel(projectRoot));
+        if (command === "dev") {
+          // Start watching an existing file. A first write into a newly
+          // created directory can be missed during Vite's initial scan.
+          const sentinel = collectionRoutesSentinel(projectRoot);
+          fs.mkdirSync(path.dirname(sentinel), { recursive: true });
+          if (!fs.existsSync(sentinel)) fs.writeFileSync(sentinel, "", { flag: "wx" });
+          addWatchFile(sentinel);
+        }
         const routeScan = findCollectionRoutes(srcDir, projectRoot);
         unreadRoutesForBuild = routeScan.unread;
         const mountDecision = decideMounts(routeScan.found);
@@ -1279,7 +1365,16 @@ export function nimbus(
             `${mountDecision.errors.map((error) => error.message).join("\n\n")}\n\nSee ${COLLECTION_URLS_DOCS}.`,
           );
         mountContextForBuild = { versions: versionMounts(), routes: mountDecision.mounts };
-        mountStampForSetup = `${mountDecisionStamp(mountDecision)}\0${agentRouteFilesStamp(srcDir)}`;
+        // Adding or removing the coordinates manifest's owner hands the route
+        // between the project and Nimbus, so it restarts setup too.
+        mountStampForSetup = `${mountDecisionStamp(mountDecision)}\0${agentRouteFilesStamp(srcDir)}\0${
+          coordinatesRouteOwner({
+            srcDir,
+            publicDir: astroConfig.publicDir ? fileURLToPath(astroConfig.publicDir) : path.join(projectRoot, "public"),
+            projectRoot,
+            redirects: astroConfig.redirects as Record<string, unknown> | undefined,
+          }) ?? ""
+        }`;
         const routeWarnings: MountWarning[] = [...mountDecision.warnings, ...unreadRouteWarnings(routeScan.unread)];
         setMountContext(astroConfig.root, mountContextForBuild);
         // `NIMBUS_BUILD_ONLY`: build one collection or a set. Only a build
@@ -1672,6 +1767,29 @@ export function nimbus(
               versions: config.versions,
               ...(mcpServerForBuild ? { mcpUrl: mcpServerForBuild.endpointUrl } : {}),
               citationIndex,
+              coordinateSources: buildCoordinateSources(config.api, projectRoot, async (target) => {
+                if (
+                  !pageAssetCollections.includes(target.namespace) ||
+                  !pageAssetsBuild.getApiPageAssetManifest(projectRoot)[target.namespace]?.[target.version ?? ""]
+                )
+                  return undefined;
+                const index = await pageAssetsBuild.readApiAssetIndexForBuild(projectRoot, target.namespace, target.version);
+                const { resolveApiAssetLinks } = await import("./_internal/api/page-assets-links.js");
+                return {
+                  coordinates: new Set(index.byId.keys()),
+                  async operation(coordinate) {
+                    const row = index.byId.get(coordinate);
+                    if (!row) return undefined;
+                    const page = resolveApiAssetLinks(
+                      await pageAssetsBuild.readApiAssetPageForBuild(projectRoot, row),
+                      target,
+                      index,
+                    ) as import("./api/index.js").ApiPageProps;
+                    return page.kind === "operation" ? page : undefined;
+                  },
+                };
+              }, async (collection, version) =>
+                (await loadRemoteOperations()).sources(collection, version)),
               componentMap: options.markdown?.componentMap,
               partialResolver,
               fullDocument: servesFullDocument ?? true,
@@ -1692,7 +1810,7 @@ export function nimbus(
               warn: (message) => {
                 if (
                   adapterNameForBuild === "@astrojs/cloudflare" ||
-                  ["wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
+                  ["cloudflare.config.ts", "wrangler.json", "wrangler.jsonc", "wrangler.toml"].some((file) =>
                     fs.existsSync(path.join(projectRoot, file)),
                   )
                 )
@@ -2038,6 +2156,16 @@ export function nimbus(
             .some((plugin) => typeof plugin === "function" && MATH_PLUGIN in plugin)
         ) {
           params.injectScript("page-ssr", 'import "@cloudflare/nimbus-docs/styles/math.css";');
+        }
+        const reviewOn = command === "dev" && config.review?.enabled !== false;
+        installReviewHooks(reviewOn);
+        if (reviewOn) {
+          const configured = config.review?.shortcut ?? DEFAULT_REVIEW_SHORTCUT;
+          const shortcut = configured === false ? null : parseReviewShortcut(configured);
+          params.injectScript?.(
+            "page",
+            `(${reviewClient.toString()})(${scriptValue(REVIEW_TOKEN)}, import.meta.hot, ${scriptValue(CONTENT_CHANGED)}, () => import("@cloudflare/nimbus-docs/review-editor"), ${scriptValue(typeof shortcut === "object" ? shortcut : null)});`,
+          );
         }
 
         // Materialize the resolved lint config so the standalone
@@ -2687,6 +2815,28 @@ export function nimbus(
             rendering: "build",
           });
         }
+        // The coordinate manifest, on every site, unless the project serves
+        // the path itself (an older starter's route file, a public file, a
+        // redirect), whose owner then wins. A non-root slice drops root
+        // artifacts, so it doesn't build it.
+        coordinatesOwnerForSetup = coordinatesRouteOwner({
+          srcDir,
+          publicDir,
+          projectRoot,
+          redirects: astroConfig.redirects as Record<string, unknown> | undefined,
+        });
+        coordinatesRouteInjected =
+          !coordinatesOwnerForSetup && (!sliceLayoutForBuild || sliceLayoutForBuild.root);
+        if (coordinatesRouteInjected) {
+          const entrypoint = new URL(`./_internal/coordinates-manifest-route.${extension}`, import.meta.url);
+          injectRoute({ pattern: COORDINATES_PATH, entrypoint, prerender: true });
+          managedRoutesForBuild.push({
+            pattern: COORDINATES_PATH,
+            entrypoint: normalizeRouteEntrypoint(projectRoot, entrypoint.href)!,
+            owner: "infrastructure",
+            rendering: "build",
+          });
+        }
         if (config.agents?.mcp) {
           // Pages and content entries are checked after content sync (`runPostSyncPageChecks`).
           for (const [pattern, name] of [
@@ -2807,22 +2957,15 @@ export function nimbus(
         // Remote refs fold into the citation index but not the manifest (which republishes
         // only local collections).
         {
-          const { index, manifest, unpublished } = await buildCitationIndex(
-            config.api,
-            projectRoot,
-            await prepareCitationSources(projectRoot, (message) =>
-              logger.warn(message),
-            Boolean(astroConfig.adapter)),
-          );
-          await ingestApiReferences(
-            config.apiReferences,
-            index,
+          const { index, manifest, documents, unpublished } = await buildCitations(
             projectRoot,
             logger,
+            Boolean(astroConfig.adapter),
           );
           citationIndex = index;
           unpublishedCitations = unpublished;
           coordinatesManifest = manifest;
+          coordinateDocuments = documents;
         }
 
         // The duplicate-slug validator and the `versions.others` cross-check
@@ -3024,7 +3167,8 @@ export function nimbus(
           await import("./_internal/markdown-processor-decorator.js");
         const { markdownSourcePlugin } =
           await import("./_internal/markdown-source-vite-plugin.js");
-        const { devContentStorePlugin } =
+        const remoteOperations = await loadRemoteOperations();
+        const { devContentStorePlugin, devContentImportsPlugin } =
           await import("./_internal/dev-content-store.js");
         const authoredLinkBase = astroConfig.base || "/";
         // One authored-source pipeline for `.md` (processor) and `.mdx` (Vite):
@@ -3042,11 +3186,13 @@ export function nimbus(
           source: string,
           sourceId: string | undefined,
           format: "markdown" | "mdx",
-        ) =>
-          authoredLinks.normalizeAuthoredLinks(
+        ) => {
+          const prepared = authoredLinks.normalizeAuthoredLinks(
             resolveAuthoredCitations(rewriteSourceLinks(source, sourceId), sourceId),
             { base: authoredLinkBase, format, sourceId },
           );
+          return notePreparation(sourceId, source, prepared, format);
+        };
         const preparedMarkdownProcessor = decorateMarkdownProcessor(
           markdownProcessor as import("astro/markdown").MarkdownProcessor,
           (source, renderOptions) =>
@@ -3184,6 +3330,7 @@ export function nimbus(
                     );
                 },
               },
+              ...(command === "dev" ? [devContentImportsPlugin(projectRoot)] : []),
               ...(command === "dev" &&
               (astroConfig.experimental?.collectionStorage ?? "single-file") === "single-file"
                 ? [devContentStorePlugin(path.join(projectRoot, ".astro", "data-store.json"))]
@@ -3194,8 +3341,9 @@ export function nimbus(
                 transform: (source, filePath) =>
                   prepareAuthoredSource(source, filePath, "mdx"),
               }),
+              remoteOperations.plugin,
               virtualCoordinatesPlugin(() => ({
-                coordinates: Object.fromEntries(citationIndex),
+                index: citationIndex.toPayload(),
                 manifest: coordinatesManifest,
               })),
               agentEndpointAssets.agentEndpointHotUpdatePlugin(fileURLToPath(astroConfig.root)),
@@ -3219,9 +3367,9 @@ export function nimbus(
               }) as import("./_internal/virtual-config.js").VitePluginLike,
               {
                 name: "nimbus-docs:page-assets-staging",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   // A slice stages only the families and nav lists of the
                   // API collections it holds: the others were prepared for
                   // citations at config:setup, but their collections are
@@ -3271,9 +3419,9 @@ export function nimbus(
               {
                 name: "nimbus-docs:agent-endpoint-assets",
                 enforce: "pre",
-                applyToEnvironment: (environment) =>
+                applyToEnvironment: (environment: { name: string }) =>
                   environment.name === "client",
-                async writeBundle(outputOptions) {
+                async writeBundle(this: void, outputOptions: { dir?: string }) {
                   if (!outputOptions.dir) return;
                   const outputRoot = path.resolve(
                     projectRoot,
@@ -3301,7 +3449,7 @@ export function nimbus(
               virtualAgentCapabilitiesPlugin(getAgentCapabilities),
               virtualConfigPlugin(config, {
                 getPageAssets: () =>
-                  pageAssetsBuild.getApiPageAssetManifest(projectRoot),
+                  pick(pageAssetsBuild.getApiPageAssetManifest(projectRoot), pageAssetCollections),
                 getNavLists: () => getApiSidebarListManifest(projectRoot),
                 getApiLists: () => getApiNavListManifest(projectRoot),
                 getIndexedCollections: getPageCollectionsForBuild,
@@ -3382,6 +3530,7 @@ export function nimbus(
               },
             ],
             optimizeDeps: {
+              ...(command === "dev" && config.review?.enabled !== false ? { include: ["@cloudflare/nimbus-docs/review-editor"] } : {}),
               rolldownOptions: {
                 resolve: {
                   alias: {
@@ -3429,6 +3578,8 @@ export function nimbus(
         logger,
       }) => {
         if (building) {
+          const { warning } = cloudflareProject(projectRootForBuild);
+          if (warning) logger?.warn(warning);
           const trailingSlashWarning = cloudflareTrailingSlashWarning(projectRootForBuild, {
             output: buildOutput,
             trailingSlash: astroConfig.trailingSlash,
@@ -3484,8 +3635,11 @@ export function nimbus(
             throw new Error(`nimbus-docs: ${message}`);
           }
           if (baseline.fromVersion) {
+            const project = cloudflareProject(migrationRoot);
             const reviews = selectUpgradeEntries(baseline.fromVersion, baseline.targetVersion, {
+              wrangler: project.wrangler && !project.warning,
               api: (config.api?.length ?? 0) > 0,
+              apiReferences: (config.apiReferences?.length ?? 0) > 0,
             });
             const requiredReviews = reviews.filter((entry) => entry.mode !== "optional");
             if (requiredReviews.length > 0) {
@@ -3617,6 +3771,13 @@ export function nimbus(
         // this hook only once its setup succeeded): the old server's
         // transformed specs can go.
         serveDevSpecLeases(projectRootForBuild);
+        if (config.review?.enabled !== false)
+          registerReviewServer(
+            server as never,
+            projectRootForBuild,
+            (file) => isPreparedMarkdownSourceFile(projectRootForBuild, file),
+            refreshContent ? () => refreshContent({ context: { nimbusReview: true } }) : undefined,
+          );
         reloadDevModules = () => {
           // workerd executes in a separate Vite module runner. Invalidating
           // only Node's compatibility graph leaves its virtual modules and
@@ -3648,7 +3809,13 @@ export function nimbus(
           // Vite swaps in a new watcher on restart; this server is gone.
           if (server.watcher !== watcher) return;
           const decision = decideMounts(findCollectionRoutes(srcDirForBuild, projectRootForBuild).found);
-          const stamp = `${mountDecisionStamp(decision)}\0${agentRouteFilesStamp(srcDirForBuild)}`;
+          const owner = coordinatesRouteOwner({
+            srcDir: srcDirForBuild,
+            publicDir: publicDirForBuild,
+            projectRoot: projectRootForBuild,
+            redirects: redirectsForBuild,
+          });
+          const stamp = `${mountDecisionStamp(decision)}\0${agentRouteFilesStamp(srcDirForBuild)}\0${owner ?? ""}`;
           if (stamp === lastStamp) return;
           lastStamp = stamp;
           if (decision.errors.length === 0) {
@@ -3663,6 +3830,12 @@ export function nimbus(
           fs.writeFileSync(sentinel, `${stamp}\n`);
         };
         const onPagesChange = (file: string) => {
+          if (isCoordinatesOwnerPath(file, srcDirForBuild, publicDirForBuild)) {
+            clearTimeout(collectionRoutesTimer);
+            collectionRoutesTimer = setTimeout(recheckCollectionRoutes, 200);
+            collectionRoutesTimer.unref?.();
+            return;
+          }
           const relative = path.relative(pagesDir, file);
           if (relative.startsWith("..") || path.isAbsolute(relative)) return;
           if (!AGENT_ROUTE_FILE.test(relative.split(path.sep).join("/"))) {
@@ -3755,6 +3928,23 @@ export function nimbus(
           res.end(getCodeStyleCSS() || "/* nimbus shiki styles */\n");
         });
 
+        // Each version's coordinate document is a file the build writes beside
+        // the index; in dev, serve it from the index just built.
+        server.middlewares.use((req, res, next) => {
+          const pathname = new URL(req.url ?? "/", "http://nimbus.local").pathname;
+          const at = pathname.indexOf("/nimbus-api/coordinates/");
+          const document =
+            at === -1 ? undefined : coordinateDocuments.get(pathname.slice(at + "/nimbus-api/".length));
+          if (!document) {
+            next();
+            return;
+          }
+          res.statusCode = 200;
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.setHeader("cache-control", "no-store");
+          res.end(document.read());
+        });
+
         // Relative images in Markdown versions point at copies the build makes
         // (markdown-images.ts); in dev, serve them from their source files.
         server.middlewares.use((req, res, next) => {
@@ -3809,31 +3999,37 @@ export function nimbus(
             ),
           ].map(canonicalWatchPath),
         );
+        // A checked-in reference is an index and the version files beside it:
+        // a change to any of them re-bakes, so replacing the folder file by
+        // file settles on its final state.
+        const rebakeFolders = [
+          ...collectLocalManifestPaths(config.apiReferences, projectRootForBuild),
+        ].map((manifest) => canonicalWatchPath(path.join(path.dirname(manifest), "coordinates")) + path.sep);
         if (rebakePaths.size > 0) {
+          // Several files can change at once, and a re-bake can wait on a
+          // fetch: only the newest one's result is kept.
+          let newestRebake = 0;
           const rebakeCitationIndex = async (file: string) => {
-            if (!rebakePaths.has(canonicalWatchPath(file))) return;
+            const changed = canonicalWatchPath(file);
+            if (!rebakePaths.has(changed) && !rebakeFolders.some((folder) => changed.startsWith(folder))) return;
+            const rebake = ++newestRebake;
             try {
-              const { index, manifest, unpublished } = await buildCitationIndex(
-                config.api,
-                projectRootForBuild,
-                await prepareCitationSources(projectRootForBuild, (message) =>
-                  server.config.logger.warn(message),
-                adapterNameForBuild !== null),
-              );
-              await ingestApiReferences(
-                config.apiReferences,
-                index,
+              const { index, manifest, documents, unpublished } = await buildCitations(
                 projectRootForBuild,
                 server.config.logger,
+                adapterNameForBuild !== null,
               );
+              if (rebake !== newestRebake) return;
               citationIndex = index;
               unpublishedCitations = unpublished;
               coordinatesManifest = manifest;
+              coordinateDocuments = documents;
               (await loadAgentEndpointAssets()).invalidateAgentEndpointAssets(
                 projectRootForBuild,
               );
               reloadDevModules!();
             } catch (err) {
+              if (rebake !== newestRebake) return;
               server.config.logger.error(
                 `nimbus-docs: failed to re-bake citation index after a spec change: ${(err as Error).message}`,
               );
@@ -3860,6 +4056,7 @@ export function nimbus(
       "astro:server:start": async ({ logger }) => {
         // Dev's post-sync page checks: content sync has run by server start.
         await runPostSyncPageChecks(logger);
+        await prepareRemoteOperations(logger);
       },
       "astro:build:start": async ({ logger }) => {
         // A slice names page collections, which are a post-sync record, so
@@ -3912,6 +4109,7 @@ export function nimbus(
           }
         }
         await runPostSyncPageChecks(logger);
+        await prepareRemoteOperations(logger);
         // The build's page-collection list, for `nimbus-docs check`. A stale
         // file is removed at `astro:config:setup`, so a failed build leaves
         // none behind.
@@ -3964,7 +4162,7 @@ export function nimbus(
           navs,
           navBuildInputs.srcDir,
           navBuildInputs.base,
-          assets.getApiPageAssetManifest(projectRootForBuild),
+          pick(assets.getApiPageAssetManifest(projectRootForBuild), pageAssetCollections),
         );
         updateConfig({ define: { __NIMBUS_BUILD_ID__: JSON.stringify(id) } });
       },
@@ -3991,6 +4189,31 @@ export function nimbus(
         );
       },
       "astro:routes:resolved": ({ routes, logger }) => {
+        // Nimbus serves the manifest only when it found no owner at setup; an
+        // owner it couldn't see (a page extension another integration added)
+        // would collide with it.
+        if (coordinatesRouteInjected) {
+          const owner = routes.find(
+            (route) =>
+              route.origin === "project" &&
+              route.pattern.replace(/\/+$/, "") === COORDINATES_PATH &&
+              !route.entrypoint.includes("_internal/coordinates-manifest-route."),
+          );
+          // An owner setup can see is one the dev server just gained; its
+          // restart hands the path over.
+          const visible =
+            owner &&
+            coordinatesRouteOwner({
+              srcDir: srcDirForBuild,
+              publicDir: publicDirForBuild,
+              projectRoot: projectRootForBuild,
+              redirects: redirectsForBuild,
+            });
+          if (owner && !visible)
+            throw authorError(
+              `${owner.entrypoint} and Nimbus both serve ${COORDINATES_PATH}. Nimbus serves it itself now, so delete your file, or rename it to a \`.ts\` endpoint (\`src/pages/nimbus-api/coordinates.json.ts\`) to keep serving your own.`,
+            );
+        }
         // A route file deleted or renamed in dev no longer has a mismatch.
         const entrypoints = new Set(routes.map((route) => route.entrypoint));
         for (const file of routeFileMismatches.keys()) if (!entrypoints.has(file)) routeFileMismatches.delete(file);
@@ -4351,12 +4574,22 @@ export function nimbus(
             );
         }
 
-        materializeCoordinatesManifest(
+        // Each version's document goes beside the index a route serves. A
+        // slice without the root collection serves neither.
+        if (!sliceOutput) {
+          for (const [file, document] of coordinateDocuments) {
+            const target = path.join(distDir, "nimbus-api", ...file.split("/"));
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, document.read(), "utf8");
+          }
+        }
+        materializeCoordinates(
           projectRootForBuild,
           coordinatesManifest,
+          coordinateDocuments,
           logger,
-          // Every API opted out: remove an earlier build's file rather than
-          // leave a stale manifest behind.
+          // Every API opted out: remove an earlier build's files rather than
+          // leave stale ones behind.
           Boolean(config.api?.length) &&
             config.api!.every((entry) => entry.publishCoordinates === false),
         );
@@ -5072,28 +5305,34 @@ function collectLocalManifestPaths(
   return paths;
 }
 
-/** Best-effort write of the manifest to `<root>/.nimbus/coordinates.json`. */
-function materializeCoordinatesManifest(
+/**
+ * Best-effort copy of what the build publishes, in `<root>/.nimbus/coordinates/`:
+ * the index and each version's document beside it. It is the folder another
+ * site can check in and name in `apiReferences[].manifest`.
+ */
+function materializeCoordinates(
   projectRoot: string,
   manifest: CoordinatesManifest,
+  documents: ReadonlyMap<string, { read(): string }>,
   logger: { debug?: (msg: string) => void },
   nothingPublishes = false,
 ): void {
   try {
-    const dir = path.join(projectRoot, ".nimbus");
-    if (nothingPublishes) {
-      fs.rmSync(path.join(dir, "coordinates.json"), { force: true });
-      return;
-    }
+    const dir = path.join(projectRoot, ".nimbus", "coordinates");
+    fs.rmSync(dir, { recursive: true, force: true });
+    // The single file earlier releases wrote.
+    fs.rmSync(path.join(projectRoot, ".nimbus", "coordinates.json"), { force: true });
+    if (nothingPublishes) return;
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, "coordinates.json"),
-      JSON.stringify(manifest, null, 2) + "\n",
-      "utf8",
-    );
+    fs.writeFileSync(path.join(dir, "coordinates.json"), JSON.stringify(manifest) + "\n", "utf8");
+    for (const [file, document] of documents) {
+      const target = path.join(dir, ...file.split("/"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, document.read(), "utf8");
+    }
   } catch (err) {
     logger.debug?.(
-      `failed to write .nimbus/coordinates.json: ${(err as Error).message}`,
+      `failed to write .nimbus/coordinates: ${(err as Error).message}`,
     );
   }
 }

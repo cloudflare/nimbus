@@ -153,7 +153,7 @@ export function installCommand(cwd = process.cwd()): string {
 /**
  * The package-manager-appropriate command to update this CLI's package to
  * the latest published version, e.g. `pnpm add @cloudflare/nimbus-docs@latest`
- * (npm → `npm i …`, yarn → `yarn add …`, bun → `bun add …`). Uses `add @latest`
+ * (npm → `npm install …`, yarn → `yarn add …`, bun → `bun add …`). Uses `add @latest`
  * rather than each PM's divergent `update`/`upgrade`/`up` verb so it's correct
  * everywhere.
  */

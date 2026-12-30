@@ -11,6 +11,7 @@ import { withStrictKeys, reportUnknownKeys } from "./strict-keys.js";
 import { prefixEntryFault, routeSlugFault } from "./api/route-policy.js";
 import { GENERATED_SAMPLE_LANGS } from "./api/samples.js";
 import { originPatternProblem } from "./try-it/config.js";
+import { parseReviewShortcut } from "./review/shortcut.js";
 import {
   displayUrl,
   integrityHex,
@@ -700,6 +701,9 @@ const apiSpecShape = {
   publishCoordinates: z
     .boolean({ error: '"api[].publishCoordinates" must be a boolean' })
     .optional(),
+  publishPages: z
+    .boolean({ error: '"api[].publishPages" must be a boolean' })
+    .optional(),
   bundle: z.boolean({ error: '"api[].bundle" must be a boolean' }).optional(),
   samples: samplesSchema.optional(),
   tryIt: tryItSchema.optional(),
@@ -850,6 +854,17 @@ const apiReferenceSchema = z.object({
           '"apiReferences[].manifest" must be an https URL or a local file path — http:// (and other network schemes) are rejected, since the manifest is fetched at build and a plaintext transport lets a network attacker forge the coordinate contract',
       },
     ),
+  versions: z
+    .array(
+      z
+        .string({ error: '"apiReferences[].versions" must be a list of version ids' })
+        .regex(
+          /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/,
+          '"apiReferences[].versions" entries must be version ids: lowercase letters and digits separated by "." or "-"',
+        ),
+      { error: '"apiReferences[].versions" must be a list of version ids' },
+    )
+    .optional(),
   origin: z
     .string()
     .refine(isAbsoluteHttpUrl, {
@@ -896,6 +911,27 @@ const agentsSchema = withStrictKeys(
   },
 ).optional();
 
+const reviewSchema = withStrictKeys(
+  z.object({
+    enabled: z
+      .boolean({ error: '"review.enabled" must be true or false' })
+      .optional(),
+    shortcut: z
+      .union([z.string(), z.literal(false)], { error: '"review.shortcut" must be a key combination like "Mod+Shift+E", or false' })
+      .superRefine((value, ctx) => {
+        if (value === false) return;
+        const parsed = parseReviewShortcut(value);
+        if (typeof parsed === "string") ctx.addIssue({ code: "custom", message: `"review.shortcut" is "${value}": ${parsed}` });
+      })
+      .optional(),
+  }),
+  {
+    removedKeys: {},
+    contextLabel: "review sub-key",
+    unknownHint: (key) => (key.toLowerCase() === "enabled" ? "Did you mean `enabled`?" : key.toLowerCase() === "shortcut" ? "Did you mean `shortcut`?" : ""),
+  },
+).optional();
+
 const nimbusConfigSchema = withStrictKeys(
   z.object({
     site: z
@@ -937,6 +973,7 @@ const nimbusConfigSchema = withStrictKeys(
     apiReferences: apiReferencesSchema,
     rendering: renderingSchema,
     agents: agentsSchema,
+    review: reviewSchema,
   }),
   {
     removedKeys: REMOVED_CONFIG_KEYS,

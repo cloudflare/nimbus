@@ -1,7 +1,27 @@
+import ts from "typescript";
+import { literalValue } from "./parse-nimbus-config.js";
+import { CF_CONFIG, cloudflareProject } from "./cloudflare-project.js";
 import fs from "node:fs";
 import path from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
+
+// Read only literal Workers. Never import user code for a diagnostic.
+function readWorker(root: string) {
+  try {
+    const text = fs.readFileSync(path.join(root, CF_CONFIG), "utf8");
+    const node = ts.createSourceFile(CF_CONFIG, text, ts.ScriptTarget.Latest).statements.find(ts.isExportAssignment);
+    if (!node || !ts.isCallExpression(node.expression)) return;
+    const argument = node.expression.arguments[0];
+    if (!argument) return;
+    const result = literalValue(argument);
+    if (result.ok) return (result.value as {
+      worker?: { assets?: { htmlHandling?: string }; compatibilityDate?: string; compatibilityFlags?: string[] };
+    } | null)?.worker;
+  } catch {
+    return;
+  }
+}
 
 /**
  * Cloudflare's default `html_handling` serves `/page.html` at `/page` and
@@ -15,6 +35,13 @@ export function cloudflareTrailingSlashWarning(
 ): string | null {
   if (config.output !== "static" || config.trailingSlash !== "always" || config.format !== "file") {
     return null;
+  }
+  const project = cloudflareProject(root);
+  if (project.warning) return null;
+  if (project.cf) {
+    const worker = readWorker(root);
+    if (!worker || worker.assets?.htmlHandling === "force-trailing-slash") return null;
+    return 'With trailingSlash: "always" and build.format: "file", set worker.assets.htmlHandling to "force-trailing-slash" in cloudflare.config.ts to avoid redirects.';
   }
   const file = ["wrangler.jsonc", "wrangler.json"].find((name) => fs.existsSync(path.join(root, name)));
   if (!file) return null;
@@ -41,6 +68,16 @@ export const REQUEST_SIGNAL_DATE = "2026-11-17";
  * and not with `disable_request_signal`. Returns the warning, or `null`.
  */
 export function cloudflareRequestSignalWarning(root: string): string | null {
+  const project = cloudflareProject(root);
+  if (project.warning) return null;
+  if (project.cf) {
+    const worker = readWorker(root);
+    if (!worker) return null;
+    const flags = Array.isArray(worker.compatibilityFlags) ? worker.compatibilityFlags : [];
+    if (!flags.includes("disable_request_signal") &&
+        (flags.includes("enable_request_signal") || (worker.compatibilityDate ?? "") >= REQUEST_SIGNAL_DATE)) return null;
+    return `To cancel Try it API requests, remove disable_request_signal and add enable_request_signal to worker.compatibilityFlags in ${CF_CONFIG} or set worker.compatibilityDate to ${REQUEST_SIGNAL_DATE} or later.`;
+  }
   const file = ["wrangler.jsonc", "wrangler.json"].find((name) => fs.existsSync(path.join(root, name)));
   if (!file) return null;
   let parsed: { compatibility_date?: unknown; compatibility_flags?: unknown } | undefined;

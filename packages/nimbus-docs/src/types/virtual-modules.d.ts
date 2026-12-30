@@ -24,6 +24,11 @@ declare module "astro:config/client" {
   export const build: Pick<import("astro").AstroConfig["build"], "format">;
 }
 
+declare module "virtual:nimbus/remote-operations" {
+  /** Scope (`collection` or `collection@version`) → coordinate → operation, from other sites. */
+  export const operations: Record<string, Record<string, import("../_internal/api/api-view-types.js").ApiOperationPage>>;
+}
+
 declare module "virtual:nimbus/config" {
   export const config: import("../types.js").RuntimeNimbusConfig;
   export const indexedCollections: readonly string[];
@@ -106,11 +111,11 @@ declare module "virtual:nimbus/api-build-config" {
 }
 
 declare module "virtual:nimbus/coordinates" {
-  // The coordinate-citation index, keyed `collection:coordinate` /
-  // `collection@version:coordinate` → site-absolute URL. Its own module (not
-  // `virtual:nimbus/config`) so it stays out of the runtime Worker bundle —
-  // imported only by prerendered agent-surface code. See `load-citation-index.ts`.
-  export const coordinates: Record<string, string>;
+  // The coordinate-citation index, as the compact documents it resolves
+  // against. Its own module (not `virtual:nimbus/config`) so it stays out of
+  // the runtime Worker bundle — imported only by prerendered agent-surface
+  // code. See `load-citation-index.ts`.
+  export const index: import("../_internal/api/coordinate-document.js").CoordinateIndexPayload;
   export const manifest: import("../types.js").CoordinatesManifest;
 }
 

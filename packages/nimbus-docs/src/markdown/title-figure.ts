@@ -13,6 +13,7 @@
  */
 import type { HastChild, HastElement, HastPluginDefinition } from "./types";
 import { isElement } from "./types";
+import { trustPlugin } from "./trusted";
 
 export interface TitleFigureOptions {
   /** Class on the generated `<figure>`. Default: none. */
@@ -84,5 +85,5 @@ export function titleFigure(
     },
   };
 
-  return plugin as unknown as HastPluginDefinition;
+  return trustPlugin(plugin) as unknown as HastPluginDefinition;
 }

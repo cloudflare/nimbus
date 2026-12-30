@@ -154,6 +154,9 @@ export interface ApiAuthView {
    *  for `type: "http"`. */
   httpScheme?: string;
   scopes: string[];
+  label?: string;
+  description?: string;
+  descriptionHtml?: string;
 }
 
 export interface ApiResponseView {
@@ -328,6 +331,7 @@ export interface ApiVariant {
    * Absent when the variant carries `union`.
    */
   fields?: ApiFieldView[];
+  fieldsTruncated?: { total: number };
   /** The variant's own union, when the branch is itself a `oneOf`/`anyOf`.
    *  Inline branches nest as deep as the spec goes; a named union opens one
    *  level on an operation page, and a branch already on the path stays a label. */
@@ -443,7 +447,7 @@ export interface ApiNav {
   collection: string;
   items: ApiNavItem[];
   /** Under `sidebar: "on-demand"`: a JSON list of every page in this version
-   *  (`title`, `method`, `path`, `url`), for filtering pages the sidebar
+   *  (`title`, `method`, `path`, `ancestors`, `url`), for filtering pages the sidebar
    *  hasn't loaded. Root-relative, without the site base, like `href`. */
   listHref?: string;
   /** The pages before and after the current one in sidebar order, including

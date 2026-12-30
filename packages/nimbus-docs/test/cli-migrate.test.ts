@@ -172,7 +172,7 @@ test("migrate plans, diffs, applies, preserves modes, and becomes idempotent", (
 });
 
 test("historical jumps stay blocked until a clean consented rerun records the range", () => {
-  const expectedEntries = selectUpgradeEntries("0.11.0", CURRENT_VERSION);
+  const expectedEntries = selectUpgradeEntries("0.11.0", CURRENT_VERSION, { api: true, wrangler: false });
   const expectedReviewIds = expectedEntries.map(entry => entry.id);
   // Optional entries enter this range once the package version reaches their release.
   const expectedRequiredIds = expectedEntries.filter(entry => entry.mode !== "optional").map(entry => entry.id);

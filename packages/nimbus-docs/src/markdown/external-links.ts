@@ -13,6 +13,8 @@
  */
 import type { HastChild, HastElement, HastPluginDefinition } from "./types";
 import { isElement } from "./types";
+import { trustPlugin } from "./trusted";
+import { REVIEW_DECORATION, reviewHooks } from "../_internal/review/hooks.js";
 
 /** Default arrow affordance (space + U+2197). Exported so a consumer's
  * heading-slug plugin can strip it before computing ids. */
@@ -78,7 +80,9 @@ export function externalLinks(
           children.push({
             type: "element",
             tagName: "span",
-            properties: { className: [arrowClass] },
+            properties: reviewHooks()
+              ? { className: [arrowClass], [REVIEW_DECORATION]: "" }
+              : { className: [arrowClass] },
             children: [{ type: "text", value: arrow }],
           });
         }
@@ -93,5 +97,5 @@ export function externalLinks(
     },
   };
 
-  return plugin as unknown as HastPluginDefinition;
+  return trustPlugin(plugin) as unknown as HastPluginDefinition;
 }

@@ -21,6 +21,16 @@ import {
   resolveCitations,
   type CitationIndex,
 } from "./api/citations.js";
+import {
+  apiExampleMarkdown,
+  apiFieldsMarkdown,
+  apiOperationsMarkdown,
+  COORDINATE_COMPONENTS,
+  isCoordinateComponent,
+  stringList,
+  type CoordinateComponent,
+  type CoordinateTarget,
+} from "./api/coordinate-components.js";
 import { getTabs, isCommandType } from "../lib/pkgm.js";
 import { rewriteRelativeImages } from "./markdown-images.js";
 import { absolutizeMarkdownLinks } from "./markdown-links.js";
@@ -53,6 +63,7 @@ export interface RenderEntryAsMarkdownOptions {
   citationIndex?: CitationIndex;
   /** Active Astro base path for build-time component renderers. */
   base?: string;
+  coordinateTargets?: ReadonlyMap<string, CoordinateTarget>;
 }
 
 interface MarkdownEntry {
@@ -89,6 +100,7 @@ interface Context {
   tabLabels?: Map<string, string>;
   /** Inside a link, where a component's own link would nest. */
   inLink?: boolean;
+  coordinateTargets?: ReadonlyMap<string, CoordinateTarget>;
 }
 
 interface Parsers {
@@ -445,6 +457,9 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
   if (!isComponent(node, ctx)) return htmlElement(node, children(), ctx);
   // Mid-sentence (in a table cell, a heading, a sentence), a component keeps
   // what it says, in inline form.
+  if (inline && isCoordinateComponent(node.name)) {
+    throw new Error(`nimbus-docs: <${node.name}> is a block: put it on its own line, not inside a sentence, heading or table cell.`);
+  }
   if (inline) return inlineForm(node, children(), ctx);
 
   switch (node.name) {
@@ -464,6 +479,10 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
     }
     case "CardGrid":
       return children();
+    case "ApiExample":
+    case "ApiFields":
+    case "ApiOperations":
+      return [{ type: "html", value: coordinateComponent(node as JsxElement & { name: CoordinateComponent }, ctx) }];
     case "LinkCard":
       return [cardList([paragraph(linkCardText(node))])];
     case "Steps":
@@ -489,6 +508,83 @@ function renderElement(node: JsxElement, ctx: Context): MdNode[] {
       // A component without a Markdown form keeps its content. Its attributes
       // are dropped: a `title` is often only a tooltip.
       return children();
+  }
+}
+
+function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
+  const names = node.attributes.map((attribute) => (attribute.type === "mdxJsxAttribute" ? attribute.name : undefined));
+  if (names.includes(undefined) || new Set(names).size < names.length) {
+    throw new Error(`nimbus-docs: <${node.name}> takes each prop once, written out, not spread.`);
+  }
+  const expression = (name: string) => {
+    const attribute = node.attributes.find((a) => a.type === "mdxJsxAttribute" && a.name === name);
+    if (!attribute) return undefined;
+    return attribute.value && typeof attribute.value === "object" ? attribute.value.value.trim() : "";
+  };
+  const list = (name: string) => {
+    const value = expression(name);
+    if (value === undefined) return undefined;
+    const items = stringList(value);
+    if (!items) throw new Error(`nimbus-docs: <${node.name}> takes ${name} as a list of strings, such as ${name}={["a", "b"]}.`);
+    return items;
+  };
+  const coordinate = () => {
+    const value = textAttribute(node, "coordinate");
+    if (!value) throw new Error(`nimbus-docs: <${node.name}> needs a coordinate, such as coordinate="api:getDailyForecast".`);
+    return value;
+  };
+  switch (node.name) {
+    case "ApiOperations": {
+      const coordinates = list("coordinates");
+      if (!coordinates?.length) throw new Error(`nimbus-docs: <ApiOperations> needs coordinates, such as coordinates={["api:listZones"]}.`);
+      return { name: node.name, coordinates };
+    }
+    case "ApiFields":
+      return { name: node.name, coordinates: [coordinate()], fields: list("fields") };
+    case "ApiExample":
+      return {
+        name: node.name,
+        coordinates: [coordinate()],
+        samples: list("samples"),
+        response: expression("response") === "false" ? (false as const) : list("response"),
+      };
+  }
+}
+
+const COORDINATE_COMPONENT_TAG = new RegExp(`<(?:${COORDINATE_COMPONENTS.join("|")})\\b`);
+
+export const usesCoordinateComponents = (body: string) => COORDINATE_COMPONENT_TAG.test(body);
+
+export function componentCoordinates(body: string, filePath?: string): string[] {
+  if (filePath?.endsWith(".md") || !usesCoordinateComponents(body)) return [];
+  const found = new Set<string>();
+  walk(satteri().mdxToMdast(body), (node) => {
+    if (isJsx(node) && isCoordinateComponent(node.name)) {
+      for (const value of coordinateProps(node as JsxElement & { name: CoordinateComponent }).coordinates) found.add(value);
+    }
+  });
+  return [...found];
+}
+
+function coordinateComponent(node: JsxElement & { name: CoordinateComponent }, ctx: Context): string {
+  const props = coordinateProps(node);
+  const targets = props.coordinates.map((value) => {
+    const target = ctx.coordinateTargets?.get(value);
+    if (!target) {
+      throw new Error(
+        `nimbus-docs: <${node.name}> needs its coordinates loaded to render as Markdown. ` +
+          "Use getEntryMarkdown, or pass `coordinateTargets` from loadComponentTargets.",
+      );
+    }
+    return target;
+  });
+  switch (props.name) {
+    case "ApiOperations":
+      return apiOperationsMarkdown(targets, ctx.base);
+    case "ApiFields":
+      return apiFieldsMarkdown(targets[0]!, props.fields, ctx.base);
+    case "ApiExample":
+      return apiExampleMarkdown(targets[0]!, props, ctx.base);
   }
 }
 
@@ -743,7 +839,12 @@ export function renderEntryAsMarkdown(
   // in MDX. One with a component, or one Markdown reads differently (MDX has
   // no indented code, so a deeply indented fence is still a fence), is
   // rebuilt from the MDX tree.
-  const ctx: Context = { componentMap: options.componentMap ?? {}, base: options.base ?? "/", source: markdown };
+  const ctx: Context = {
+    componentMap: options.componentMap ?? {},
+    base: options.base ?? "/",
+    source: markdown,
+    coordinateTargets: options.coordinateTargets,
+  };
   const asMarkdown = (markdownToMdast(markdown).children ?? []).filter((node) => node.position);
   let next = 0; // both trees are in document order: one pass over Markdown's nodes
   let out = "";

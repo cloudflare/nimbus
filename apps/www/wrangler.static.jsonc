@@ -1,5 +1,5 @@
 // Fork PR Previews only: the static form of the site (scripts/www-static.mjs)
-// as plain assets, no Worker code. Production uses wrangler.jsonc.
+// as plain assets, no Worker code. Production uses cloudflare.config.ts.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "nimbus-docs",

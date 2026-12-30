@@ -56,7 +56,7 @@ Every group page lists its operations and its subsections, and the [API home](#t
 
 The API home lists every operation and webhook of the version, the way a section page lists its pages. Each `x-tagGroups` group is a heading, in the spec's order. Each section shows its title and description, then its operations: name first, method and path beneath.
 
-Sections in no group come next, then untagged operations, then webhooks. The filter at the top searches every endpoint: Enter opens the first match, Escape clears it.
+Sections in no group come next, then untagged operations, then webhooks. The filter at the top searches every endpoint and lists the best matches first, with the section each one is in: Enter opens the first match, Escape clears it.
 
 A large spec loads in parts. The page holds the first `API_HOME_CHUNK_SIZE` endpoints, 150 by default, set in `src/components/ui/api-layout/home.ts`. Sections stay whole where they fit.
 
@@ -153,6 +153,6 @@ Nimbus checks the cache and rebuilds anything missing or damaged, so keep your s
 API pages show the sidebar filter; press `/` to focus it.
 
 - **`sidebar: "full"`** filters the sidebar in place, by title and HTTP method.
-- **`sidebar: "on-demand"`** loads a small list of the version's pages on first use, then matches titles, methods and paths.
+- **`sidebar: "on-demand"`** loads a small list of the version's pages on first use, then matches titles, methods and paths, best match first.
 
 Results stay in the version you're reading. A tab left open across a deploy keeps filtering, as long as CI restores `.nimbus/cache/page-assets/` as above, for bundled APIs too.

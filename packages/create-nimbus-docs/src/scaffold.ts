@@ -14,12 +14,12 @@ import {
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { downloadTemplate } from "giget";
-import type { AdapterId } from "@cloudflare/nimbus-docs/adapters";
+import { cfNodeError, type AdapterId } from "@cloudflare/nimbus-docs/adapters";
 import { applyDeployTarget, declineBuildScript } from "./transformers/deploy.js";
 import {
   applyAdapter,
   appendAdapterIgnoreEntries,
-  writeServerWrangler,
+  writeServerConfig,
 } from "./transformers/adapter.js";
 import { updatePackageJson } from "./transformers/package.js";
 import { applySite, nameSiteFromSpec, type SiteChoice, type SiteResult } from "./transformers/site.js";
@@ -224,6 +224,10 @@ export async function scaffold(
     );
   }
 
+  if ((options.output === "static" ? options.deploy : options.adapter) === "cloudflare") {
+    const error = cfNodeError();
+    if (error) throw new ScaffoldError(error);
+  }
   const target = resolve(cwd, dir);
 
   // Containment: a relative path like `../../foo` resolves outside cwd. Reject
@@ -295,10 +299,10 @@ export async function scaffold(
     normalizePackageManagerFiles(target, packageManager);
     if (options.output === "server") {
       await applyAdapter(target, options.adapter, { docs: options.site?.template !== "api" });
-      await writeServerWrangler(target, options.adapter);
+      await writeServerConfig(target, options.adapter);
       appendAdapterIgnoreEntries(target, options.adapter);
       if (options.adapter === "cloudflare") {
-        // wrangler (added by updatePackageJson) pulls workerd; decline its
+        // cf (added by updatePackageJson) pulls workerd; decline its
         // build script so pnpm install doesn't trip the build-scripts gate —
         // same as the static Cloudflare path.
         declineBuildScript(target, "workerd");

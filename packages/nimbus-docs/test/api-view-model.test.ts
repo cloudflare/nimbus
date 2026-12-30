@@ -26,6 +26,8 @@ import {
   renderApiPageMarkdown,
 } from "../src/api/index.js";
 import { coordinateAnchor, fieldCitations } from "../src/_internal/api/view-model.js";
+import { fieldList, fieldRows } from "../src/_internal/api/coordinate-components.js";
+import { parseOpenApi } from "../src/_internal/api/parse.js";
 import { unwrapModel } from "../src/_internal/api/model-handle.js";
 import { setLinkPolicy } from "../src/_internal/url.js";
 
@@ -2060,5 +2062,129 @@ describe("a dotted name is the field's whole name", () => {
     assert.match(markdown, /`name\.exact`/);
     assert.match(markdown, /`meta\.tag`/);
     assert.doesNotMatch(markdown, /`exact`/);
+  });
+});
+
+describe("response headers", () => {
+  const spec = `
+openapi: 3.1.0
+info: { title: T, version: "1" }
+paths:
+  /things:
+    post:
+      operationId: createThing
+      responses:
+        "200":
+          description: Created.
+          headers:
+            Content-Type: { schema: { type: string } }
+            X-Request-Id: { description: Request ID., schema: { type: string } }
+            RateLimit: { $ref: "#/components/headers/RateLimit" }
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string } } }
+        "429":
+          description: Too many requests.
+          headers:
+            Retry-After:
+              description: Seconds to wait before sending the request again.
+              schema: { type: integer, example: 60 }
+            X-Limit:
+              content:
+                application/json:
+                  example: { remaining: 0 }
+                  schema: { type: object, example: { remaining: 99 }, properties: { remaining: { type: integer } } }
+  /search:
+    get:
+      operationId: search
+      parameters:
+        - name: filter
+          in: query
+          content:
+            application/json:
+              schema: { type: object, properties: { status: { type: string } } }
+      responses:
+        "200": { description: OK }
+components:
+  headers:
+    RateLimit:
+      description: Requests left in this window.
+      required: true
+      schema: { type: integer }
+`;
+
+  test("list under their response, required first, without Content-Type", async () => {
+    const page = getApiPageProps(await buildApiModel({ collection: "rh", spec }), "createThing") as ApiOperationPage;
+    const ok = page.responses.find((r) => r.status === "200")!;
+    assert.deepEqual(ok.headers?.map((h) => [h.name, h.type, h.required]), [
+      ["RateLimit", "integer", true],
+      ["X-Request-Id", "string", false],
+    ]);
+    assert.equal(ok.headers?.[0]?.coordinate, "createThing.response.200.header.RateLimit");
+    assert.deepEqual(ok.fields.map((f) => f.name), ["id"]);
+    const limited = page.responses.find((r) => r.status === "429")!;
+    assert.equal(limited.headers?.[0]?.name, "Retry-After");
+    assert.match(limited.headers?.[0]?.descriptionHtml ?? "", /Seconds to wait/);
+    assert.equal(page.parameters.length, 0);
+    roundTrips(page);
+  });
+
+  test("render in the Markdown and can be cited", async () => {
+    const model = await buildApiModel({ collection: "rh", spec });
+    const markdown = renderApiPageMarkdown(getApiPageProps(model, "createThing"));
+    assert.match(markdown, /`Retry-After`[^\n]*integer/);
+    assert.match(markdown, /Headers:\n\n[^#]*`X-Request-Id`[^#]*\nBody:\n\n- `id`/);
+    assert.doesNotMatch(markdown, /`Content-Type`/);
+    const targets = new Map(fieldCitations(unwrapModel(model)).map((t) => [t.coordinate, t]));
+    assert.equal(
+      targets.get("createThing.response.429.header.Retry-After")?.anchor,
+      coordinateAnchor("createThing.response.429.header.Retry-After"),
+    );
+  });
+
+  test("declared with content take that schema, as parameters do", async () => {
+    const model = await buildApiModel({ collection: "rh", spec });
+    const limited = (getApiPageProps(model, "createThing") as ApiOperationPage).responses.find((r) => r.status === "429")!;
+    const limit = limited.headers?.find((h) => h.name === "X-Limit");
+    assert.equal(limit?.type, "object");
+    assert.deepEqual(limit?.example, { remaining: 0 });
+    assert.deepEqual(limit?.children.map((f) => f.coordinate), ["createThing.response.429.header.X-Limit.remaining"]);
+    const filter = (getApiPageProps(model, "search") as ApiOperationPage).parameters[0]?.fields[0];
+    assert.equal(filter?.type, "object");
+    assert.deepEqual(filter?.children.map((f) => f.name), ["status"]);
+    const malformed = spec.replace(/X-Limit:\n {14}content:\n {16}application\/json:\n[^\n]*\n[^\n]*\n/, "X-Limit: { content: { application/json: null } }\n");
+    assert.notEqual(malformed, spec);
+    const broken = (getApiPageProps(await buildApiModel({ collection: "rh", spec: malformed }), "createThing") as ApiOperationPage)
+      .responses.find((r) => r.status === "429")!.headers?.find((h) => h.name === "X-Limit");
+    assert.equal(broken?.type, "unknown");
+  });
+
+  test("show in ApiFields by their response's header coordinate", async () => {
+    const page = getApiPageProps(await buildApiModel({ collection: "rh", spec }), "createThing") as ApiOperationPage;
+    const list = fieldList({ operation: page, coordinate: "createThing.response.429.header" });
+    assert.deepEqual(fieldRows(list).map((row) => row.path), ["Retry-After", "X-Limit", "X-Limit.remaining"]);
+    assert.deepEqual(fieldRows(list, ["Retry-After"]).map((row) => row.path), ["Retry-After"]);
+    assert.throws(() => fieldList({ operation: page, coordinate: "createThing.response.429.headers" }), /\.response\.429\.header\b/);
+  });
+
+  test("a body field named header warns, and ApiFields says how to reach it", async () => {
+    const shadowed = spec.replace(
+      "properties: { id: { type: string } }",
+      "properties: { id: { type: string }, header: { type: object, properties: { id: { type: string } } } }",
+    );
+    const { diagnostics } = await parseOpenApi({ collection: "rh", spec: shadowed });
+    const warnings = diagnostics.filter((d) => d.coordinate === "createThing.response.200.header");
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!.message, /reads like a coordinate prefix/);
+    const plain = await parseOpenApi({ collection: "rh", spec });
+    assert.equal(plain.diagnostics.filter((d) => /coordinate prefix/.test(d.message)).length, 0);
+
+    const page = getApiPageProps(await buildApiModel({ collection: "rh", spec: shadowed }), "createThing") as ApiOperationPage;
+    assert.throws(
+      () => fieldList({ operation: page, coordinate: "createThing.response.200.header" }),
+      /ambiguous.*"createThing\.response\.200" with fields=\{\["header"\]\}/,
+    );
+    const body = fieldList({ operation: page, coordinate: "createThing.response.200" });
+    assert.deepEqual(fieldRows(body, ["header"]).map((row) => row.path), ["header", "header.id"]);
   });
 });

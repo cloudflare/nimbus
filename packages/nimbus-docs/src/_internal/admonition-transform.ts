@@ -1,4 +1,5 @@
 import { mdxToMdast, type Features, type MdastNode } from "satteri";
+import { createOffsetMap } from "./review/offset-map.js";
 
 export type AsideType = "note" | "tip" | "caution" | "danger";
 export interface AdmonitionTransformOptions {
@@ -22,6 +23,7 @@ export function parseAdmonitions(
   source: string,
   options: AdmonitionTransformOptions = {},
   features: Features = {},
+  restore: { restorePositions?: boolean } = {},
 ): Extract<MdastNode, { type: "root" }> {
   const types = { ...TYPES, ...options.typeAliases };
   const typeOf = (name: string) =>
@@ -30,6 +32,7 @@ export function parseAdmonitions(
       : undefined;
   const parse = (text: string, directive: boolean) =>
     mdxToMdast(text, { features: { ...features, directive } });
+  const authored = source;
   const points = source.split("");
   let protectedRanges: [number, number][] = [];
   let originals = new Map<string, MdastNode>();
@@ -319,8 +322,41 @@ export function parseAdmonitions(
     return [node];
   }
   // Detach native arena identities before inserting into the compiler's tree.
-  return structuredClone(visit(tree)[0]) as Extract<
+  const root = structuredClone(visit(tree)[0]) as Extract<
     MdastNode,
     { type: "root" }
   >;
+  if (restore.restorePositions && source !== authored) restorePositions(root, authored, source);
+  return root;
+}
+
+function restorePositions(root: MdastNode, authored: string, normalized: string): void {
+  const map = createOffsetMap(authored, normalized);
+  const lineStarts = [0];
+  for (const match of authored.matchAll(/\r\n|\r|\n/g)) lineStarts.push(match.index + match[0].length);
+  const lineIndex = (offset: number) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (lineStarts[middle]! <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  };
+  const point = (offset: number) => {
+    const line = lineIndex(offset);
+    return { offset, line: line + 1, column: offset - lineStarts[line]! + 1 };
+  };
+  function restore(node: MdastNode): void {
+    const position = node.position;
+    if (position?.start.offset !== undefined && position.end.offset !== undefined) {
+      const start = map?.toOriginal(position.start.offset, "start");
+      const end = map?.toOriginal(position.end.offset, "end");
+      if (start === undefined || end === undefined || end < start) delete node.position;
+      else node.position = { start: point(start), end: point(end) };
+    }
+    childrenOf(node).forEach(restore);
+  }
+  restore(root);
 }

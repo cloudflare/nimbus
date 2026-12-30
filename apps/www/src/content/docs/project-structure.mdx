@@ -34,7 +34,7 @@ A scaffolded Nimbus project is a regular Astro project. Everything visible lives
   - package.json
   - tsconfig.json
   - pnpm-workspace.yaml
-  - wrangler.jsonc
+  - cloudflare.config.ts
 </FileTree>
 
 - **`src/components/`** — UI components, yours to edit or replace.
@@ -47,7 +47,7 @@ A scaffolded Nimbus project is a regular Astro project. Everything visible lives
 - **`AGENT.md`** — the guide for coding agents working in the project. `CLAUDE.md` points to it.
 - **`nimbus.json`** — a committed record of what your project is made of (see below).
 - **`pnpm-workspace.yaml`** — pnpm only, for its dependency build-script settings. Yarn sites get `.yarnrc.yml` instead.
-- **`wrangler.jsonc`** — only when you deploy to Cloudflare.
+- **`cloudflare.config.ts`** — only when you deploy to Cloudflare.
 
 A site with an API reference also has its spec at `src/api/`, its route at `src/pages/api/[...slug].astro`, and the reference components in `src/components/ui/`, recorded in `nimbus.json` like components from `nimbus-docs add`. A site that is only the reference has no `src/content/docs/`, and its route is `src/pages/[...slug].astro`. See [API reference](/api-reference/) to configure it.
 

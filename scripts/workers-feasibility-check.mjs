@@ -1325,6 +1325,20 @@ const packagePath = join(site, "package.json");
 const packageJson = JSON.parse(readFileSync(packagePath, "utf8"));
 packageJson.dependencies["@cloudflare/nimbus-docs"] =
   `file:${join(packRoot, tarballName)}`;
+// This lane exercises the released Wrangler adapter and dist/server contract.
+// The templates lane covers cf and Build Output v1.
+packageJson.dependencies.astro = "7.4.8";
+packageJson.dependencies["@astrojs/cloudflare"] = "14.4.6";
+packageJson.devDependencies.wrangler = "^4.127.1";
+delete packageJson.devDependencies.cf;
+packageJson.scripts.build = "astro build";
+rmSync(join(site, "cloudflare.config.ts"));
+writeFileSync(join(site, "wrangler.jsonc"), JSON.stringify({
+  name: "nimbus-workers-fixture",
+  compatibility_date: "2026-10-09",
+  compatibility_flags: ["nodejs_compat"],
+  assets: { not_found_handling: "none" },
+}));
 packageJson.dependencies["@scalar/openapi-parser"] = "0.28.12";
 packageJson.dependencies["openapi-sampler"] = "1.7.4";
 writeFileSync(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);

@@ -47,3 +47,7 @@ test("--no-<flag> is refused for a flag that takes a value", () => {
   assert.match(unknownFlagError("outdated", ["outdated", "--no-to", "--json"]) ?? "", /`--no-to` isn't a flag: --to takes a value/);
   assert.equal(unknownFlagError("outdated", ["outdated", "--no-all"]), null);
 });
+
+test("command names inherited from Object are left to the unknown-command diagnostic", () => {
+  assert.equal(unknownFlagError("toString", ["toString"]), null);
+});

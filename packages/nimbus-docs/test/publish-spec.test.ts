@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { dereference } from "@scalar/openapi-parser";
 import { parse as parseYaml } from "yaml";
-import { OPENAPI_MEDIA_TYPE, publishOpenApiSpec } from "../src/_internal/api/publish-spec.js";
+import { OPENAPI_MEDIA_TYPE, publishesPages, publishOpenApiSpec } from "../src/_internal/api/publish-spec.js";
 
 const fixtures = path.resolve(import.meta.dirname, "fixtures/api");
 
@@ -113,4 +113,13 @@ test("a missing external JSON pointer is rejected in the serialized publication"
   const result = await publishOpenApiSpec("dangling-target/openapi.yaml", fixtures);
   assert.match(result.error ?? "", /Nope/);
   assert.equal(result.spec, undefined);
+});
+
+test("page data is listed unless a bundled reference keeps its spec private", () => {
+  assert.equal(publishesPages({}), true);
+  assert.equal(publishesPages({ publishSpec: false }), false);
+  assert.equal(publishesPages({ publishSpec: false, bundle: false }), true);
+  assert.equal(publishesPages({ publishSpec: false, publishPages: true }), true);
+  assert.equal(publishesPages({ bundle: false, publishPages: false }), false);
+  assert.equal(publishesPages({ bundle: false, publishCoordinates: false }), false);
 });

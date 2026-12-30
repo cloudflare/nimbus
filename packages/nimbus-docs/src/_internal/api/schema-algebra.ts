@@ -4,7 +4,7 @@
  */
 
 import type { Constraints } from "./model.js";
-import type { OpenApiSchema, OpenApiMediaType } from "./openapi-types.js";
+import type { OpenApiMediaType, OpenApiParameter, OpenApiSchema } from "./openapi-types.js";
 
 /**
  * Coerce a spec-supplied scalar to a display string (numbers/booleans
@@ -33,6 +33,7 @@ export function foldAllOf(schema: OpenApiSchema): OpenApiSchema {
   const properties: Record<string, OpenApiSchema> = {};
   const required = new Set<string>();
   const seen = new Set<OpenApiSchema>();
+  let deprecated = false;
   const apply = (s: OpenApiSchema): void => {
     if (seen.has(s)) return;
     seen.add(s);
@@ -40,12 +41,20 @@ export function foldAllOf(schema: OpenApiSchema): OpenApiSchema {
     Object.assign(merged, s);
     Object.assign(properties, s.properties);
     for (const r of s.required ?? []) required.add(r);
+    if (s.deprecated === true) deprecated = true;
   };
   apply(schema);
   delete merged.allOf;
   if (Object.keys(properties).length > 0) merged.properties = properties;
   if (required.size > 0) merged.required = [...required];
+  if (deprecated) merged.deprecated = true;
   return merged;
+}
+
+export function parameterDeprecated(param: OpenApiParameter): boolean | undefined {
+  if (param.deprecated !== undefined) return param.deprecated;
+  const schema = parameterSchema(param);
+  return schema && foldAllOf(schema).deprecated === true ? true : undefined;
 }
 
 /** An array schema's folded item schema, or undefined for a non-array. */
@@ -177,4 +186,19 @@ export function primaryMediaSchema(
   content: Record<string, OpenApiMediaType> | undefined,
 ): OpenApiSchema | undefined {
   return primaryMediaEntry(content)?.media.schema;
+}
+
+/** A parameter's or header's `content` entry, when it declares one. */
+export function parameterMedia(param: unknown): OpenApiMediaType | undefined {
+  if (!isPlainObject(param) || !isPlainObject(param.content)) return undefined;
+  const entries = Object.entries(param.content).filter(([, media]) => isPlainObject(media));
+  return primaryMediaEntry(Object.fromEntries(entries) as Record<string, OpenApiMediaType>)?.media;
+}
+
+/** A parameter's or header's schema: its own `schema`, else its `content` entry's. */
+export function parameterSchema(param: unknown): OpenApiSchema | undefined {
+  if (!isPlainObject(param)) return undefined;
+  if (isPlainObject(param.schema)) return param.schema as OpenApiSchema;
+  const schema = parameterMedia(param)?.schema;
+  return isPlainObject(schema) ? schema : undefined;
 }

@@ -39,12 +39,14 @@ test("only universally skippable entries are optional", () => {
       "agent-discovery-opt-out",
       "agent-files-follow-rendering",
       "api-auth-details",
+      "api-auth-scheme-names",
       "api-code-rail-lines",
       "api-code-sample-before-paint",
       "api-code-sample-ids",
       "api-collections-from-config",
       "api-field-toggles",
       "api-home",
+      "api-home-search-sections",
       "api-page-layout",
       "api-page-polish",
       "api-parameter-examples-and-home-toc",
@@ -60,6 +62,7 @@ test("only universally skippable entries are optional", () => {
       "branded-share-cards",
       "browser-documentation-search",
       "card-links",
+      "cloudflare-cli",
       "code-group-copy-first",
       "collection-urls-from-routes",
       "connect-mcp",
@@ -67,6 +70,7 @@ test("only universally skippable entries are optional", () => {
       "diagram-controls-height",
       "docs-layout-optional-nav",
       "favicons-and-asset-caching",
+      "framework-coordinates-route",
       "homepage-renders-on-request",
       "image-zoom",
       "keyboard-shortcuts",
@@ -411,6 +415,40 @@ test("API-only reviews skip sites without an API collection", () => {
   const docsOnly = selectUpgradeEntries("0.16.0", "0.18.0", { api: false }).map((entry) => entry.id);
   assert.ok(!docsOnly.includes("api-version-url"));
   assert.deepEqual(docsOnly, all.filter((id) => !UPGRADE_MANIFEST.appliesTo?.api?.includes(id)));
+});
+
+test("coordinate reviews reach sites with an API or apiReferences, and skip the rest", () => {
+  const ids = (scope?: Parameters<typeof selectUpgradeEntries>[2]) =>
+    selectUpgradeEntries("0.20.2", "0.21.0", scope).map((entry) => entry.id);
+  assert.ok(ids().includes("coordinate-documents"));
+  assert.ok(ids({ api: true }).includes("coordinate-documents"));
+  assert.ok(ids({ api: false, apiReferences: true }).includes("coordinate-documents"));
+  assert.ok(!ids({ api: false }).includes("coordinate-documents"));
+});
+
+test("an apiReferences key in the Astro config keeps coordinate reviews for a site without an API", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-scope-")));
+  try {
+    fs.mkdirSync(path.join(root, "src"));
+    fs.writeFileSync(path.join(root, "src", "content.config.ts"), "export const collections = { docs: docsCollection() };\n");
+    fs.writeFileSync(
+      path.join(root, "astro.config.mjs"),
+      'import { defineConfig } from "astro/config";\nimport nimbus from "@cloudflare/nimbus-docs";\nexport default defineConfig({ integrations: [nimbus({ title: "T", apiReferences: [{ collection: "pets", manifest: "./coordinates.json" }] })] });\n',
+    );
+    assert.deepEqual(siteScope(root), { api: false, apiReferences: true });
+    fs.writeFileSync(
+      path.join(root, "astro.config.mjs"),
+      'import { defineConfig } from "astro/config";\nimport nimbus from "@cloudflare/nimbus-docs";\nexport default defineConfig({ integrations: [nimbus({ title: "T" })] });\n',
+    );
+    assert.deepEqual(siteScope(root), { api: false });
+    fs.writeFileSync(
+      path.join(root, "astro.config.mjs"),
+      'import { defineConfig } from "astro/config";\nconst config = { title: "T" };\nconfig.apiReferences = [];\nexport default defineConfig({ integrations: [nimbus(config)] });\n',
+    );
+    assert.deepEqual(siteScope(root), { api: false, apiReferences: true });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("an api key in the Astro config keeps API reviews without an API collection", () => {

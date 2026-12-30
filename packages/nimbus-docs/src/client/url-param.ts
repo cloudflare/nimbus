@@ -30,9 +30,12 @@ export function writeUrlParam(name: string, value: string): void {
     if (qi !== -1) {
       const anchor = url.hash.slice(0, qi);
       const hashParams = new URLSearchParams(url.hash.slice(qi + 1));
-      hashParams.delete(name);
-      const rest = hashParams.toString();
-      url.hash = rest ? `${anchor}?${rest}` : anchor === "#" ? "" : anchor;
+      // A question mark can be part of an unrelated fragment or anchor.
+      if (hashParams.has(name)) {
+        hashParams.delete(name);
+        const rest = hashParams.toString();
+        url.hash = rest ? `${anchor}?${rest}` : anchor === "#" ? "" : anchor;
+      }
     }
 
     url.searchParams.set(name, value);

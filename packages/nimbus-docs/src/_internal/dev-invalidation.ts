@@ -75,6 +75,7 @@ export function isPreparedModule(id: string): boolean {
     id === `\0${ARTIFACTS_VIRTUAL_ID}` ||
     id === `\0${AGENT_CAPABILITIES_VIRTUAL_ID}` ||
     id === `\0${HEADINGS_VIRTUAL_ID}` ||
+    id === "\0virtual:nimbus/remote-operations" ||
     id.startsWith(`\0${HEADINGS_VIRTUAL_ID}/`)
   );
 }

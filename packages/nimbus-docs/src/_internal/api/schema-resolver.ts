@@ -15,6 +15,7 @@ import {
   isPlainObject,
   itemsOf,
   mapValueSchema,
+  parameterSchema,
   primaryMediaSchema,
   typeLabel,
 } from "./schema-algebra.js";
@@ -78,7 +79,7 @@ export function docNeedsRawDoc(doc: OpenApiDocument): boolean {
   };
   const paramsHaveUnion = (params: unknown): boolean => {
     if (!Array.isArray(params)) return false;
-    return params.some((p) => isPlainObject(p) && has(p.schema as OpenApiSchema | undefined));
+    return params.some((p) => has(parameterSchema(p)));
   };
   // Operations and webhooks are shaped identically (path items), so both feed
   // the same scan — a union anywhere in a parameter, request body, or response
@@ -93,6 +94,7 @@ export function docNeedsRawDoc(doc: OpenApiDocument): boolean {
       if (has(primaryMediaSchema(op.requestBody?.content))) return true;
       for (const response of Object.values(op.responses ?? {})) {
         if (has(primaryMediaSchema(response?.content))) return true;
+        if (Object.values(response?.headers ?? {}).some((h) => has(parameterSchema(h)))) return true;
       }
     }
     return false;
@@ -347,12 +349,22 @@ export class SchemaResolver {
       for (const entry of params) {
         const p = this.rawDeref(entry as OpenApiSchema | undefined) ?? entry;
         if (isPlainObject(p) && p.name === name && p.in === location) {
-          return isPlainObject(p.schema) ? (p.schema as OpenApiSchema) : undefined;
+          return parameterSchema(p);
         }
       }
       return undefined;
     };
     return find(rawOpParams) ?? find(rawSharedParams);
+  }
+
+  /** Raw (ref-preserving) schema of a response header, following a `$ref` to
+   *  the response and to the header first. */
+  rawResponseHeaderSchema(rawResponse: unknown, name: string): OpenApiSchema | undefined {
+    const response = this.rawDeref(rawResponse as OpenApiSchema | undefined);
+    const headers = isPlainObject(response) ? response.headers : undefined;
+    const entry = isPlainObject(headers) ? headers[name] : undefined;
+    const header = this.rawDeref(entry as OpenApiSchema | undefined) ?? entry;
+    return parameterSchema(header);
   }
 
   /** The primary media schema of a raw content-holder (requestBody/response),

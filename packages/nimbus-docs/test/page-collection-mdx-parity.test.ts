@@ -4,12 +4,13 @@
 // `src/content` does, in a build and in a running dev server.
 
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { build, dev } from "astro";
 import { JSDOM } from "jsdom";
 
+import { writeFileAtomic } from "./fixtures/write-file.js";
 import { paritySite, type ParitySite } from "./fixtures/parity-site.ts";
 
 // A 2x2 PNG, so Astro's image service has something real to optimise.
@@ -95,19 +96,41 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
   const site = await paritySite({ components: true, integration: { admonitions: {} } });
   try {
     await writePages(site);
-    const server = await dev({ ...site.config, server: { port: 0, host: "127.0.0.1" } });
+    let vite: import("vite").ViteDevServer | undefined;
+    const server = await dev({
+      ...site.config,
+      vite: {
+        ...site.config.vite,
+        plugins: [{ name: "capture-import-diagnostics", configureServer(server) { vite = server; } }],
+      },
+      logLevel: "warn", server: { port: 0, host: "127.0.0.1" },
+    });
     try {
       const address = server.address;
       const base = `http://127.0.0.1:${address.port}`;
       const before = await fetch(`${base}/ext/page/`);
       assert.equal(before.status, 200);
-      await site.write("external/ext/added.mdx", "---\ntitle: Added\n---\n\n:::tip[Added callout]\nNew file.\n:::\n");
+      // The watcher must see the complete document on its first add event.
+      await writeFileAtomic(path.join(site.root, "external/ext/added.mdx"), "---\ntitle: Added\n---\n\n:::tip[Added callout]\nNew file.\n:::\n");
       let html = "";
       for (let attempt = 0; attempt < 50; attempt++) {
         const response = await fetch(`${base}/ext/added/`);
         html = await response.text();
         if (response.status === 200 && html.includes("Added callout")) break;
         await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      if (!html.includes("Added callout")) {
+        const imports = await readFile(path.join(site.root, ".astro/content-modules.mjs"), "utf8");
+        for (const env of Object.values(vite?.environments ?? {})) {
+          if (!("runner" in env)) continue;
+          const runner = env.runner as import("vite/module-runner").ModuleRunner;
+          for (const [id, mod] of runner.evaluatedModules.idToModuleMap) {
+            if (!/content-modules|content-module-imports/.test(id)) continue;
+            const map = mod.exports?.default;
+            console.error("Deferred imports", env.name, id, map instanceof Map ? [...map.keys()] : typeof map);
+          }
+        }
+        assert.fail(`Missing callout. Deferred imports: ${imports}\n${html.slice(0, 500)}`);
       }
       const aside = main(html).querySelector("aside");
       assert.equal(aside?.getAttribute("aria-label"), "Added callout", html.slice(0, 500));

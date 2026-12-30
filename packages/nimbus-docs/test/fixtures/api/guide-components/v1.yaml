@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info:
+  title: Weather
+  version: "1"
+servers:
+  - url: https://api.example.test/v1
+paths:
+  /forecast:
+    get:
+      operationId: getForecast
+      summary: Get a forecast
+      tags: [Forecasts]
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          description: Latitude in degrees.
+          schema:
+            type: number
+      responses:
+        "200":
+          description: OK

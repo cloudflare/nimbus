@@ -259,9 +259,11 @@ export function agentDiscoveryHeaderRules(
     ["/*/llms.txt", "text/plain"],
     ["/*/llms-full.txt", "text/plain"],
     ["/*/index.md", "text/markdown"],
+    ["/index.mdx", "text/mdx"],
+    ["/*/index.mdx", "text/mdx"],
   ] as const) {
     // A fixed number of narrow families avoids Cloudflare's 100-rule limit
-    // without changing unrelated .txt or .md downloads.
+    // without changing unrelated .txt, .md or .mdx downloads.
     const members = paths
       .filter((pathname) => headerPatternMatches(pattern, pathname))
       .map(

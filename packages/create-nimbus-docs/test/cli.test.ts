@@ -32,7 +32,7 @@ function withTemplateAndNpm(npmExit: number, run: (args: string[], env: NodeJS.P
   mkdirSync(template);
   mkdirSync(bin);
   writeFileSync(join(template, "package.json"), `{ "name": "template", "version": "0.0.0" }`);
-  writeFileSync(join(template, "astro.config.ts"), `export default {\n  // nimbus:adapter\n};\n`);
+  writeFileSync(join(template, "astro.config.ts"), `export default {\n  // nimbus:adapter\n  output: "static",\n};\n`);
   writeFileSync(join(bin, "npm"), `#!/bin/sh\necho "npm progress" >&2\necho "npm error ENOTFOUND registry" >&2\nexit ${npmExit}\n`);
   chmodSync(join(bin, "npm"), 0o755);
   try {
@@ -91,7 +91,7 @@ function withTemplateAndYarn(
   mkdirSync(template);
   mkdirSync(bin);
   writeFileSync(join(template, "package.json"), `{ "name": "template", "version": "0.0.0" }`);
-  writeFileSync(join(template, "astro.config.ts"), `export default {\n  // nimbus:adapter\n};\n`);
+  writeFileSync(join(template, "astro.config.ts"), `export default {\n  // nimbus:adapter\n  output: "static",\n};\n`);
   writeFileSync(
     join(bin, "yarn"),
     `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\nprintf '%s' "$NODE_OPTIONS" > "${seen}"\n${install}\n`,

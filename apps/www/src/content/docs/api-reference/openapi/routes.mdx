@@ -90,6 +90,7 @@ Operations are not the only addressable items. Nimbus assigns coordinates to pag
 | Request body field | `retrieveEvent.name` |
 | Parameter | `retrieveEvent.path.event_id` |
 | Response | `retrieveEvent.response.200` |
+| Response header | `retrieveEvent.response.429.header.Retry-After` |
 | Response field in an additional media type | `retrieveEvent.response.200.text-csv.id` |
 | Schema (with [schema pages](#schema-pages) on) | `Event` |
 | Schema field (with schema pages on) | `Event.created_at` |
@@ -99,7 +100,7 @@ Request field lists leave out `readOnly` properties, and response field lists le
 
 Cite a `readOnly` field in the response, where it appears. A citation to it under the request fails the build and names the response field.
 
-Use `/nimbus-api/coordinates.json` to inspect the exact coordinates and resolved URLs published by a built site.
+A built site lists its coordinates in the files `/nimbus-api/coordinates.json` names: see [what a site publishes](/api-reference/citations#link-from-prose-by-coordinate).
 
 ## Schema pages
 

@@ -209,7 +209,7 @@ function highlight(code: string, lang: string): Promise<string> {
   });
 }
 
-async function prepareExample<T extends ApiExampleView>(example: T): Promise<T> {
+export async function prepareExample<T extends ApiExampleView>(example: T): Promise<T> {
   return {
     ...example,
     highlightedHtml: await highlight(
@@ -219,7 +219,7 @@ async function prepareExample<T extends ApiExampleView>(example: T): Promise<T> 
   };
 }
 
-async function prepareSample(
+export async function prepareSample(
   sample: ApiCodeSampleView,
 ): Promise<ApiCodeSampleView> {
   return {

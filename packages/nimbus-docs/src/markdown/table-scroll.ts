@@ -14,6 +14,7 @@
  */
 import type { HastElement, HastPluginDefinition } from "./types";
 import { classNames } from "./types";
+import { trustPlugin } from "./trusted";
 
 export interface TableScrollOptions {
   /** Class on the generated scroll container. Default `"nb-table-scroll"`. */
@@ -50,7 +51,7 @@ export function tableScroll(
     },
   };
 
-  return plugin as unknown as HastPluginDefinition;
+  return trustPlugin(plugin) as unknown as HastPluginDefinition;
 }
 
 /** The table's caption, else "Table: " and its first row's headings. */

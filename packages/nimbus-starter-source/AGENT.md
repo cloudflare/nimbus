@@ -26,7 +26,6 @@ src/
 │   ├── 404.astro
 │   ├── llms.txt.ts
 │   ├── llms-full.txt.ts
-│   ├── nimbus-api/coordinates.json.ts  # API citation manifest
 │   ├── og.png.ts                # site-level OG card
 │   ├── og/
 │   │   ├── _card.ts             # the card's look, shared by both routes (underscore = not a route)
@@ -36,7 +35,7 @@ src/
 └── styles/                  # globals.css, prose.css
 ```
 
-Cloudflare deploys also have `wrangler.jsonc` at the project root.
+Cloudflare sites use `cloudflare.config.ts` or an existing Wrangler config. Keep the chosen CLI unless the owner requests [migration](https://nimbus-docs.com/deploy/cloudflare/#move-from-wrangler-to-cf).
 
 ## Writing docs
 
@@ -146,7 +145,7 @@ End with `Summary: N errors, N warnings.`
 - **Registry hygiene** — every `src/components/ui/<slug>/` is either MDX-registered or imported in `src/`; transitive deps (`lib/cn.ts`, etc.) exist.
 - **AI surface** — `<AgentDirective />` renders in `BaseLayout.astro`; doc `<head>` has `<link rel="alternate" type="text/markdown" ...>`.
 - **Search** — `data-pagefind-body` is on the docs main wrapper; after a production build, `dist/pagefind/` exists with ≥1 indexed page.
-- **Cloudflare** (if applicable) — `wrangler.jsonc` has `name` and `compatibility_date`. Static output: `assets.directory = "./dist"` and `assets.not_found_handling = "404-page"`. Server output (`@astrojs/cloudflare`): no `assets.directory` or `main`; the adapter writes the deploy config to `dist/server/wrangler.json` at build time, so check that file after a build.
+- **Cloudflare** (if applicable) — check Worker name, compatibility date and asset fallback. With cf, run the build script and inspect `.cloudflare/output/v1/` before `cf deploy --prebuilt --dry-run`. Keep static output unless the site needs a server.
 
 ## Don't
 

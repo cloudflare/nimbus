@@ -110,7 +110,7 @@ Add the adapter for the host you deploy to: `adapter-cloudflare`, `adapter-netli
 `adapter-cloudflare` also does two things:
 
 - **Rendering policy.** It adds request rendering when the Nimbus config has none. An existing policy is kept, and an imported or ambiguous config gets a coding-agent handoff instead.
-- **`wrangler.jsonc`.** It writes a server-compatible one when none exists, or replaces an unchanged static one from Nimbus. A customized `wrangler.jsonc`, or a JSON or TOML config, is left alone.
+- **Cloudflare config.** It updates a stock `cloudflare.config.ts` for server output. [Wrangler projects](/deploy/cloudflare#keep-using-wrangler) keep adapter 14 and their existing CLI. Nimbus can update an unchanged static `wrangler.jsonc` from the starter. A customized `wrangler.jsonc`, or a JSON or TOML config, is left alone.
 
 After completing the adapter install, expect:
 

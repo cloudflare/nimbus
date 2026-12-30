@@ -48,7 +48,7 @@ Your own `_headers` wins. If your rule already sets a header for a path, exactly
 
 If your site already has a file or route at either `.well-known` path, the build fails so you can move your entries first, unless discovery is off.
 
-Discovery files belong at the origin root. With a `base`, the Cloudflare adapter puts them there for you; on other hosts, deploy the emitted `.well-known` directory at the root alongside the site. Static output with the Cloudflare adapter and a `base` needs `wrangler deploy --assets ./dist/client`.
+Discovery files belong at the origin root. With a `base`, the Cloudflare adapter puts them there for you; on other hosts, deploy the emitted `.well-known` directory at the root alongside the site. Use [the Cloudflare deploy script](/deploy/cloudflare) for static output with a base path.
 
 For a static host serving a site under `/docs`, the public layout is:
 

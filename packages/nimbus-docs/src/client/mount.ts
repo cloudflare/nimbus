@@ -38,6 +38,11 @@ export function mount(selector: string, init: Init): void {
   const instances = new Map<HTMLElement, () => void>();
 
   function setup() {
+    instances.forEach((destroy, el) => {
+      if (el.isConnected) return;
+      destroy();
+      instances.delete(el);
+    });
     document.querySelectorAll<HTMLElement>(selector).forEach((el) => {
       if (instances.has(el)) return;
       instances.set(el, init(el));

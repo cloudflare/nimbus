@@ -339,3 +339,13 @@ test("shouldClassShikiTokens only allows the default dual-theme contract", () =>
   );
   assert.equal(shouldClassShikiTokens({ defaultColor: "light" }), false);
 });
+
+test("a review source in the meta moves onto the figure and nothing else reads it", async () => {
+  const stamped = await render("const a = 1;\nconst b = 2;", 'title="app.ts" {2} nimbus-review-source=3.0123456789ab.10-52');
+  const plain = await render("const a = 1;\nconst b = 2;", 'title="app.ts" {2}');
+  const { document } = new JSDOM(stamped).window;
+  assert.equal(document.querySelector("figure")?.getAttribute("data-nbr-code"), "3.0123456789ab.10-52");
+  assert.equal(document.querySelector(".nb-code-title-name")?.textContent, "app.ts");
+  assert.equal(stamped.replace(' data-nbr-code="3.0123456789ab.10-52"', ""), plain);
+  assert.ok(!(await render("const a = 1;", "")).includes("data-nbr-code"));
+});

@@ -31,3 +31,4 @@ apps/www/public/registry/
 packages/nimbus-starter-source/.changelog-recipe-*/
 
 .wrangler
+.cloudflare/

@@ -75,6 +75,10 @@ import { apiPagesLoader } from "@cloudflare/nimbus-docs/live";
 export const collections = { apiPages: defineLiveCollection({ loader: apiPagesLoader() }) };`,
   );
   await write("src/content/docs/guide.md", "---\ntitle: Guide\n---\n\nText.\n");
+  await write(
+    "src/content/docs/operations.mdx",
+    '---\ntitle: Operations\n---\n\n<ApiOperations coordinates={["big:list-pets", "big@v1:list-pets", "qv:list-pets", "pets@v1:list-pets"]} />\n',
+  );
   await write("src/pages/index.astro", "<html><body><h1>Home</h1></body></html>\n");
   await write(
     "src/pages/[...slug].astro",
@@ -302,5 +306,18 @@ test("getPageSection reads bundle: false, prepared and query-mode API pages", as
       docs: sections["/guide/"],
     },
     { big: "big v2", pets: "pets v2", qv: "qv v2", root: null, docs: null },
+  );
+});
+
+test("a guide's coordinate components read bundle: false, prepared and query-mode versions", async () => {
+  const manifest = JSON.parse(await output(".astro/nimbus/agent-endpoint-assets/manifest.json")) as {
+    markdownAssets: Array<{ url: string; path: string }>;
+  };
+  const asset = manifest.markdownAssets.find((candidate) => candidate.url === "/operations/index.md");
+  assert.ok(asset, "the guide's Markdown is baked");
+  const markdown = await output(`dist/_nimbus/agent-endpoint-assets/${asset.path}`);
+  assert.deepEqual(
+    [...markdown.matchAll(/^- \[List pets\]\(([^)]+)\) `GET \/pets`$/gm)].map((link) => link[1]),
+    [`${ORIGIN}/big/list-pets/`, `${ORIGIN}/big/v1/list-pets/`, `${ORIGIN}/qv/list-pets/`, `${ORIGIN}/pets/v1/list-pets/`],
   );
 });

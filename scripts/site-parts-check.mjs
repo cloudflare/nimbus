@@ -83,7 +83,7 @@ for (const { name, flags, mount, docs, server } of SITES) {
   assert.match(log, /Indexed \d+ API pages for "api"/, `${name}: the build indexes the API`);
   assert.doesNotMatch(log, /collection "docs" does not exist/, `${name}: no docs warning`);
 
-  const dist = join(site, server ? "dist/client" : "dist");
+  const dist = join(site, server ? "dist/client" : ".cloudflare/output/v1/workers/default/assets");
   for (const file of ["index.html", "index.md", "llms.txt", "sitemap-0.xml"]) {
     assert.ok(existsSync(join(dist, file)), `${name}: ${file}`);
   }
