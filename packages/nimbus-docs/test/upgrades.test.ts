@@ -85,6 +85,7 @@ test("only universally skippable entries are optional", () => {
       "page-language",
       "page-not-found-head",
       "page-urls-and-llms-routes",
+      "paint-after-sidebar",
       "pnpm-sharp",
       "publish-agent-skills",
       "redesigned-starter",

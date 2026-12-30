@@ -1,4 +1,5 @@
 ---
+"@cloudflare/nimbus-docs": patch
 "@cloudflare/create-nimbus-docs": patch
 ---
 

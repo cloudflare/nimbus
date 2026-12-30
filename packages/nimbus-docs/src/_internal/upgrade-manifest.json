@@ -1577,6 +1577,24 @@
       "verify": [
         "Typing a title that several endpoints in different sections share into the API home's filter shows each one's section above its title."
       ]
+    },
+    {
+      "id": "paint-after-sidebar",
+      "introducedIn": "0.21.2",
+      "mode": "optional",
+      "changeset": "paint-after-sidebar",
+      "summary": "Optionally show the sidebar and table of contents in the same first paint as the page on wide screens, instead of a moment after it.",
+      "affected": "Sites with the starter's src/layouts/DocsLayout.astro and src/layouts/BaseLayout.astro.",
+      "instructions": [
+        "No action is needed: without the change, pages paint as before.",
+        "Take both files together: nimbus-docs diff src/layouts/BaseLayout.astro --apply, then nimbus-docs diff src/layouts/DocsLayout.astro --apply.",
+        "If you edited either file, merge by hand: BaseLayout takes paintAfter, a list of { id, media } that defaults to [], and right after the viewport meta renders <link rel=\"expect\" href={`#${id}`} blocking=\"render\" media={media} /> for each; DocsLayout gives the table of contents <aside> id=\"nb-desktop-toc\" and passes paintAfter with desktop-sidebar at (min-width: 48rem) when showSidebar is true, and nb-desktop-toc at (min-width: 80rem) when the table of contents is shown.",
+        "If you changed the width at which either column appears, use the same width in its media query."
+      ],
+      "verify": [
+        "A built docs page has one <link rel=\"expect\"> per column it shows, and each href matches an id on the page.",
+        "A page without a sidebar or table of contents has no link for it."
+      ]
     }
   ]
 }

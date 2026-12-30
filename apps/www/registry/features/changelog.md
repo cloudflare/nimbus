@@ -37,8 +37,9 @@ below is the user's own source to restyle.
   `prevNext`, `breadcrumbs`, `head` and `socialImage`, has `toc` and
   `pagination` slots, and centres the page when `sidebar` is `false` (a
   `w-(--nb-toc-width)` spacer). If it lacks any of these, it predates them:
-  ask the user to update it with `nimbus-docs diff src/layouts/DocsLayout.astro --apply`
-  if it is unmodified, and stop until it's current.
+  ask the user to update it, and `src/layouts/BaseLayout.astro` with it, using
+  `nimbus-docs diff <file> --apply` if they are unmodified, and stop until
+  they're current.
 - `src/components/ui/pagination/` and `src/components/ui/toc/`: the pages
   use `Pagination` and `TOC` from them. If either is missing, run
   `npx @cloudflare/nimbus-docs add pagination` or `add toc` first.
