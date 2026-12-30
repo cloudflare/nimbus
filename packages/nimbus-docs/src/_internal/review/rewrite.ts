@@ -23,17 +23,11 @@ const sameKind = (a: Block, b: Block | undefined) => a.node.type === b?.node.typ
 
 /**
  * Finds text of a page's source in its file after a site's own Vite plugin rewrote that
- * source. A block is found only if it has the same text in the same place, and the file
- * has that text once: otherwise it could be another copy that the plugin moved there.
+ * source. A block is found if it has the same text in the same place, and no block
+ * beside it came or went. Reordered blocks can't be told from renamed ones, so a plugin
+ * has to keep the order.
  */
 export function keptBlocks(file: ReviewFile, rewritten: string): (from: number, to: number) => { from: number; to: number } | undefined {
-  const copies = new Map<string, number>();
-  const count = (node: MdastNode) => {
-    for (const block of blocksIn(node, file.text)) {
-      copies.set(block.text, (copies.get(block.text) ?? 0) + 1);
-      count(block.node);
-    }
-  };
   const kept: { start: number; end: number; shift: number }[] = [];
   const match = (before: MdastNode, after: MdastNode) => {
     const old = blocksIn(before, file.text);
@@ -42,15 +36,12 @@ export function keptBlocks(file: ReviewFile, rewritten: string): (from: number, 
     old.forEach((block, index) => {
       const { node, text, start, end } = now[index]!;
       if (text !== block.text) match(block.node, node);
-      else if (text && copies.get(text) === 1) kept.push({ start, end, shift: block.start - start });
+      else if (text) kept.push({ start, end, shift: block.start - start });
     });
   };
   try {
     const [before, after] = [parseLike(file, file.text), parseLike(file, rewritten)];
-    if (before && after) {
-      count(before);
-      match(before, after);
-    }
+    if (before && after) match(before, after);
   } catch {
     return () => undefined;
   }

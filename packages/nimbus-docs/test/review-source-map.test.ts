@@ -290,21 +290,9 @@ describe("review source map", () => {
     assert.deepEqual(sources(original.replace("<First />", "Generated.\n\n<First />")), []);
     assert.deepEqual(sources(original.replace("<First />", "")), []);
     assert.deepEqual(sources(original.replace("<First />", "Generated.")), []);
-    assert.deepEqual(sources(original.replace("<First />", '<First icon="new" />')), ["Linux only.", "Note.", "Mac only."]);
-    assert.deepEqual(sources(original.replace("Note.", "Note.\n\nGenerated.")), ["Linux only.", "Mac only."]);
-  });
-
-  it("locks repeated text a site's Vite plugin may have moved", () => {
-    const fileURL = write("moved.mdx", "");
-    const sources = (original: string, rewritten: string) => {
-      write("moved.mdx", original);
-      return mdxStamps(compileMdxSource(notePreparation(fileURLToPath(fileURL), rewritten, rewritten, "mdx", original), fileURL)).map((item) => sourceOf(item).source);
-    };
-    const sections = (...names: string[]) => names.map((name) => `## ${name}\n\nRun.\n`).join("\n");
-    assert.deepEqual(sources(sections("Linux", "Mac"), sections("Mac", "Linux")), []);
-    assert.deepEqual(sources(sections("Linux", "Mac"), sections("Mac", "Windows")), []);
-    const steps = (...names: string[]) => names.map((name) => `<Step name="${name}">\n\nRun.\n\n</Step>\n`).join("\n");
-    assert.deepEqual(sources(`${steps("a", "b")}\nLast.\n`, `${steps("b", "a")}\nLast.\n`), ["Last."]);
+    const [before, after] = [["## Setup", "Run.", "Linux only."], ["## Setup", "Run.", "Mac only."]];
+    assert.deepEqual(sources(original.replace("<First />", '<First icon="new" />')), [...before, "Note.", ...after]);
+    assert.deepEqual(sources(original.replace("Note.", "Note.\n\nGenerated.")), [...before, ...after]);
   });
 
   it("locks a paragraph a site's Vite plugin shortened", () => {
