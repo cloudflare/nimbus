@@ -192,9 +192,17 @@ export function highlightOnce(
         if (highlights.entries.get(key) === created) highlights.entries.delete(key);
       },
     );
-  } else if (entry.rules !== undefined) {
-    restoreCodeStyleCSS(entry.rules);
-    entry.rules = undefined;
+  } else {
+    // Most recently used last, so trimming the memo or the saved file drops
+    // code no page uses any more, not code every build still needs.
+    if (entry.settled) {
+      highlights.entries.delete(key);
+      highlights.entries.set(key, entry);
+    }
+    if (entry.rules !== undefined) {
+      restoreCodeStyleCSS(entry.rules);
+      entry.rules = undefined;
+    }
   }
   // Reported in each caller's own continuation: concurrent versions can
   // share one in-flight highlight, and each needs the classes.
@@ -205,6 +213,13 @@ export function highlightOnce(
 }
 
 export type SavedHighlight = [key: string, html: string, classes: string[], rules: string];
+
+const CODE_STYLE_RULE = /^\.nb-shiki-[a-z0-9]+\{(?:--shiki-[a-z-]+:[\w#-]+(?:;--shiki-[a-z-]+:[\w#-]+)*)?\}$/;
+
+/** Whether a saved CSS rule only sets Shiki's colour and font variables on a token class. */
+export function isSavedCodeStyleRule(rule: unknown): rule is string {
+  return typeof rule === "string" && CODE_STYLE_RULE.test(rule);
+}
 
 /** How many highlights this process has computed, never reset. */
 export function highlightsComputed(): number {
