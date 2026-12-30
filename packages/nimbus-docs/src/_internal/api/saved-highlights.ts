@@ -14,8 +14,13 @@ const escape = (text: string) => text.replaceAll("&", "&#x26;").replaceAll("<", 
 const unescape = (text: string) => text.replaceAll("&#x3C;", "<").replaceAll("&#x26;", "&");
 
 /** Null when `html` isn't what `unpackHighlight` would write back. */
-export function packHighlight(key: string, html: string, classes: readonly string[]): PackedHighlight | null {
-  const number = (name: string | undefined) => (name ? classes.indexOf(name) + 1 : 0);
+export function packHighlight(key: string, html: string, classes: ReadonlyMap<string, number>): PackedHighlight | null {
+  const names = new Map<number, string>();
+  const number = (name: string | undefined) => {
+    const found = (name && classes.get(name)) || 0;
+    if (found) names.set(found, name!);
+    return found;
+  };
   const block = number(/nb-shiki-[a-z0-9]+/.exec(html)?.[0]);
   const lines = html.split("\n").map((line) =>
     [...line.slice(line.indexOf(LINE) + LINE.length).matchAll(TOKEN)].flatMap(([, name, text]) => [
@@ -24,18 +29,18 @@ export function packHighlight(key: string, html: string, classes: readonly strin
     ]),
   );
   try {
-    return unpackHighlight(key, [block, lines], classes) === html ? [block, lines] : null;
+    return unpackHighlight(key, [block, lines], (number) => names.get(number)) === html ? [block, lines] : null;
   } catch {
     return null;
   }
 }
 
-export function unpackHighlight(key: string, [block, lines]: PackedHighlight, classes: readonly string[]): string {
+export function unpackHighlight(key: string, [block, lines]: PackedHighlight, className: (number: number) => string | undefined): string {
   const split = key.indexOf("\0");
   const lang = key.slice(0, split);
   const code = key.slice(split + 1).split(/\r?\n/);
   const name = (number: number) => {
-    const found = classes[number - 1];
+    const found = className(number);
     if (!found) throw new Error("Unknown token class");
     return found;
   };
@@ -45,8 +50,9 @@ export function unpackHighlight(key: string, [block, lines]: PackedHighlight, cl
     let html = LINE;
     let at = 0;
     for (let i = 0; i < tokens.length; i += 2) {
-      const end = at + tokens[i]!;
-      if (!(end >= at)) throw new Error("Tokens don't match the code");
+      const length = tokens[i]!;
+      if (!Number.isInteger(length) || length < 0) throw new Error("Tokens don't match the code");
+      const end = at + length;
       html += `<span${tokens[i + 1] ? ` class="${name(tokens[i + 1]!)}"` : ""}>${escape(line.slice(at, end))}</span>`;
       at = end;
     }

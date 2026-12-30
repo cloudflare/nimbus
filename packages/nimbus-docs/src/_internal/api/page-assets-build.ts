@@ -526,15 +526,12 @@ async function readSavedHighlights(
       return ignored("are damaged");
     const classes = rules.map(classOfRule);
     return (entries as [key: string, ...PackedHighlight][]).map(([key, block, lines]) => {
-      const used = [...new Set([block, ...lines.flatMap((line) => line.filter((_, i) => i % 2))])]
-        .filter(Boolean)
-        .map((number) => number - 1);
-      return [
-        key,
-        unpackHighlight(key, [block, lines], classes),
-        used.map((at) => classes[at]!),
-        used.map((at) => rules[at]).join("\n"),
-      ];
+      const used = new Set<number>();
+      const html = unpackHighlight(key, [block, lines], (number) => {
+        used.add(number - 1);
+        return classes[number - 1];
+      });
+      return [key, html, [...used].map((at) => classes[at]!), [...used].map((at) => rules[at]).join("\n")];
     });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -549,7 +546,7 @@ function encodeSavedHighlights(
   entries: readonly SavedHighlight[],
 ): string {
   const rules = [...new Set(entries.flatMap(([, , , css]) => css.split("\n").filter(Boolean)))];
-  const classes = rules.map(classOfRule);
+  const classes = new Map(rules.map((rule, at) => [classOfRule(rule), at + 1]));
   const rows = entries.flatMap(([key, html]) => {
     const packed = packHighlight(key, html, classes);
     return packed ? [[key, ...packed]] : [];

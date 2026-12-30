@@ -248,31 +248,31 @@ test("highlighted code a build uses again is saved as the most recent", async ()
 });
 
 test("a highlight is saved as its tokens' lengths and classes, and comes back the same", () => {
-  const classes = ["nb-shiki-1", "nb-shiki-x"];
+  const classes = new Map([["nb-shiki-1", 1], ["nb-shiki-x", 2]]);
   const line = (inner: string) => `<span class="line">${inner}</span>`;
   const token = (inner: string) => `<span class="nb-shiki-x">${inner}</span>`;
   const html = figure(`${line(`${token(`{"a": "&#x3C;b> `)}<span>&#x26; &#x26;#x3C;"}</span>`)}\n${line("")}\n${line(token("😀"))}`);
   const key = `json\0{"a": "<b> & &#x3C;"}\r\n\n😀`;
   const packed = packHighlight(key, html, classes);
   assert.deepEqual(packed, [1, [[11, 2, 10, 0], [], [2, 2]]]);
-  assert.equal(unpackHighlight(key, packed!, classes), html);
+  assert.equal(unpackHighlight(key, packed!, (number) => [...classes.keys()][number - 1]), html);
   for (const other of [`# ${html} #`, html.replace("astro-code", "hidden"), html.replace("<span>", '<span onclick="x">'), html.replace("😀", "x"), ""])
     assert.equal(packHighlight(key, other, classes), null);
 });
 
 test("saved tokens can't show anything but the code in the key", () => {
-  const classes = ["nb-shiki-1"];
   const packed: Array<[block: number, lines: number[][]]> = [
     [1, []],
     [1, [[2, 0], [0, 0]]],
     [1, [[1, 0]]],
     [1, [[3, 0]]],
     [1, [[3, 0, -1, 0]]],
-    [1, [[Number.NaN, 0]]],
+    [1, [[0.5, 0, 1.5, 0]]],
+    [1, [["2" as never, 0]]],
     [1, [[2, 2]]],
     [0, [[2, 0]]],
   ];
-  for (const tokens of packed) assert.throws(() => unpackHighlight("json\0{}", tokens, classes), JSON.stringify(tokens));
+  for (const tokens of packed) assert.throws(() => unpackHighlight("json\0{}", tokens, (number) => ["nb-shiki-1"][number - 1]), JSON.stringify(tokens));
 });
 
 test("only rules that set Shiki's variables on a token class count as saved styles", () => {
