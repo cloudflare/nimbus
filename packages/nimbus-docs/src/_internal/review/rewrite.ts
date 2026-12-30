@@ -24,8 +24,8 @@ const sameKind = (a: Block, b: Block | undefined) => a.node.type === b?.node.typ
 /**
  * Finds text of a page's source in its file after a site's own Vite plugin rewrote that
  * source. A block is found if it has the same text in the same place, and no block
- * beside it came or went. Reordered blocks can't be told from renamed ones, so a plugin
- * has to keep the order.
+ * beside it came or went. A block swapped for another can't be told from a renamed one,
+ * so a plugin has to keep every block in its place.
  */
 export function keptBlocks(file: ReviewFile, rewritten: string): (from: number, to: number) => { from: number; to: number } | undefined {
   const kept: { start: number; end: number; shift: number }[] = [];
