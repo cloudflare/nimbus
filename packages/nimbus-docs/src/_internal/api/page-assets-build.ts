@@ -70,13 +70,13 @@ import {
   highlightsComputed,
   highlightsLoaded,
   isSavedCodeStyleRule,
-  isSavedHighlight,
   loadHighlights,
   restoreCodeStyleCSS,
   savedHighlights,
   setTokenClassSink,
   type SavedHighlight,
 } from "../code-style-registry.js";
+import { packHighlight, unpackHighlight, type PackedHighlight } from "./saved-highlights.js";
 import { resolveApiAssetLinks } from "./page-assets-links.js";
 import { linkPolicy } from "../url.js";
 
@@ -524,59 +524,36 @@ async function readSavedHighlights(
       !Array.isArray(entries)
     )
       return ignored("are damaged");
-    const saved: SavedHighlight[] = [];
-    let rejected = 0;
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 3) return ignored("are damaged");
-      const [key, html, indexes] = entry as unknown[];
-      if (
-        typeof key !== "string" ||
-        typeof html !== "string" ||
-        !Array.isArray(indexes) ||
-        !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
-      )
-        return ignored("are damaged");
-      if (!isSavedHighlight(key, html)) {
-        rejected++;
-        continue;
-      }
-      const own = (indexes as number[]).map((i) => rules[i] as string);
-      saved.push([
+    const classes = rules.map(classOfRule);
+    return (entries as [key: string, ...PackedHighlight][]).map(([key, block, lines]) => {
+      const used = [...new Set([block, ...lines.flatMap((line) => line.filter((_, i) => i % 2))])]
+        .filter(Boolean)
+        .map((number) => number - 1);
+      return [
         key,
-        html,
-        own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
-        own.join("\n"),
-      ]);
-    }
-    if (rejected > 0)
-      warn(
-        `Dropped ${rejected} saved code highlight${rejected === 1 ? "" : "s"} whose HTML doesn't match the code; that code is highlighted again.`,
-      );
-    return saved;
+        unpackHighlight(key, [block, lines], classes),
+        used.map((at) => classes[at]!),
+        used.map((at) => rules[at]).join("\n"),
+      ];
+    });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return ignored("are damaged");
   }
 }
 
+const classOfRule = (rule: string) => rule.slice(1, rule.search(/[\s{]/));
+
 function encodeSavedHighlights(
   environment: string,
   entries: readonly SavedHighlight[],
 ): string {
-  const rules: string[] = [];
-  const index = new Map<string, number>();
-  const rows = entries.map(([key, html, , css]) => [
-    key,
-    html,
-    css
-      .split("\n")
-      .filter(Boolean)
-      .map((rule) => {
-        let at = index.get(rule);
-        if (at === undefined) index.set(rule, (at = rules.push(rule) - 1));
-        return at;
-      }),
-  ]);
+  const rules = [...new Set(entries.flatMap(([, , , css]) => css.split("\n").filter(Boolean)))];
+  const classes = rules.map(classOfRule);
+  const rows = entries.flatMap(([key, html]) => {
+    const packed = packHighlight(key, html, classes);
+    return packed ? [[key, ...packed]] : [];
+  });
   const body = JSON.stringify({ environment, rules, entries: rows });
   return `${pageAssetDigest(body)}\n${body}`;
 }
@@ -586,8 +563,7 @@ async function saveHighlights(cacheDirectory: string): Promise<void> {
   const baseline = savedHighlightState.baseline.get(filename);
   if (!baseline || !highlightsLoaded(filename)) return;
   if (highlightsComputed() === baseline.computed) return;
-  // Only what the next build will accept, so nothing is dropped and saved again.
-  let entries = savedHighlights().entries.filter(([key, html]) => isSavedHighlight(key, html));
+  let { entries } = savedHighlights();
   let bytes = encodeSavedHighlights(baseline.environment, entries);
   // Over budget: drop the oldest tenth and measure the real file again.
   while (Buffer.byteLength(bytes) > SAVED_HIGHLIGHT_BYTES && entries.length) {

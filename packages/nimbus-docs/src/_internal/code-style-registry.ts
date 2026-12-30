@@ -214,43 +214,6 @@ export function highlightOnce(
 
 export type SavedHighlight = [key: string, html: string, classes: string[], rules: string];
 
-const HIGHLIGHT_FIGURE =
-  /^<figure class="nb-code-figure" data-nb-lang="([^"<>]*)"><pre class="shiki shiki-themes github-light github-dark nb-shiki-[a-z0-9]+ astro-code" tabindex="0" data-nb-lang="([^"<>]*)"><code>(.*)<\/code><\/pre><\/figure>$/s;
-const LINE_START = '<span class="line">';
-const LINE_END = "</span>";
-const TOKEN = /<span(?: class="nb-shiki-[a-z0-9]+")?>([^<&]*(?:&#x(?:26|3C);[^<&]*)*)<\/span>/y;
-
-function isHighlightedLine(html: string, code: string): boolean {
-  if (!html.startsWith(LINE_START) || !html.endsWith(LINE_END)) return false;
-  const end = html.length - LINE_END.length;
-  let at = LINE_START.length;
-  let read = 0;
-  while (at < end) {
-    TOKEN.lastIndex = at;
-    const text = TOKEN.exec(html)?.[1]?.replaceAll("&#x3C;", "<").replaceAll("&#x26;", "&");
-    const splitsCharacter = text !== undefined && /^[\udc00-\udfff]/.test(text);
-    if (text === undefined || splitsCharacter || !code.startsWith(text, read)) return false;
-    read += text.length;
-    at = TOKEN.lastIndex;
-  }
-  return at === end && read === code.length;
-}
-
-/**
- * Whether saved highlighted HTML is the code figure Shiki writes for the code
- * in its key: a span per line, holding only token spans, around exactly that
- * line. A saved file is a cache anyone with the file can edit, so nothing else
- * is trusted into a page.
- */
-export function isSavedHighlight(key: string, html: string): boolean {
-  const lang = key.slice(0, key.indexOf("\0"));
-  const [, figureLang, preLang, inner] = HIGHLIGHT_FIGURE.exec(html) ?? [];
-  if (figureLang !== lang || preLang !== lang) return false;
-  const code = key.slice(lang.length + 1).split(/\r?\n/);
-  const lines = inner!.split("\n");
-  return lines.length === code.length && lines.every((line, i) => isHighlightedLine(line, code[i]!));
-}
-
 const CODE_STYLE_RULE = /^\.nb-shiki-[a-z0-9]+\{(?:--shiki-[a-z-]+:[\w#-]+(?:;--shiki-[a-z-]+:[\w#-]+)*)?\}$/;
 
 /** Whether a saved CSS rule only sets Shiki's colour and font variables on a token class. */
