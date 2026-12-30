@@ -1,37 +1,56 @@
 import { parseLike, type MdastNode } from "./lookup.js";
 import type { ReviewFile } from "./state.js";
 
-interface Kept {
+interface Block {
+  node: MdastNode;
+  text: string;
   start: number;
   end: number;
-  shift: number;
 }
 
 const PROSE = new Set(["paragraph", "heading"]);
 
-const kinds = (node: MdastNode) => (node.children ?? []).map((child) => `${child.type}:${child.name ?? ""}`).join();
+const blocksIn = (node: MdastNode, source: string): Block[] =>
+  PROSE.has(node.type)
+    ? []
+    : (node.children ?? []).map((child) => {
+        const start = child.position?.start.offset ?? 0;
+        const end = child.position?.end.offset ?? start;
+        return { node: child, text: source.slice(start, end), start, end };
+      });
+
+const sameKind = (a: Block, b: Block | undefined) => a.node.type === b?.node.type && a.node.name === b.node.name;
 
 /**
  * Finds text of a page's source in its file after a site's own Vite plugin rewrote that
- * source. Blocks are matched by their place, never by their text, which can repeat: a
- * block is found only if it reads the same in both and no block beside it came or went.
+ * source. A block is found only if it has the same text in the same place, and the file
+ * has that text once: otherwise it could be another copy that the plugin moved there.
  */
 export function keptBlocks(file: ReviewFile, rewritten: string): (from: number, to: number) => { from: number; to: number } | undefined {
-  const kept: Kept[] = [];
+  const copies = new Map<string, number>();
+  const count = (node: MdastNode) => {
+    for (const block of blocksIn(node, file.text)) {
+      copies.set(block.text, (copies.get(block.text) ?? 0) + 1);
+      count(block.node);
+    }
+  };
+  const kept: { start: number; end: number; shift: number }[] = [];
   const match = (before: MdastNode, after: MdastNode) => {
-    if (kinds(before) !== kinds(after)) return;
-    before.children?.forEach((block, index) => {
-      const other = after.children![index]!;
-      const [at, until] = [block.position?.start.offset, block.position?.end.offset];
-      const [start, end] = [other.position?.start.offset, other.position?.end.offset];
-      if (at === undefined || until === undefined || start === undefined || end === undefined) return;
-      if (file.text.slice(at, until) === rewritten.slice(start, end)) kept.push({ start, end, shift: at - start });
-      else if (!PROSE.has(block.type)) match(block, other);
+    const old = blocksIn(before, file.text);
+    const now = blocksIn(after, rewritten);
+    if (old.length !== now.length || !old.every((block, index) => sameKind(block, now[index]))) return;
+    old.forEach((block, index) => {
+      const { node, text, start, end } = now[index]!;
+      if (text !== block.text) match(block.node, node);
+      else if (text && copies.get(text) === 1) kept.push({ start, end, shift: block.start - start });
     });
   };
   try {
     const [before, after] = [parseLike(file, file.text), parseLike(file, rewritten)];
-    if (before && after) match(before, after);
+    if (before && after) {
+      count(before);
+      match(before, after);
+    }
   } catch {
     return () => undefined;
   }
