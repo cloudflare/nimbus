@@ -69,12 +69,14 @@ import {
   getCodeStyleCSSFor,
   highlightsComputed,
   highlightsLoaded,
+  isSavedCodeStyleRule,
   loadHighlights,
   restoreCodeStyleCSS,
   savedHighlights,
   setTokenClassSink,
   type SavedHighlight,
 } from "../code-style-registry.js";
+import { packHighlight, unpackHighlight, type PackedHighlight } from "./saved-highlights.js";
 import { resolveApiAssetLinks } from "./page-assets-links.js";
 import { linkPolicy } from "../url.js";
 
@@ -478,6 +480,7 @@ const highlightsFile = (cacheDirectory: string) =>
 async function loadSavedHighlights(
   cacheDirectory: string,
   environment: string,
+  warn: (message: string) => void,
 ): Promise<void> {
   const filename = highlightsFile(cacheDirectory);
   if (highlightsLoaded(filename)) return;
@@ -488,7 +491,7 @@ async function loadSavedHighlights(
     environment,
     computed: highlightsComputed(),
   });
-  const load = readSavedHighlights(filename, environment)
+  const load = readSavedHighlights(filename, environment, warn)
     .then((saved) => loadHighlights(filename, saved))
     .finally(() => savedHighlightState.loading.delete(filename));
   savedHighlightState.loading.set(filename, load);
@@ -498,70 +501,56 @@ async function loadSavedHighlights(
 async function readSavedHighlights(
   filename: string,
   environment: string,
+  warn: (message: string) => void,
 ): Promise<SavedHighlight[]> {
+  const ignored = (why: string) => {
+    warn(`Saved code highlights ${why}, so API code is highlighted from scratch.`);
+    return [];
+  };
   try {
-    if ((await stat(filename)).size > SAVED_HIGHLIGHT_BYTES) return [];
+    if ((await stat(filename)).size > SAVED_HIGHLIGHT_BYTES)
+      return ignored(`are over ${SAVED_HIGHLIGHT_BYTES / 1024 / 1024} MiB`);
     const value = (await readVersionCache(filename)) as {
       environment?: unknown;
       rules?: unknown;
       entries?: unknown;
     };
     const { rules, entries } = value;
+    if (value.environment !== environment)
+      return ignored("were saved by a different Nimbus version or dependencies");
     if (
-      value.environment !== environment ||
       !Array.isArray(rules) ||
-      !rules.every(
-        (rule) =>
-          typeof rule === "string" &&
-          /^\.nb-shiki-[^\s{}]+\s*\{[^{}]*\}$/.test(rule),
-      ) ||
+      !rules.every(isSavedCodeStyleRule) ||
       !Array.isArray(entries)
     )
-      return [];
-    const saved: SavedHighlight[] = [];
-    for (const entry of entries) {
-      if (!Array.isArray(entry) || entry.length !== 3) return [];
-      const [key, html, indexes] = entry as unknown[];
-      if (
-        typeof key !== "string" ||
-        typeof html !== "string" ||
-        !Array.isArray(indexes) ||
-        !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
-      )
-        return [];
-      const own = (indexes as number[]).map((i) => rules[i] as string);
-      saved.push([
-        key,
-        html,
-        own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
-        own.join("\n"),
-      ]);
-    }
-    return saved;
-  } catch {
-    /* A missing or damaged file is a miss: highlight from source. */
-    return [];
+      return ignored("are damaged");
+    const classes = rules.map(classOfRule);
+    return (entries as [key: string, ...PackedHighlight][]).map(([key, block, lines]) => {
+      const used = new Set<number>();
+      const html = unpackHighlight(key, [block, lines], (number) => {
+        used.add(number - 1);
+        return classes[number - 1];
+      });
+      return [key, html, [...used].map((at) => classes[at]!), [...used].map((at) => rules[at]).join("\n")];
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    return ignored("are damaged");
   }
 }
+
+const classOfRule = (rule: string) => rule.slice(1, rule.search(/[\s{]/));
 
 function encodeSavedHighlights(
   environment: string,
   entries: readonly SavedHighlight[],
 ): string {
-  const rules: string[] = [];
-  const index = new Map<string, number>();
-  const rows = entries.map(([key, html, , css]) => [
-    key,
-    html,
-    css
-      .split("\n")
-      .filter(Boolean)
-      .map((rule) => {
-        let at = index.get(rule);
-        if (at === undefined) index.set(rule, (at = rules.push(rule) - 1));
-        return at;
-      }),
-  ]);
+  const rules = [...new Set(entries.flatMap(([, , , css]) => css.split("\n").filter(Boolean)))];
+  const classes = new Map(rules.map((rule, at) => [classOfRule(rule), at + 1]));
+  const rows = entries.flatMap(([key, html]) => {
+    const packed = packHighlight(key, html, classes);
+    return packed ? [[key, ...packed]] : [];
+  });
   const body = JSON.stringify({ environment, rules, entries: rows });
   return `${pageAssetDigest(body)}\n${body}`;
 }
@@ -766,7 +755,7 @@ export async function prepareApiAssetVersion(
       /* Rebuild missing or corrupt cache entries from source. */
     }
   }
-  await loadSavedHighlights(writer.cacheDirectory, environment);
+  await loadSavedHighlights(writer.cacheDirectory, environment, warn);
   const { source, raw } = await load();
   const bypass = externalReferenceReason(raw);
   const warnKey = `${preparedMarkdownRootKey(root)}\0${target.family}`;

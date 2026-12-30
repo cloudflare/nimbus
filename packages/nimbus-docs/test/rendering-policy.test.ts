@@ -1347,7 +1347,7 @@ test("dev setup preserves pre-registered request styles", async (t) => {
   await integration.serverSetup({
     server: {
       middlewares: { use: () => {} },
-      watcher: { on: () => {} },
+      watcher: { add: () => {}, on: () => {} },
       config: { logger: { error: () => {} } },
     },
   } as never);
