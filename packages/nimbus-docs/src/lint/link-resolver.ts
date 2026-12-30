@@ -320,8 +320,10 @@ function stripBase(path: string, base: string): string | null {
   if (base === "") return path;
   const pathname = pathnameOf(path);
   const suffix = path.slice(pathname.length);
-  if (pathname === base || pathname === `${base}/`) return `/${suffix}`;
-  return pathname.startsWith(`${base}/`) ? `${pathname.slice(base.length)}${suffix}` : null;
+  const segments = pathname.split("/");
+  const depth = base.split("/").length;
+  if (decode(segments.slice(0, depth).join("/")) !== base) return null;
+  return `/${segments.slice(depth).join("/")}${suffix}`;
 }
 
 function withQuery(destination: string, from: string): string {

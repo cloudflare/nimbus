@@ -419,3 +419,13 @@ test("an unforced rule over Astro's redirect page: Netlify serves the page, Clou
   const forced = { ...truth, redirects: [r("/old", "/good", 301, true)], redirectRules: "netlify" as const };
   assert.deepEqual(errors(lint(forced, "[Old](/old)")), []);
 });
+
+test("a percent-encoded rule under a non-ASCII base is followed as the platform rule it is", () => {
+  const diags = lint(
+    { base: "/café", knownRoutes: ["/new"], redirects: [r("/caf%C3%A9/old", "/caf%C3%A9/new")] },
+    "[Old](/old?lang=fr)",
+  );
+  assert.deepEqual(redirected(diags), [
+    `"/old?lang=fr" redirects to "/new?lang=fr" — link to the destination directly.`,
+  ]);
+});

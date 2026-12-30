@@ -136,9 +136,17 @@ function redirectPath(url: string): string {
   return url.replace(/[^!-~]/gu, (c) => encodeURIComponent(c));
 }
 
-// A rule's second field: a path or an absolute URL. A line without one (an
-// older file's unencoded space) is no rule, so it reserves no source.
+// Netlify allows `name=value` query conditions between a rule's two paths.
+const QUERY_CONDITION = /^[^/=]+=/u;
 const DESTINATION = /^(?:\/|[a-z][a-z0-9+.-]*:\/\/)/iu;
+
+/** The path a line redirects, or null when it isn't a rule: a line an older
+ * version split at an unencoded space reserves no source. */
+function ruleSource(line: string): string | null {
+  const [source, ...fields] = line.split(/\s+/);
+  const destination = fields.find((field) => !QUERY_CONDITION.test(field));
+  return source && destination && DESTINATION.test(destination) ? redirectPath(source) : null;
+}
 
 // Existing content is kept verbatim and existing sources win, so re-running over
 // a user's `public/_redirects` (or our own prior output) is idempotent.
@@ -146,24 +154,29 @@ export function formatRedirectsFile(
   existing: string | null,
   redirects: readonly NormalizedRedirect[],
 ): string {
-  const existingSources = new Set<string>();
+  const sources = new Set<string>();
   const existingLines: string[] = [];
   if (existing) {
     for (const line of existing.split("\n")) {
       existingLines.push(line);
       const trimmed = line.trim();
       if (trimmed === "" || trimmed.startsWith("#")) continue;
-      const [source, destination] = trimmed.split(/\s+/);
-      if (source && destination && DESTINATION.test(destination)) existingSources.add(redirectPath(source));
+      const source = ruleSource(trimmed);
+      if (source !== null) sources.add(source);
     }
     while (existingLines.length > 0 && existingLines.at(-1)!.trim() === "") {
       existingLines.pop();
     }
   }
 
-  const appended = redirects
-    .filter((r) => !existingSources.has(redirectPath(r.from)))
-    .map((r) => `${redirectPath(r.from)} ${redirectPath(r.to)} ${r.status}`);
+  const appended: string[] = [];
+  for (const redirect of redirects) {
+    const from = redirectPath(redirect.from);
+    const to = redirectPath(redirect.to);
+    if (from === to || sources.has(from)) continue;
+    sources.add(from);
+    appended.push(`${from} ${to} ${redirect.status}`);
+  }
 
   const lines = [...existingLines, ...appended];
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";

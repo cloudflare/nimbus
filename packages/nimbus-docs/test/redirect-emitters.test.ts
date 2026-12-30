@@ -160,3 +160,14 @@ test("formatRedirectsFile: a line that is no rule reserves no source", () => {
   const file = formatRedirectsFile("/old page /getting started 301\n", redirects);
   assert.deepEqual(file.trim().split("\n"), ["/old page /getting started 301", "/old /new 301"]);
 });
+
+test("formatRedirectsFile: two spellings of one path make one rule, and never a redirect to itself", () => {
+  const { redirects } = normalizeRedirects({ "/a b": "/a%20b", "/c d": "/first", "/c%20d": "/second" }, "/");
+  assert.equal(formatRedirectsFile(null, redirects), "/c%20d /first 301\n");
+});
+
+test("formatRedirectsFile: an existing Netlify rule with query conditions wins", () => {
+  const { redirects } = normalizeRedirects({ "/store": "/shop" }, "/");
+  const rule = "/store id=:id tag=:tag /blog/:tag/:id 301\n";
+  assert.equal(formatRedirectsFile(rule, redirects), rule);
+});
