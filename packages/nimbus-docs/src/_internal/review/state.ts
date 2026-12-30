@@ -16,9 +16,9 @@ export interface ReviewFile {
 export interface Preparation {
   file: Omit<ReviewFile, "text">;
   base: number;
-  map: Pick<OffsetMap, "toOriginal">;
+  map: OffsetMap;
   shift: number;
-  exact?: (from: number, to: number) => boolean;
+  rewrite?: { file: ReviewFile; text: string };
 }
 
 interface Compiled {
@@ -185,15 +185,7 @@ function preparationFor(file: string, authored: string, prepared: string, loaded
   const base = baseOf(reviewed.text, authored);
   if (base !== undefined) return { file: { id, path: real, rev }, base, map: inner, shift };
   if (loaded === undefined || baseOf(reviewed.text, loaded) === undefined) return undefined;
-  const outer = createOffsetMap(reviewed.text, authored);
-  if (!outer) return undefined;
-  const map = {
-    toOriginal(offset: number, side: "start" | "end") {
-      const at = inner.toOriginal(offset, side);
-      return at === undefined ? undefined : outer.toOriginal(at, side);
-    },
-  };
-  return { file: { id, path: real, rev }, base: 0, map, shift, exact: outer.unchanged };
+  return { file: { id, path: real, rev }, base: 0, map: inner, shift, rewrite: { file: reviewed, text: authored } };
 }
 
 export function notePreparation(
@@ -211,9 +203,11 @@ export function notePreparation(
     if (scope) scope.record = record;
     return prepared;
   }
-  if (!record) return prepared;
-  const key = compiledKey(record.file.path, blankFrontmatter(prepared).slice(record.shift));
+  const real = record?.file.path ?? realPath(file);
+  if (!real) return prepared;
+  const key = compiledKey(real, blankFrontmatter(prepared).slice(prepared.charCodeAt(0) === 0xfeff ? 1 : 0));
   state.preparations.delete(key);
+  if (!record) return prepared;
   if (state.preparations.size >= MAX_PREPARATIONS) state.preparations.delete(state.preparations.keys().next().value!);
   state.preparations.set(key, record);
   return prepared;
@@ -227,15 +221,19 @@ export function noteSource(transform: object, code: string): void {
 
 export const loadedSource = (transform: object): string | undefined => loadedSources.get(transform);
 
-const compiledKey = (file: string, compiled: string) => `${file}\0${compiled}`;
-
-export function takePreparation(file: string, compiled: string): Preparation | undefined {
-  let real: string;
+function realPath(file: string): string | undefined {
   try {
-    real = realpathSync(file);
+    return realpathSync(file);
   } catch {
     return undefined;
   }
+}
+
+const compiledKey = (file: string, compiled: string) => `${file}\0${compiled}`;
+
+export function takePreparation(file: string, compiled: string): Preparation | undefined {
+  const real = realPath(file);
+  if (!real) return undefined;
   const scope = preparationScope.getStore();
   if (scope) {
     const record = scope.record;

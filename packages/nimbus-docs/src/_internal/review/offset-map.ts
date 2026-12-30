@@ -6,7 +6,6 @@ interface Run {
 
 export interface OffsetMap {
   toOriginal(offset: number, side: "start" | "end"): number | undefined;
-  unchanged(from: number, to: number): boolean;
 }
 
 const MAX_EDITS = 2000;
@@ -60,7 +59,6 @@ export function createOffsetMap(original: string, compiled: string): OffsetMap |
         ? last.original + last.length
         : undefined;
     },
-    unchanged: (from, to) => runs.some((run) => from >= run.original && to <= run.original + run.length),
   };
 }
 

@@ -280,6 +280,38 @@ describe("review source map", () => {
     assert.ok(!sources.some((source) => source.includes("seti") || source.includes("vscode-icons")));
   });
 
+  it("locks the blocks beside one a site's Vite plugin adds, removes or swaps, so no edit lands on another copy of the text", () => {
+    const section = (note: string) => `## Setup\n\nRun.\n\n${note}\n`;
+    const original = `${section("Linux only.")}\n<First />\n\n<Second />\n\n<Aside>\n\nNote.\n\n</Aside>\n\n${section("Mac only.")}`;
+    const fileURL = write("sections.mdx", original);
+    const sources = (rewritten: string) =>
+      mdxStamps(compileMdxSource(notePreparation(fileURLToPath(fileURL), rewritten, rewritten, "mdx", original), fileURL)).map((item) => sourceOf(item).source);
+    assert.deepEqual(sources(section("Mac only.")), []);
+    assert.deepEqual(sources(original.replace("<First />", "Generated.\n\n<First />")), []);
+    assert.deepEqual(sources(original.replace("<First />", "")), []);
+    assert.deepEqual(sources(original.replace("<First />", "Generated.")), []);
+    const [before, after] = [["## Setup", "Run.", "Linux only."], ["## Setup", "Run.", "Mac only."]];
+    assert.deepEqual(sources(original.replace("<First />", '<First icon="new" />')), [...before, "Note.", ...after]);
+    assert.deepEqual(sources(original.replace("Note.", "Note.\n\nGenerated.")), [...before, ...after]);
+  });
+
+  it("locks a paragraph a site's Vite plugin shortened", () => {
+    const original = "The quick brown fox.\n\nLast words.\n";
+    const fileURL = write("shortened.mdx", original);
+    const rewritten = original.replace("The quick ", "");
+    const stamps = mdxStamps(compileMdxSource(notePreparation(fileURLToPath(fileURL), rewritten, rewritten, "mdx", original), fileURL));
+    assert.deepEqual(stamps.map((item) => sourceOf(item).source), ["Last words."]);
+  });
+
+  it("forgets how an .mdx source mapped once the file has changed under it", () => {
+    const original = "Run.\n\nMac only.\n";
+    const fileURL = write("prepended.mdx", original);
+    const file = fileURLToPath(fileURL);
+    assert.equal(mdxStamps(compileMdxSource(notePreparation(file, original, original, "mdx", original), fileURL)).length, 2);
+    write("prepended.mdx", `Run.\n\nLinux only.\n\n${original}`);
+    assert.deepEqual(mdxStamps(compileMdxSource(notePreparation(file, original, original, "mdx", original), fileURL)), []);
+  });
+
   it("never maps a stale .mdx render onto matching text in the current file", () => {
     const section = (heading: string, note: string) => `## ${heading}\n\nRun.\n\n${note}\n`;
     const stale = `${section("Setup", "Linux only.")}\n${section("Setup", "Mac only.")}`;
@@ -478,23 +510,20 @@ describe("review source map", () => {
     assert.ok(html(createDefaultMarkdownProcessor({ hastPlugins: [tableScroll()] })).includes("data-nbr"));
     const impostor = { name: "nimbus:reorder", element: { filter: ["p"], visit() {} } };
     assert.ok(!html(createDefaultMarkdownProcessor({ hastPlugins: [impostor as never] })).includes("data-nbr"));
-    let ran = false;
+    const extra = { name: "extra", element: { filter: ["p"], visit() {} } };
     const late: unknown[] = [];
-    const processor = createDefaultMarkdownProcessor({ hastPlugins: [tableScroll(), late as never] });
-    late.push({ name: "late", element: { filter: ["p"], visit: () => void (ran = true) } });
-    assert.ok(html(processor).includes("data-nbr"));
-    assert.equal(ran, false);
-    const extra = { name: "extra", element: { filter: ["p"], visit: () => void (ran = true) } };
-    assert.throws(() => (processor.options.hastPlugins as unknown[]).push(extra), TypeError);
-    assert.throws(() => (processor.options.mdastPlugins as unknown[]).unshift(extra), TypeError);
-    assert.throws(() => Object.assign(processor.options, { hastPlugins: [...processor.options.hastPlugins, extra] }), TypeError);
-    assert.throws(() => Object.assign(processor, { options: { ...processor.options, hastPlugins: [extra] } }), TypeError);
-    processor.options.features.gfm = true;
-    const admonished = configureAdmonitions(processor, { contentDirs: ["/docs"] });
-    assert.throws(() => (admonished.options.mdastPlugins as unknown[]).push(extra), TypeError);
-    assert.throws(() => Object.assign(admonished.options, { hastPlugins: [extra] }), TypeError);
-    assert.ok(html(processor).includes("data-nbr"));
-    assert.equal(ran, false);
+    const nested = createDefaultMarkdownProcessor({ hastPlugins: [tableScroll(), late as never] });
+    assert.ok(html(nested).includes("data-nbr"));
+    late.push(extra);
+    assert.ok(!html(nested).includes("data-nbr"));
+    for (const slot of ["hastPlugins", "mdastPlugins"] as const) {
+      const processor = createDefaultMarkdownProcessor({ hastPlugins: [tableScroll()] });
+      const admonished = configureAdmonitions(processor, { contentDirs: ["/docs"] });
+      assert.ok(html(processor).includes("data-nbr"));
+      assert.ok(html(admonished).includes("data-nbr"));
+      (admonished.options[slot] as unknown[]).push({ name: "extra" });
+      assert.ok(!html(admonished).includes("data-nbr"), slot);
+    }
   });
 
   it("stamps pages whose own HTML plugins are marked with trustForReview, and tells them review is on", () => {
