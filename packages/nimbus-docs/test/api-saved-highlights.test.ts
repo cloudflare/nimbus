@@ -231,7 +231,7 @@ test("a highlights file from another environment is ignored with a warning", asy
       (message) => warnings.push(message),
     );
     assert.deepEqual(warnings, [
-      "Saved code highlights were saved by a different Nimbus version, dependencies or platform, so API code is highlighted from scratch.",
+      "Saved code highlights were saved by a different Nimbus version or dependencies, so API code is highlighted from scratch.",
     ]);
   }));
 
@@ -254,6 +254,9 @@ test("only Shiki's markup around exactly the code in the key counts as a saved h
   assert.ok(!isSavedHighlight("json\0{}", figure(`<script>{}</script>`)), "unknown tag");
   assert.ok(!isSavedHighlight("json\0{} &x", figure(`{} &x`)), "bare ampersand");
   assert.ok(!isSavedHighlight("json\0{}", figure(`{}<!-- -->`)), "comment");
+  assert.ok(!isSavedHighlight("json\0&", figure(`&am<span>p;</span>`)), "an entity split by a span");
+  assert.ok(!isSavedHighlight("json\0\u0080", figure(`&#128;`)), "an entity browsers read as another character");
+  assert.ok(!isSavedHighlight(`json\0${Object}`, figure(`&constructor;`)), "an unknown entity");
   assert.ok(!isSavedHighlight("json\0# x", figure(`<span class="hidden"># </span>x`)), "a site class");
   assert.ok(!isSavedHighlight("json\0{}", figure(`<span class="fixed inset-0">{}</span>`)), "a layout class");
   assert.ok(isSavedHighlight("bash\0a\r\nb", figure(`<span class="line">a</span>\n<span class="line">b</span>`, "bash")), "CRLF code");
@@ -283,6 +286,13 @@ async function warningsFor(root: string, version: string) {
   return warnings;
 }
 
+function hugeStyles(original: string): string {
+  const saved = JSON.parse(original.slice(original.indexOf("\n") + 1));
+  saved.rules = [`.nb-shiki-x{--shiki-light:${"a".repeat(65_536)}}`];
+  saved.entries = [["json\0x", figure("x"), Array(9000).fill(0)]];
+  return JSON.stringify(saved);
+}
+
 test("a missing highlights file is silent, and an oversized or damaged one says why it's ignored", async () =>
   temporary(async (root) => {
     assert.deepEqual(await warningsFor(root, "first"), []);
@@ -293,6 +303,12 @@ test("a missing highlights file is silent, and an oversized or damaged one says 
     assert.deepEqual(await warningsFor(root, "damaged"), [
       "Saved code highlights are damaged, so API code is highlighted from scratch.",
     ]);
+    for (const body of ["null", hugeStyles(original)]) {
+      await writeFile(file, `${pageAssetDigest(body)}\n${body}`);
+      assert.deepEqual(await warningsFor(root, `damaged ${body.length}`), [
+        "Saved code highlights are damaged, so API code is highlighted from scratch.",
+      ]);
+    }
     await writeFile(file, original);
     await truncate(file, 65 * 1024 * 1024);
     assert.deepEqual(await warningsFor(root, "oversized"), [

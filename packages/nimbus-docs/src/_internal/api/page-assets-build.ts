@@ -507,53 +507,56 @@ async function readSavedHighlights(
     warn(`Saved code highlights ${why}, so API code is highlighted from scratch.`);
     return [];
   };
-  let value: { environment?: unknown; rules?: unknown; entries?: unknown };
   try {
     if ((await stat(filename)).size > SAVED_HIGHLIGHT_BYTES)
       return ignored(`are over ${SAVED_HIGHLIGHT_BYTES / 1024 / 1024} MiB`);
-    value = (await readVersionCache(filename)) as typeof value;
+    const value = (await readVersionCache(filename)) as {
+      environment?: unknown;
+      rules?: unknown;
+      entries?: unknown;
+    };
+    const { rules, entries } = value;
+    if (value.environment !== environment)
+      return ignored("were saved by a different Nimbus version or dependencies");
+    if (
+      !Array.isArray(rules) ||
+      !rules.every(isSavedCodeStyleRule) ||
+      !Array.isArray(entries)
+    )
+      return ignored("are damaged");
+    const saved: SavedHighlight[] = [];
+    let rejected = 0;
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 3) return ignored("are damaged");
+      const [key, html, indexes] = entry as unknown[];
+      if (
+        typeof key !== "string" ||
+        typeof html !== "string" ||
+        !Array.isArray(indexes) ||
+        !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
+      )
+        return ignored("are damaged");
+      if (!isSavedHighlight(key, html)) {
+        rejected++;
+        continue;
+      }
+      const own = (indexes as number[]).map((i) => rules[i] as string);
+      saved.push([
+        key,
+        html,
+        own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
+        own.join("\n"),
+      ]);
+    }
+    if (rejected > 0)
+      warn(
+        `Dropped ${rejected} saved code highlight${rejected === 1 ? "" : "s"} whose HTML doesn't match the code; that code is highlighted again.`,
+      );
+    return saved;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return ignored("are damaged");
   }
-  const { rules, entries } = value;
-  if (value.environment !== environment)
-    return ignored("were saved by a different Nimbus version, dependencies or platform");
-  if (
-    !Array.isArray(rules) ||
-    !rules.every(isSavedCodeStyleRule) ||
-    !Array.isArray(entries)
-  )
-    return ignored("are damaged");
-  const saved: SavedHighlight[] = [];
-  let rejected = 0;
-  for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length !== 3) return ignored("are damaged");
-    const [key, html, indexes] = entry as unknown[];
-    if (
-      typeof key !== "string" ||
-      typeof html !== "string" ||
-      !Array.isArray(indexes) ||
-      !indexes.every((i) => Number.isInteger(i) && i >= 0 && i < rules.length)
-    )
-      return ignored("are damaged");
-    if (!isSavedHighlight(key, html)) {
-      rejected++;
-      continue;
-    }
-    const own = (indexes as number[]).map((i) => rules[i] as string);
-    saved.push([
-      key,
-      html,
-      own.map((rule) => rule.slice(1, rule.search(/[\s{]/))),
-      own.join("\n"),
-    ]);
-  }
-  if (rejected > 0)
-    warn(
-      `Dropped ${rejected} saved code highlight${rejected === 1 ? "" : "s"} whose HTML doesn't match the code; that code is highlighted again.`,
-    );
-  return saved;
 }
 
 function encodeSavedHighlights(

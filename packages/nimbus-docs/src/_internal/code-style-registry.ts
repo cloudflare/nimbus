@@ -216,10 +216,10 @@ export type SavedHighlight = [key: string, html: string, classes: string[], rule
 
 const HIGHLIGHT_FIGURE =
   /^<figure class="nb-code-figure" data-nb-lang="([^"<>]*)"><pre class="([^"<>]*)" tabindex="0" data-nb-lang="([^"<>]*)"><code>(.*)<\/code><\/pre><\/figure>$/s;
-const HIGHLIGHT_SPAN = /<span(?: class="([^"<>]*)")?>|<\/span>/g;
+// Shiki escapes `<` and `&` in code this way, and nothing else.
+const HIGHLIGHT_MARKUP = /<span(?: class="([^"<>]*)")?>|<\/span>|&#x3C;|&#x26;|[<&]/g;
 const HIGHLIGHT_CLASS =
   /^(?:shiki|shiki-themes|github-light|github-dark|astro-code|line|nb-shiki-[a-z0-9]+)$/;
-const ENTITIES: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
 const highlightClasses = (value: string) =>
   value.split(" ").every((token) => HIGHLIGHT_CLASS.test(token));
@@ -235,27 +235,14 @@ export function isSavedHighlight(key: string, html: string): boolean {
   const [, figureLang, preClass, preLang, inner] = HIGHLIGHT_FIGURE.exec(html) ?? [];
   if (figureLang !== lang || preLang !== lang || !highlightClasses(preClass ?? "")) return false;
   let known = true;
-  const text = inner!.replace(HIGHLIGHT_SPAN, (_, value: string | undefined) => {
-    if (value !== undefined && !highlightClasses(value)) known = false;
+  const text = inner!.replace(HIGHLIGHT_MARKUP, (markup, value: string | undefined) => {
+    if (markup === "&#x3C;") return "<";
+    if (markup === "&#x26;") return "&";
+    if (markup.length === 1 || (value !== undefined && !highlightClasses(value))) known = false;
     return "";
   });
-  if (!known || text.includes("<") || /&(?!(?:#x[\da-f]+|#\d+|[a-z]+);)/i.test(text)) return false;
-  const decoded = text.replace(
-    /&(?:#x([\da-f]+)|#(\d+)|([a-z]+));/gi,
-    (_, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
-      const point = hex ? Number.parseInt(hex, 16) : decimal ? Number(decimal) : undefined;
-      const character =
-        point === undefined
-          ? ENTITIES[name ?? ""]
-          : point <= 0x10ffff
-            ? String.fromCodePoint(point)
-            : undefined;
-      if (character === undefined) known = false;
-      return character ?? "";
-    },
-  );
   // Shiki highlights CRLF code as LF.
-  return known && decoded === key.slice(lang.length + 1).replace(/\r\n/g, "\n");
+  return known && text === key.slice(lang.length + 1).replace(/\r\n/g, "\n");
 }
 
 const CODE_STYLE_RULE = /^\.nb-shiki-[a-z0-9]+\{(?:--shiki-[a-z-]+:[\w#-]+(?:;--shiki-[a-z-]+:[\w#-]+)*)?\}$/;
