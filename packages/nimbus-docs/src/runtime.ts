@@ -1524,7 +1524,7 @@ export const getDocsStaticPaths: GetStaticPaths = async () => {
 async function collectionPaths(collection: string, entries: Awaited<ReturnType<typeof getVisibleEntries>>) {
   const nav = await shortDigest(await buildStructuralTree(collection));
   // The dev server never reuses a page, and reads headings one page at a time.
-  const partials = import.meta.env?.DEV ? undefined : await partialsApiContent();
+  const partials = import.meta.env?.DEV ? undefined : await shortDigest(await partialsApiContent());
   return Promise.all(
     entries.map(async (entry) => ({
       params: { slug: entryRouteKey(entry.id) },
@@ -1546,7 +1546,7 @@ async function shortDigest(value: unknown): Promise<string> {
  * its route's dependency hash. Any partial may reach any page, so what the
  * partials show counts for every page.
  */
-async function sharedDataDigest(entry: ApiContentEntry & { collection: string; id: string }, partials: unknown[]): Promise<string> {
+async function sharedDataDigest(entry: ApiContentEntry & { collection: string; id: string }, partials: string): Promise<string> {
   const { getPreparedHeadings } = await import("./_internal/prepared-headings.js");
   return shortDigest([await getPreparedHeadings(entry.collection, entry.id), await apiContentOf(entry), partials]);
 }

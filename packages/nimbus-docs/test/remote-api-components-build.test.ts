@@ -28,13 +28,21 @@ import { getDocsPage, getDocsStaticPaths } from "@cloudflare/nimbus-docs/runtime
 import ApiExample from "@/components/ui/api-example/ApiExample.astro";
 import ApiFields from "@/components/ui/api-fields/ApiFields.astro";
 import ApiOperations from "@/components/ui/api-operations/ApiOperations.astro";
+import Render from "../components/Render.astro";
 export const prerender = true;
 export const getStaticPaths = getDocsStaticPaths;
 const page = await getDocsPage(Astro);
 if (page instanceof Response) return page;
 const { Content } = page;
 ---
-<main><Content components={{ ApiExample, ApiFields, ApiOperations }} /></main>`;
+<main><Content components={{ ApiExample, ApiFields, ApiOperations, Render }} /></main>`;
+
+const RENDER = `---
+import { getEntry, render } from "astro:content";
+import ApiOperations from "@/components/ui/api-operations/ApiOperations.astro";
+const { Content } = await render(await getEntry("partials", Astro.props.file));
+---
+<Content components={{ ApiOperations }} />`;
 
 const API_PAGE = `---
 import { getApiRoute, getApiStaticPaths } from "@cloudflare/nimbus-docs/runtime";
@@ -145,9 +153,11 @@ before(async () => {
 async function guide(pages: Record<string, string>, logs?: string[], versions: string[] | null = ["v1"], incremental = false) {
   const files: Record<string, string> = {
     "src/content.config.ts": `import { defineCollection } from "astro:content";
-import { docsCollection } from "@cloudflare/nimbus-docs/content";
-export const collections = { docs: defineCollection(docsCollection()) };`,
+import { docsCollection, partialsCollection } from "@cloudflare/nimbus-docs/content";
+export const collections = { docs: defineCollection(docsCollection()), partials: defineCollection(partialsCollection()) };`,
     "src/pages/[...slug].astro": DOCS_PAGE,
+    "src/components/Render.astro": RENDER,
+    "src/content/partials/ping.mdx": '<ApiOperations coordinates={["api:ping"]} />\n',
   };
   for (const [name, body] of Object.entries(pages)) files[`src/content/docs/${name}.mdx`] = `---\ntitle: Guide\n---\n\n${body}\n`;
   const root = await site("nimbus-remote-guide-", files);
@@ -240,7 +250,7 @@ test("incremental build: the API site's redeploy rebuilds only the pages showing
   const spec = await readFile(fixture("v2.yaml"), "utf8");
   const logs: string[] = [];
   const { dist, build } = await guide(
-    { forecast: '<ApiOperations coordinates={["api:getForecast"]} />', plain: "Nothing." },
+    { forecast: '<ApiOperations coordinates={["api:getForecast"]} />', plain: "Nothing.", shared: '<Render file="ping" />' },
     logs,
     ["v1"],
     true,
@@ -249,7 +259,7 @@ test("incremental build: the API site's redeploy rebuilds only the pages showing
     logs.length = 0;
     await build();
     const lines = logs.join("").replace(/\x1b\[[0-9;]*m/g, "").split("\n");
-    return ["forecast", "plain"].filter((name) => {
+    return ["forecast", "plain", "shared"].filter((name) => {
       const line = lines.find((entry) => entry.includes(`\u251c\u2500 /${name}/index.html `));
       assert.ok(line, `${name} appears in the build log`);
       return !/\((cached|restored)\)/.test(line);
@@ -261,9 +271,16 @@ test("incremental build: the API site's redeploy rebuilds only the pages showing
     apiDist = await apiSite(unrelated);
     assert.deepEqual(await rebuilt(), []);
 
-    apiDist = await apiSite(unrelated.replace("summary: Get a forecast", "summary: Read a forecast"));
+    const forecast = unrelated.replace("summary: Get a forecast", "summary: Read a forecast");
+    apiDist = await apiSite(forecast);
     assert.deepEqual(await rebuilt(), ["forecast"]);
     assert.match(await readFile(path.join(dist, "forecast/index.html"), "utf8"), /Read a forecast/);
+
+    const ping = forecast.replace(/(operationId: ping\n\s+summary: ).*/, "$1Ping again");
+    assert.notEqual(ping, forecast);
+    apiDist = await apiSite(ping);
+    assert.deepEqual(await rebuilt(), ["forecast", "plain", "shared"]);
+    assert.match(await readFile(path.join(dist, "shared/index.html"), "utf8"), /Ping again/);
   } finally {
     apiDist = live;
   }
