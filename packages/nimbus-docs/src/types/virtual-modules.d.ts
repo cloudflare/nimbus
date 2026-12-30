@@ -33,6 +33,8 @@ declare module "virtual:nimbus/config" {
   export const config: import("../types.js").RuntimeNimbusConfig;
   export const indexedCollections: readonly string[];
   export const emptyCollections: readonly string[];
+  /** Collections made with `partialsCollection()`. */
+  export const partialCollections: readonly string[];
   /** Whether `content.config.ts` provably declares no `docs` collection. */
   export const primaryCollectionAbsent: boolean;
   /**

@@ -18,6 +18,7 @@ import {
   loadMountContext,
   loadNestedLlmsSections,
   loadNimbusConfig,
+  loadPartialCollections,
   loadPrimaryCollectionAbsent,
   loadUnreadCollectionRoutes,
   loadVersionAlternates,
@@ -78,6 +79,7 @@ import {
   renderEntryAsMarkdown,
   type RenderEntryAsMarkdownOptions,
 } from "./_internal/transform.js";
+import { hasCitation, resolveCitations } from "./_internal/api/citations.js";
 import { apiLlmsFullBlock, buildLlmsFullMarkdown } from "./_internal/llms-full.js";
 import { isDiscoverable } from "./_internal/discoverability.js";
 import {
@@ -1483,8 +1485,9 @@ async function resolveProseRoute<C extends string>(
  * Each path carries a `cacheKey` for Astro's experimental incremental build:
  * the entry's `digest` plus a digest of the collection's navigation tree,
  * which the sidebar, breadcrumbs and prev/next links are drawn from, so a
- * sibling's rename rebuilds the pages that show it. An entry without a
- * `digest` gets no key and is rendered every build. This is a no-op when
+ * sibling's rename rebuilds the pages that show it, and a digest of the
+ * page's headings and the API links and operations it shows. An entry without
+ * a `digest` gets no key and is rendered every build. This is a no-op when
  * `experimental.incrementalBuild` is not enabled in `astro.config.ts`.
  *
  * Usage:
@@ -1519,15 +1522,60 @@ export const getDocsStaticPaths: GetStaticPaths = async () => {
 };
 
 async function collectionPaths(collection: string, entries: Awaited<ReturnType<typeof getVisibleEntries>>) {
-  const tree = await buildStructuralTree(collection);
-  const bytes = new TextEncoder().encode(JSON.stringify(tree));
+  const nav = await shortDigest(await buildStructuralTree(collection));
+  // The dev server never reuses a page, and reads headings one page at a time.
+  const partials = import.meta.env?.DEV ? undefined : await partialsApiContent();
+  return Promise.all(
+    entries.map(async (entry) => ({
+      params: { slug: entryRouteKey(entry.id) },
+      props: { entry },
+      cacheKey:
+        entry.digest == null || !partials ? undefined : `${entry.digest}:${nav}:${await sharedDataDigest(entry, partials)}`,
+    })),
+  );
+}
+
+async function shortDigest(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  const nav = Array.from(hash.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
-  return entries.map((entry) => ({
-    params: { slug: entryRouteKey(entry.id) },
-    props: { entry },
-    cacheKey: entry.digest == null ? undefined : `${entry.digest}:${nav}`,
-  }));
+  return Array.from(hash.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * What a page shows of the modules `incremental-content-data.ts` keeps out of
+ * its route's dependency hash. Any partial may reach any page, so what the
+ * partials show counts for every page.
+ */
+async function sharedDataDigest(entry: ApiContentEntry & { collection: string; id: string }, partials: unknown[]): Promise<string> {
+  const { getPreparedHeadings } = await import("./_internal/prepared-headings.js");
+  return shortDigest([await getPreparedHeadings(entry.collection, entry.id), await apiContentOf(entry), partials]);
+}
+
+type ApiContentEntry = Parameters<typeof renderEntryAsMarkdown>[0];
+
+/** The API links and operations an entry's body names, as they resolve now. */
+async function apiContentOf(entry: ApiContentEntry): Promise<unknown[]> {
+  const content: unknown[] = [];
+  if (entry.body && hasCitation(entry.body)) {
+    const { loadCitationIndex } = await import("./_internal/api/load-citation-index.js");
+    const citationIndex = await loadCitationIndex();
+    content.push(resolveCitations(entry.body, { mode: "derived", citationIndex }).code);
+  }
+  try {
+    const targets = await coordinateTargetsOf(entry);
+    if (targets) content.push([...targets]);
+  } catch {
+    // Rendering the page reports it, naming the page.
+    content.push("unresolved");
+  }
+  return content;
+}
+
+async function partialsApiContent(): Promise<unknown[]> {
+  const { getCollection } = await import("astro:content");
+  const collections = await Promise.all((await loadPartialCollections()).map((name) => getCollection(name)));
+  const content = await Promise.all(collections.flat().map(apiContentOf));
+  return content.filter((shown) => shown.length > 0);
 }
 
 /**

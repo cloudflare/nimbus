@@ -103,6 +103,11 @@ export async function loadEmptyCollections(): Promise<readonly string[]> {
   return value;
 }
 
+/** Collections made with `partialsCollection()`. */
+export async function loadPartialCollections(): Promise<readonly string[]> {
+  return (await virtualConfig()).partialCollections ?? [];
+}
+
 /**
  * Whether `content.config.ts` provably declares no `docs` collection: a
  * complete parse without it. False when the parse isn't complete (spreads,

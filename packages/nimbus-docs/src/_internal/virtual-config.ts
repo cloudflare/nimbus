@@ -54,6 +54,8 @@ export interface VirtualConfigExtras {
    * request. Empty in a full build and in dev.
    */
   getEmptyCollections?: () => Promise<readonly string[]>;
+  /** Collections made with `partialsCollection()`, read as `getIndexedCollections` is. */
+  getPartialCollections?: () => Promise<readonly string[]>;
   /**
    * Whether `content.config.ts` provably declares no `docs`, so the sidebar
    * doesn't query it. Builds only: dev keeps querying, since a config edit
@@ -160,6 +162,7 @@ export function virtualConfigPlugin(
       if (id === RESOLVED_ID) {
         const indexedCollections = await extras.getIndexedCollections();
         const emptyCollections = (await extras.getEmptyCollections?.()) ?? [];
+        const partialCollections = (await extras.getPartialCollections?.()) ?? [];
         const buildSlice = (await extras.getBuildSlice?.()) ?? null;
         const primaryCollectionAbsent = (await extras.getPrimaryCollectionAbsent?.()) ?? false;
         return (
@@ -169,6 +172,7 @@ export function virtualConfigPlugin(
           `export const apiLists = ${JSON.stringify(extras.getApiLists?.() ?? {})};\n` +
           `export const indexedCollections = ${JSON.stringify(indexedCollections)};\n` +
           `export const emptyCollections = ${JSON.stringify(emptyCollections)};\n` +
+          `export const partialCollections = ${JSON.stringify(partialCollections)};\n` +
           `export const primaryCollectionAbsent = ${JSON.stringify(primaryCollectionAbsent)};\n` +
           `export const buildSlice = ${JSON.stringify(buildSlice)};\n` +
           `export const searchIndex = ${JSON.stringify(buildSlice?.search ?? searchIndexLayout(null, [], { versions: null, routes: NO_ROUTES }, extras.base))};\n` +

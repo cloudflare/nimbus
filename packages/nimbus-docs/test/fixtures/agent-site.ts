@@ -28,6 +28,7 @@ export interface AgentSiteOptions {
   experimental?: Record<string, unknown>;
   versions?: { current: string; others: string[] };
   api?: unknown[];
+  apiReferences?: unknown[];
   rendering?: unknown;
   sidebar?: unknown;
   /** Build the sitemap, which is off by default. */
@@ -150,6 +151,7 @@ export function agentSites() {
               search: false,
               ...(options.versions ? { versions: options.versions } : {}),
               ...(options.api ? { api: options.api } : {}),
+              ...(options.apiReferences ? { apiReferences: options.apiReferences } : {}),
               ...(options.rendering ? { rendering: options.rendering } : {}),
               ...(options.sidebar ? { sidebar: options.sidebar } : {}),
             } as Parameters<typeof nimbus>[0],

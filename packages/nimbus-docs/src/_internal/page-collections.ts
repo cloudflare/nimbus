@@ -126,6 +126,16 @@ export async function resolvePageCollections(
   }
 }
 
+/** The collections made with `partialsCollection()`, by name, once their loads finish. */
+export async function resolvePartialCollections(root: URL | string): Promise<string[]> {
+  const key = preparedMarkdownRootKey(root);
+  await waitForPreparedMarkdownTransactions(key);
+  return [...(getPreparedMarkdownSnapshot(key)?.collections ?? [])]
+    .filter(([, { role }]) => role === "partials")
+    .map(([name]) => name)
+    .sort();
+}
+
 // ---------------------------------------------------------------------------
 // `.nimbus/page-collections.json` — the build's page-collection list, written
 // at `astro:build:start` for `nimbus-docs check`. A stale file is removed at
