@@ -120,7 +120,7 @@ test("a callout renders for an MDX file added outside src/ while the dev server 
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       if (!html.includes("Added callout")) {
-        const imports = await readFile(path.join(site.root, ".astro/content-modules.mjs"), "utf8");
+        const imports = await readFile(path.join(site.root, ".astro/dev-content-modules.mjs"), "utf8");
         for (const env of Object.values(vite?.environments ?? {})) {
           if (!("runner" in env)) continue;
           const runner = env.runner as import("vite/module-runner").ModuleRunner;

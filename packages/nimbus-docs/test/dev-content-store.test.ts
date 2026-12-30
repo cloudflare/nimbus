@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { createServer, type Plugin, type RunnableDevEnvironment } from "vite";
 
 import {
+  devContentImportsPlugin,
   devContentStorePlugin,
   STORE_MODULE_ID,
 } from "../src/_internal/dev-content-store.ts";
@@ -81,3 +82,36 @@ test("the store module id is Astro's", async () => {
   const consts = await import(pathToFileURL(path.join(astro, "dist/content/consts.js")).href);
   assert.equal(consts.RESOLVED_DATA_STORE_VIRTUAL_ID, STORE_MODULE_ID);
 });
+
+// With no file watcher, as when Vite misses the file's rename on Linux.
+for (const name of ["dev-content-modules.mjs", "content-modules.mjs"]) {
+  test(`a change to ${name} reaches the dev server without Vite's watcher`, async () => {
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "nimbus-dev-content-imports-")));
+    const file = path.join(root, ".astro", name);
+    await mkdir(path.dirname(file));
+    await writeFile(file, "export default 'one';");
+    const server = await createServer({
+      configFile: false,
+      logLevel: "silent",
+      root,
+      optimizeDeps: { noDiscovery: true },
+      server: { middlewareMode: true, ws: false, watch: null },
+      plugins: [devContentImportsPlugin(root)],
+    });
+    try {
+      const { runner } = server.environments.ssr as RunnableDevEnvironment;
+      const load = async () => (await runner.import(file)).default;
+      assert.equal(await load(), "one");
+
+      await writeFile(file, "export default 'two!';");
+      const deadline = Date.now() + 5_000;
+      while ((await load()) === "one" && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(await load(), "two!");
+    } finally {
+      await server.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

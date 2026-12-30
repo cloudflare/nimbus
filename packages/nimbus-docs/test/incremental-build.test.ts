@@ -137,5 +137,6 @@ test("incremental build: a page rebuilds for its key alone, its own file unchang
 
   const second = await build("two", {}, first.root);
   assert.equal(outcome(second.logs, "page-10/index.html"), "skipped");
+  assert.equal(outcome(second.logs, "page-11/index.html"), "rendered");
   assert.match(await readFile(path.join(first.root, "dist/page-11/index.html"), "utf8"), /Body of page-11\./);
 });
