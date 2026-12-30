@@ -222,19 +222,18 @@ const TOKEN = /<span(?: class="nb-shiki-[a-z0-9]+")?>([^<&]*(?:&#x(?:26|3C);[^<&
 
 function isHighlightedLine(html: string, code: string): boolean {
   if (!html.startsWith(LINE_START) || !html.endsWith(LINE_END)) return false;
-  const escaped = code.replace(/&/g, "&#x26;").replace(/</g, "&#x3C;");
   const end = html.length - LINE_END.length;
   let at = LINE_START.length;
   let read = 0;
   while (at < end) {
     TOKEN.lastIndex = at;
-    const text = TOKEN.exec(html)?.[1];
+    const text = TOKEN.exec(html)?.[1]?.replaceAll("&#x3C;", "<").replaceAll("&#x26;", "&");
     const splitsCharacter = text !== undefined && /^[\udc00-\udfff]/.test(text);
-    if (text === undefined || splitsCharacter || !escaped.startsWith(text, read)) return false;
+    if (text === undefined || splitsCharacter || !code.startsWith(text, read)) return false;
     read += text.length;
     at = TOKEN.lastIndex;
   }
-  return at === end && read === escaped.length;
+  return at === end && read === code.length;
 }
 
 /**
