@@ -9,7 +9,8 @@ import {
   type MdastVisitorContext,
 } from "satteri";
 import type { MarkdownProcessor } from "astro/markdown";
-import { isSealed, sealPlugins } from "./default-markdown-processor.js";
+import { trustPlugin } from "../markdown/trusted.js";
+import { trackCopy } from "./default-markdown-processor.js";
 import { transparentProxy } from "./transparent-proxy.js";
 import { reviewHooks } from "./review/hooks.js";
 import {
@@ -127,15 +128,15 @@ export function configureAdmonitions<T extends MarkdownProcessor>(
   >;
   // MDX inspects processor options before delegating to createMdxRenderer.
   // Override both without mutating the reusable processor or its Markdown path.
-  const copy = satteri({
+  const configured = satteri({
     ...settings,
     features: { ...settings.features },
     mdastPlugins: [
-      satteriAdmonitions(options, { ...features, ...settings.features }),
+      trustPlugin(satteriAdmonitions(options, { ...features, ...settings.features })),
       ...(settings.mdastPlugins ?? []),
     ],
   });
-  const configured = isSealed(processor) ? sealPlugins(copy) : copy;
+  trackCopy(processor, configured);
   const overrides = new Map<PropertyKey, unknown>([
     ["options", configured.options],
     ["createMdxRenderer", configured.createMdxRenderer],

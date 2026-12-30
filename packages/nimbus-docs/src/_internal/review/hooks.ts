@@ -24,6 +24,6 @@ export function reviewHooks(): ReviewHooks | undefined {
   return hooks?.active() ? hooks : undefined;
 }
 
-export function reviewStamp(options: { sitePlugins: boolean }): MdastPluginInput {
-  return (ctx) => reviewHooks()?.stamp(options, ctx) ?? null;
+export function reviewStamp(sitePlugins: () => boolean): MdastPluginInput {
+  return (ctx) => reviewHooks()?.stamp({ sitePlugins: sitePlugins() }, ctx) ?? null;
 }

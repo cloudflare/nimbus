@@ -1,37 +1,35 @@
 import { isSatteriProcessor, satteri } from "@astrojs/markdown-satteri";
 import type { Features, HastPluginInput, MdastPluginInput } from "satteri";
-import { isTrustedPlugin } from "../markdown/trusted.js";
+import { isTrustedPlugin, trustPlugin } from "../markdown/trusted.js";
 import { reviewStamp } from "./review/hooks.js";
+
+type Processor = ReturnType<typeof satteri>;
+
+const running = new WeakMap<object, Set<Processor>>();
+
+const addsSitePlugins = ({ options }: Processor) =>
+  !isTrustedPlugin(options.hastPlugins, "hast") || !isTrustedPlugin(options.mdastPlugins, "mdast");
 
 export function createDefaultMarkdownProcessor(options: {
   hastPlugins?: HastPluginInput[];
   mdastPlugins?: MdastPluginInput[];
   features?: Features;
-}): ReturnType<typeof satteri> {
-  const hastPlugins = ((options.hastPlugins ?? []) as unknown[]).flat(Infinity) as HastPluginInput[];
-  const mdastPlugins = ((options.mdastPlugins ?? []) as unknown[]).flat(Infinity) as MdastPluginInput[];
-  const sitePlugins =
-    hastPlugins.some((plugin) => !isTrustedPlugin(plugin, "hast")) || mdastPlugins.some((plugin) => !isTrustedPlugin(plugin, "mdast"));
-  return sealPlugins(
-    satteri({
-      hastPlugins,
-      mdastPlugins: [...mdastPlugins, reviewStamp({ sitePlugins })],
-      features: { ...options.features },
-    }),
-  );
+}): Processor {
+  const processors = new Set<Processor>();
+  const stamp = trustPlugin(reviewStamp(() => [...processors].some(addsSitePlugins)) as object) as MdastPluginInput;
+  const processor = satteri({
+    hastPlugins: options.hastPlugins ?? [],
+    mdastPlugins: [...(options.mdastPlugins ?? []), stamp],
+    features: { ...options.features },
+  });
+  running.set(processor, processors.add(processor));
+  return processor;
 }
 
-const sealed = new WeakSet<object>();
-
-export const isSealed = (processor: object) => sealed.has(processor);
-
-export function sealPlugins<P extends ReturnType<typeof satteri>>(processor: P): P {
-  sealed.add(processor);
-  const { options } = processor;
-  for (const key of ["hastPlugins", "mdastPlugins"] as const)
-    Object.defineProperty(options, key, { value: Object.freeze(options[key]), writable: false, configurable: false });
-  Object.defineProperty(processor, "options", { value: options, writable: false, configurable: false });
-  return processor;
+/** Also checks the plugins of `copy`, made from `processor`, before review mode edits a page. */
+export function trackCopy(processor: object, copy: Processor): void {
+  const processors = running.get(processor);
+  if (processors) running.set(copy, processors.add(copy));
 }
 
 /**
