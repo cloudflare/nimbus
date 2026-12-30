@@ -3248,6 +3248,11 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     try {
       const edited = bus.edits;
       await Promise.all([...bus.members].map((member) => member.flush()));
+      if (fileIds().some((file) => doubted.has(file))) {
+        toast("This page changed on disk. Showing the latest.");
+        await bus.reloadAll();
+        return false;
+      }
       const planned = plan();
       if (!planned || planned.from === planned.beside) return false;
       const { from: fromIndex, back } = planned;

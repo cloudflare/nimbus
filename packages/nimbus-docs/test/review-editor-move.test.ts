@@ -29,10 +29,10 @@ after(() => dom.window.close());
 
 type Call = { action: string; body: Record<string, unknown> };
 
-const start = async (html: string, reply: (call: Call) => Record<string, unknown>) => {
+const start = async (html: string, reply: (call: Call) => Record<string, unknown>, ...before: Element[]) => {
   const root = document.createElement("div");
   root.innerHTML = html;
-  document.body.replaceChildren(root);
+  document.body.replaceChildren(...before, root);
   pageFetches = 0;
   const calls: Call[] = [];
   const toasts: string[] = [];
@@ -117,6 +117,26 @@ describe("review editor: moving a block past another file's content", () => {
     );
     await nudge(root, "Create", "ArrowUp");
     assert.ok(!moves(calls).some((move) => JSON.stringify(move.beside) === JSON.stringify({ start: 0, end: 8 })));
+  });
+});
+
+describe("review editor: moving a block after the file changed elsewhere", () => {
+  it("shows the latest page instead of moving by out-of-date positions once a title save finds the change", async () => {
+    const heading = document.createElement("h1");
+    heading.textContent = "Old";
+    const title = { file: 1, kind: "frontmatter", component: null, name: "title", value: "Old", raw: "Old", start: 0, end: 3 };
+    const { root, calls, toasts } = await start(
+      `<p data-nbr="1.aa.10-13">aaa</p><p data-nbr="1.aa.15-18">bbb</p>`,
+      ({ action }) => (action === "props" ? { entries: [title] } : action === "prop" ? { prior: "zz", rev: "bb", raw: "New", start: 0, end: 3, from: 0, to: 3, delta: 0 } : {}),
+      heading,
+    );
+    heading.textContent = "New";
+    heading.dispatchEvent(new Event("input"));
+    await nudge(root, "bbb", "ArrowUp");
+    assert.equal(calls.filter((call) => call.action === "prop").length, 1);
+    assert.deepEqual(moves(calls), []);
+    assert.deepEqual(toasts, ["This page changed on disk. Showing the latest."]);
+    assert.ok(pageFetches > 0);
   });
 });
 
