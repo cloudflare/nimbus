@@ -199,7 +199,7 @@ Mark a plugin once it does these three things while `reviewing(ctx)` is true:
 
 `mdastPlugins` of your own still turn review mode off.
 
-A Vite plugin that rewrites `.mdx` source before Nimbus reads it, such as one that renames icons, leaves the rest of the page editable. Review mode locks the blocks it changed, the blocks beside one it added or removed, and text the page repeats, such as two identical headings.
+A Vite plugin that rewrites `.mdx` source before Nimbus reads it, such as one that renames icons, leaves the rest of the page editable. Review mode locks the blocks it changed, and the blocks beside one it added or removed. The plugin must keep blocks in the order they were written.
 
 Remark and rehype plugins passed to `mdx()` silently do nothing, because Nimbus parses Markdown with Sätteri, not unified. Use `markdown.mdastPlugins` and `markdown.hastPlugins` instead.
 
