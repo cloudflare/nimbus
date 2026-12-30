@@ -10,6 +10,9 @@ export type PackedHighlight = [block: number, lines: number[][]];
 const LINE = '<span class="line">';
 const TOKEN = /<span(?: class="([^"]*)")?>([^<]*)<\/span>/g;
 
+/** The second half of an emoji or other character that takes two units. */
+const HALF_CHARACTER = /[\udc00-\udfff]/;
+
 const escape = (text: string) => text.replaceAll("&", "&#x26;").replaceAll("<", "&#x3C;");
 const unescape = (text: string) => text.replaceAll("&#x3C;", "<").replaceAll("&#x26;", "&");
 
@@ -51,8 +54,9 @@ export function unpackHighlight(key: string, [block, lines]: PackedHighlight, cl
     let at = 0;
     for (let i = 0; i < tokens.length; i += 2) {
       const length = tokens[i]!;
-      if (!Number.isInteger(length) || length < 0) throw new Error("Tokens don't match the code");
       const end = at + length;
+      if (!Number.isInteger(length) || length < 0 || HALF_CHARACTER.test(line.charAt(end)))
+        throw new Error("Tokens don't match the code");
       html += `<span${tokens[i + 1] ? ` class="${name(tokens[i + 1]!)}"` : ""}>${escape(line.slice(at, end))}</span>`;
       at = end;
     }

@@ -273,6 +273,7 @@ test("saved tokens can't show anything but the code in the key", () => {
     [0, [[2, 0]]],
   ];
   for (const tokens of packed) assert.throws(() => unpackHighlight("json\0{}", tokens, (number) => ["nb-shiki-1"][number - 1]), JSON.stringify(tokens));
+  assert.throws(() => unpackHighlight("json\0😀", [1, [[1, 0, 1, 0]]], () => "nb-shiki-1"), "an emoji split in two");
 });
 
 test("only rules that set Shiki's variables on a token class count as saved styles", () => {
