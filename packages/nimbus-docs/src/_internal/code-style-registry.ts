@@ -215,34 +215,41 @@ export function highlightOnce(
 export type SavedHighlight = [key: string, html: string, classes: string[], rules: string];
 
 const HIGHLIGHT_FIGURE =
-  /^<figure class="nb-code-figure" data-nb-lang="([^"<>]*)"><pre class="([^"<>]*)" tabindex="0" data-nb-lang="([^"<>]*)"><code>(.*)<\/code><\/pre><\/figure>$/s;
-// Shiki escapes `<` and `&` in code this way, and nothing else.
-const HIGHLIGHT_MARKUP = /<span(?: class="([^"<>]*)")?>|<\/span>|&#x3C;|&#x26;|[<&]/g;
-const HIGHLIGHT_CLASS =
-  /^(?:shiki|shiki-themes|github-light|github-dark|astro-code|line|nb-shiki-[a-z0-9]+)$/;
+  /^<figure class="nb-code-figure" data-nb-lang="([^"<>]*)"><pre class="shiki shiki-themes github-light github-dark nb-shiki-[a-z0-9]+ astro-code" tabindex="0" data-nb-lang="([^"<>]*)"><code>(.*)<\/code><\/pre><\/figure>$/s;
+const LINE_START = '<span class="line">';
+const LINE_END = "</span>";
+const TOKEN = /<span(?: class="nb-shiki-[a-z0-9]+")?>([^<&]*(?:&#x(?:26|3C);[^<&]*)*)<\/span>/y;
 
-const highlightClasses = (value: string) =>
-  value.split(" ").every((token) => HIGHLIGHT_CLASS.test(token));
+function isHighlightedLine(html: string, code: string): boolean {
+  if (!html.startsWith(LINE_START) || !html.endsWith(LINE_END)) return false;
+  const escaped = code.replace(/&/g, "&#x26;").replace(/</g, "&#x3C;");
+  const end = html.length - LINE_END.length;
+  let at = LINE_START.length;
+  let read = 0;
+  while (at < end) {
+    TOKEN.lastIndex = at;
+    const text = TOKEN.exec(html)?.[1];
+    const splitsCharacter = text !== undefined && /^[\udc00-\udfff]/.test(text);
+    if (text === undefined || splitsCharacter || !escaped.startsWith(text, read)) return false;
+    read += text.length;
+    at = TOKEN.lastIndex;
+  }
+  return at === end && read === escaped.length;
+}
 
 /**
- * Whether saved highlighted HTML is the code figure this module writes for the
- * code in its key: Shiki's spans with its own classes, around exactly that
- * code. A saved file is a cache anyone with the file can edit, so nothing else
+ * Whether saved highlighted HTML is the code figure Shiki writes for the code
+ * in its key: a span per line, holding only token spans, around exactly that
+ * line. A saved file is a cache anyone with the file can edit, so nothing else
  * is trusted into a page.
  */
 export function isSavedHighlight(key: string, html: string): boolean {
   const lang = key.slice(0, key.indexOf("\0"));
-  const [, figureLang, preClass, preLang, inner] = HIGHLIGHT_FIGURE.exec(html) ?? [];
-  if (figureLang !== lang || preLang !== lang || !highlightClasses(preClass ?? "")) return false;
-  let known = true;
-  const text = inner!.replace(HIGHLIGHT_MARKUP, (markup, value: string | undefined) => {
-    if (markup === "&#x3C;") return "<";
-    if (markup === "&#x26;") return "&";
-    if (markup.length === 1 || (value !== undefined && !highlightClasses(value))) known = false;
-    return "";
-  });
-  // Shiki highlights CRLF code as LF.
-  return known && text === key.slice(lang.length + 1).replace(/\r\n/g, "\n");
+  const [, figureLang, preLang, inner] = HIGHLIGHT_FIGURE.exec(html) ?? [];
+  if (figureLang !== lang || preLang !== lang) return false;
+  const code = key.slice(lang.length + 1).split(/\r?\n/);
+  const lines = inner!.split("\n");
+  return lines.length === code.length && lines.every((line, i) => isHighlightedLine(line, code[i]!));
 }
 
 const CODE_STYLE_RULE = /^\.nb-shiki-[a-z0-9]+\{(?:--shiki-[a-z-]+:[\w#-]+(?:;--shiki-[a-z-]+:[\w#-]+)*)?\}$/;

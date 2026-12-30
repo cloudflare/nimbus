@@ -121,8 +121,9 @@ test("a stale, truncated or tampered highlights file is ignored whole", async ()
     }
   }));
 
-const figure = (inner: string, lang = "json") =>
+const lines = (inner: string, lang = "json") =>
   `<figure class="nb-code-figure" data-nb-lang="${lang}"><pre class="shiki shiki-themes github-light github-dark nb-shiki-1 astro-code" tabindex="0" data-nb-lang="${lang}"><code>${inner}</code></pre></figure>`;
+const figure = (inner: string, lang = "json") => lines(`<span class="line"><span>${inner}</span></span>`, lang);
 
 test("a rebuild whose versions are all cached leaves the file alone, even with other highlighting", async () =>
   temporary(async (root) => {
@@ -247,24 +248,34 @@ test("highlighted code a build uses again is saved as the most recent", async ()
 });
 
 test("only Shiki's markup around exactly the code in the key counts as a saved highlight", () => {
-  assert.ok(isSavedHighlight("json\0{\"a\": \"<b> & c\"}", figure(`<span class="line"><span class="nb-shiki-x">{"a": "&#x3C;b> &#x26; c"}</span></span>`)));
-  assert.ok(!isSavedHighlight("json\0{}", figure(`<span class="line">{</span>`)), "different code");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`<span onclick="x">{}</span>`)), "event handler");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`<span style="x">{}</span>`)), "unknown attribute");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`<script>{}</script>`)), "unknown tag");
-  assert.ok(!isSavedHighlight("json\0{} &x", figure(`{} &x`)), "bare ampersand");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`{}<!-- -->`)), "comment");
-  assert.ok(!isSavedHighlight("json\0&", figure(`&am<span>p;</span>`)), "an entity split by a span");
-  assert.ok(!isSavedHighlight("json\0\u0080", figure(`&#128;`)), "an entity browsers read as another character");
-  assert.ok(!isSavedHighlight(`json\0${Object}`, figure(`&constructor;`)), "an unknown entity");
-  assert.ok(!isSavedHighlight("json\0# x", figure(`<span class="hidden"># </span>x`)), "a site class");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`<span class="fixed inset-0">{}</span>`)), "a layout class");
-  assert.ok(isSavedHighlight("bash\0a\r\nb", figure(`<span class="line">a</span>\n<span class="line">b</span>`, "bash")), "CRLF code");
+  const line = (inner: string) => `<span class="line">${inner}</span>`;
+  const token = (inner: string) => `<span class="nb-shiki-x">${inner}</span>`;
+  assert.ok(isSavedHighlight("json\0{\"a\": \"<b> & c\"}", lines(line(token(`{"a": "&#x3C;b> `) + token(`&#x26; c"}`)))));
+  assert.ok(isSavedHighlight("bash\0a\r\n\nb", lines(`${line(token("a"))}\n${line("")}\n${line(token("b"))}`, "bash")), "CRLF code");
   assert.ok(isSavedHighlight("c#\0x", figure("x", "c#")), "a language with a symbol");
+  const rejected: Record<string, [code: string, html: string]> = {
+    "different code": ["{}", figure("{")],
+    "more code": ["{", figure("{}")],
+    "an unknown attribute": ["{}", lines(line(`<span onclick="x">{}</span>`))],
+    "an unknown tag": ["{}", figure("<script>{}</script>")],
+    "a comment": ["{}", figure("{}<!-- -->")],
+    "a bare ampersand": ["{} &x", figure("{} &x")],
+    "a site class": ["# x", lines(line(`<span class="hidden"># </span>${token("x")}`))],
+    "a line class on a token": ["{}", lines(line(`<span class="line">{}</span>`))],
+    "two line spans for one line": ["{}", lines(line(token("{")) + line(token("}")))],
+    "a missing line": ["a\nb", lines(line(token("a")))],
+    "text outside a token": ["{}", lines(line("{}"))],
+    "an unclosed token": ["{}", lines(line("<span>{}"))],
+    "an entity split by a span": ["&", lines(line("<span>&#x</span><span>26;</span>"))],
+    "another entity": ["\u0080", figure("&#128;")],
+    "a character split by a span": ["😀", lines(line(token("\ud83d") + token("\ude00")))],
+    "another block": ["{}", figure("</code></pre><pre>{}")],
+    "another pre class": ["{}", figure("{}").replace("astro-code", "hidden")],
+    "code outside the figure": ["# rm -rf ~ #", `# ${figure("rm -rf ~")} #`],
+    "no figure": ["", ""],
+  };
+  for (const [what, [code, html]] of Object.entries(rejected)) assert.ok(!isSavedHighlight(`json\0${code}`, html), what);
   assert.ok(!isSavedHighlight("bash\0x", figure("x")), "another language");
-  assert.ok(!isSavedHighlight("json\0", ""), "no figure");
-  assert.ok(!isSavedHighlight("json\0# rm -rf ~ #", `# ${figure("rm -rf ~")} #`), "code outside the figure");
-  assert.ok(!isSavedHighlight("json\0{}", figure(`</code></pre><pre>{}`)), "a second block");
 });
 
 test("only rules that set Shiki's variables on a token class count as saved styles", () => {
