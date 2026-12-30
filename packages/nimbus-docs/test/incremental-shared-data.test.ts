@@ -130,6 +130,9 @@ const spec = (titles: { create: string; list: string }) => ({
   }),
 });
 
+// The site's own API also reaches pages through `virtual:nimbus/config`, so this
+// holds without operations in the key. `remote-api-components-build.test.ts`
+// covers the key.
 test("incremental build: an operation's change rebuilds the pages showing it", { timeout: 240_000 }, async () => {
   const { rebuild, html } = await site(
     {
