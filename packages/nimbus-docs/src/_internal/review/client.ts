@@ -668,6 +668,7 @@ export function reviewClient(
     }
     const current = editor;
     if (!current) return;
+    if (data?.files?.length === 0) return scheduleRefresh();
     const mine = current.files();
     if (data?.files && !data.files.some((file) => mine.includes(file))) return;
     const revs = data?.revs;

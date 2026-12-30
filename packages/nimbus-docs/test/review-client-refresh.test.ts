@@ -15,6 +15,7 @@ let headings: string[] = [];
 let renders = 0;
 let reloads = 0;
 let saved: (() => void) | undefined;
+let notify: ((data: { files: number[] }) => void) | undefined;
 let files = [0];
 let revisions: Record<number, string> = {};
 let synced = 0;
@@ -63,7 +64,7 @@ const boot = async (html: string, rootSelector: string, failFirstRender = false)
   });
   const { reviewClient } = await import("../src/_internal/review/client.ts");
   const root = document.querySelector(rootSelector)!;
-  reviewClient("token", undefined, "nimbus:content", async () => ({
+  reviewClient("token", { on: (_event, listener) => void (notify = listener) }, "nimbus:content", async () => ({
     startEditor: async (options) => {
       saved = options.onSaved;
       return {
@@ -302,4 +303,16 @@ it("judges each render against the editor's headings as they are when it arrives
   await settle(100);
   assert.equal(toc(), "B,A,NEW");
   assert.equal(synced, 1);
+});
+
+it("refreshes what's around the editor when the content store catches up after the page", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r1" };
+  render = stampedPage(["a", "b", "new"], "r1");
+  notify!({ files: [1] });
+  await settle(700);
+  assert.equal(renders, 1, "another page's edit is left alone");
+  notify!({ files: [] });
+  await settle(700);
+  assert.equal(toc(), "A,B,NEW");
 });
