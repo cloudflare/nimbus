@@ -36,7 +36,7 @@ below is the user's own source to restyle.
 - `src/layouts/DocsLayout.astro`: confirm it takes `sidebar`, `headings`,
   `prevNext`, `breadcrumbs`, `head` and `socialImage`, has `toc` and
   `pagination` slots, and centres the page when `sidebar` is `false` (a
-  `w-(--nb-toc-width)` spacer). If it lacks any of these, it predates them:
+  `--nb-toc-width` first column, or a spacer that wide). If it lacks any of these, it predates them:
   ask the user to update it with `nimbus-docs diff src/layouts/DocsLayout.astro --apply`
   if it is unmodified, and stop until it's current.
 - `src/components/ui/pagination/` and `src/components/ui/toc/`: the pages

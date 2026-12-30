@@ -88,6 +88,7 @@ test("only universally skippable entries are optional", () => {
       "pnpm-sharp",
       "publish-agent-skills",
       "redesigned-starter",
+      "reserve-layout-columns",
       "route-files-follow-rendering",
       "search-provider-slices",
       "search-unindexed-version",

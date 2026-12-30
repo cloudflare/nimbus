@@ -3817,6 +3817,10 @@ export function nimbus(
         // the next fix writes the sentinel again.
         const pagesDir = path.join(srcDirForBuild, "pages");
         const watcher = server.watcher;
+        const sentinel = collectionRoutesSentinel(projectRootForBuild);
+        // Astro watches files in `.astro` that don't exist yet, which can keep
+        // Vite's first scan out of the folders beside them.
+        watcher.add(path.dirname(sentinel));
         let lastStamp = mountStampForSetup;
         const recheckCollectionRoutes = () => {
           collectionRoutesTimer = undefined;
@@ -3839,7 +3843,6 @@ export function nimbus(
             );
             for (const message of collectionMoveMessages(mountContextForBuild, next, redirects)) logger.warn(message);
           }
-          const sentinel = collectionRoutesSentinel(projectRootForBuild);
           fs.mkdirSync(path.dirname(sentinel), { recursive: true });
           fs.writeFileSync(sentinel, `${stamp}\n`);
         };
