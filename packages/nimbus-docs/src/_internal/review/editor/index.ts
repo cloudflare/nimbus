@@ -24,17 +24,12 @@ const clipboardParser = new PMDOMParser(schema, [
 ]);
 const MARKDOWN_HINT = /(^|\n)\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|~~~)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)/;
 
-const unshelled = (node: PMNode): PMNode => (node.attrs.shell ? node.type.create({ ...node.attrs, shell: null }, node.content, node.marks) : node);
-const withoutShells = (fragment: Fragment): Fragment => {
-  const kept: PMNode[] = [];
-  fragment.forEach((node) => kept.push(unshelled(node.isLeaf ? node : node.copy(withoutShells(node.content)))));
-  return Fragment.from(kept);
-};
-const withoutOpaque = (fragment: Fragment): Fragment => {
+const withoutShells = (fragment: Fragment, dropped?: ReadonlySet<string>): Fragment => {
   const kept: PMNode[] = [];
   fragment.forEach((node) => {
-    if (OPAQUE.has(node.type.name)) return;
-    kept.push(unshelled(node.isLeaf ? node : node.copy(withoutOpaque(node.content))));
+    if (dropped?.has(node.type.name)) return;
+    const attrs = node.attrs.shell ? { ...node.attrs, shell: null } : node.attrs;
+    kept.push(node.isLeaf && attrs === node.attrs ? node : node.type.create(attrs, withoutShells(node.content, dropped), node.marks));
   });
   return Fragment.from(kept);
 };
@@ -1357,7 +1352,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       return;
     }
     const parsed = clipboardParser.parseSlice(holder);
-    const slice = new Slice(trimCode(withoutOpaque(parsed.content)), parsed.openStart, parsed.openEnd);
+    const slice = new Slice(trimCode(withoutShells(parsed.content, OPAQUE)), parsed.openStart, parsed.openEnd);
     const lead = /^[ \t]*/.exec(text)![0];
     const trail = /[ \t]*$/.exec(text)![0];
     const tr = target.state.tr.replaceRange(from, to, slice);
@@ -2092,7 +2087,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       nodeViews: nodeViews(loaded, spawn),
       domParser: loaded.parser,
       clipboardParser: clipboardParser,
-      transformPasted: (slice) => new Slice(withoutOpaque(slice.content), slice.openStart, slice.openEnd),
+      transformPasted: (slice) => new Slice(withoutShells(slice.content, OPAQUE), slice.openStart, slice.openEnd),
       transformCopied: (slice) => new Slice(withoutShells(slice.content), slice.openStart, slice.openEnd),
       attributes: { class: "nbr-pm", spellcheck: "false", ...(options.region ? {} : { role: "textbox", "aria-multiline": "true", "aria-label": "Page content" }) },
       handleKeyDown: (_view, event) => menu.key(view, event),

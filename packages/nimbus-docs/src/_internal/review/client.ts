@@ -248,10 +248,12 @@ export function reviewClient(
   };
 
   let lastRender: Document | null = null;
-  const fetchRender = async () => {
-    const html = await fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(600_000) })
+  const fetchPage = () =>
+    fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(600_000) })
       .then((response) => response.text())
       .catch(() => "");
+  const fetchRender = async () => {
+    const html = await fetchPage();
     return html ? new DOMParser().parseFromString(html, "text/html") : null;
   };
 
@@ -366,9 +368,7 @@ export function reviewClient(
     if (!current) return;
     if (current.busy()) return scheduleReload(1000, attempts);
     const since = current.edits();
-    const html = await fetch(location.href, { cache: "no-store", signal: AbortSignal.timeout(600_000) })
-      .then((response) => response.text())
-      .catch(() => "");
+    const html = await fetchPage();
     if (editor !== current) return;
     const done = await current.reload(html, since);
     if (editor !== current) return;
