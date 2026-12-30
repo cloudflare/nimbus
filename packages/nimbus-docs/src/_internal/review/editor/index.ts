@@ -3317,9 +3317,10 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
       const relocate = result.status === "saved" && Array.isArray(result.map) ? relocator(result.map as Relocation) : null;
       const ordered = relocate && inOrder(block.file, relocate);
-      const synced = relocate && onlyMoved && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc && typeof result.rev === "string";
+      const saved = typeof result.rev === "string" ? result.rev : undefined;
+      const synced = relocate && saved && onlyMoved && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc;
       if (synced) {
-        bases.set(block.file, result.rev as string);
+        bases.set(block.file, saved);
         for (const member of bus.members) member.relocate(block.file, relocate);
       }
       if (synced && ordered && looksRendered) {
