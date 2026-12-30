@@ -28,7 +28,7 @@
     "@iconify-json/ph": "^1.2.2",
     "@modelcontextprotocol/server": "^2.4.0",
     "@resvg/resvg-js": "^2.6.2",
-    "astro": "7.5.1",
+    "astro": "7.5.5",
     "clsx": "^2.1.1",
     "hast-util-from-html": "^2.1.0",
     "hast-util-sanitize": "^5.0.2",

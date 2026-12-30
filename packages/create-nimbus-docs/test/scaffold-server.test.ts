@@ -227,7 +227,7 @@ test("server + cloudflare pins the adapter in dependencies and cf in devDependen
       "adapter is a runtime dependency",
     );
     assert.equal(pkg.dependencies?.["@astrojs/cloudflare"], "15.0.0");
-    assert.equal(pkg.dependencies?.astro, "7.5.1");
+    assert.equal(pkg.dependencies?.astro, "7.5.5");
     assert.equal(pkg.devDependencies?.cf, "1.1.0");
     assert.equal(pkg.devDependencies?.wrangler, undefined);
     assert.equal(pkg.scripts?.deploy, "cf deploy");

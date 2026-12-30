@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 export const CF_CONFIG = "cloudflare.config.ts";
 export const CF_GUIDE = "https://nimbus-docs.com/deploy/cloudflare/#move-from-wrangler-to-cf";
-export const CF_PINS = { cf: "1.1.0", astro: "7.5.1", adapter: "15.0.0" };
+export const CF_PINS = { cf: "1.1.0", astro: "7.5.5", adapter: "15.0.0" };
 export const CF_SCRIPTS = {
   build: "cf build",
   "prepreview:cf": "cf build",
