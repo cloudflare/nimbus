@@ -134,7 +134,7 @@ if (versionStatus?.isHidden || homePart) {
       making long API bodies reflow sideways during navigation. */}
   <div data-api-layout class={cn(
     "flex min-w-0 flex-1 flex-col md:col-start-2 md:row-start-1",
-    !hasRail && tocHeadings.length > 0 && "xl:flex-row",
+    !hasRail && tocHeadings.length > 0 && "xl:grid xl:grid-cols-[minmax(0,1fr)_var(--nb-toc-width)]",
     hasRail && "min-[90rem]:grid min-[90rem]:justify-center min-[90rem]:[--nb-content-max:40rem] min-[90rem]:grid-cols-[minmax(0,var(--nb-content-max))_29rem] 2xl:grid-cols-[minmax(0,var(--nb-content-max))_var(--nb-code-rail-width)]",
   )}>
     {/* With a rail, the request sample is rendered right after the page header
@@ -193,7 +193,7 @@ if (versionStatus?.isHidden || homePart) {
     </main>
 
     {!hasRail && tocHeadings.length > 0 && (
-      <aside aria-label="On this page" data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
+      <aside aria-label="On this page" data-nb-toc-scroll-host class="hidden xl:block sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
         <div class="pt-8 pb-8 ps-8 pe-6"><TOC headings={tocHeadings} /></div>
       </aside>
     )}

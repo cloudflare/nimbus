@@ -90,13 +90,17 @@ const hasPageTitle = Astro.slots.has("page-title");
 const hasContentFooter = Astro.slots.has("content-footer");
 const hasPagination = Astro.slots.has("pagination");
 const showToc = headings !== false && (hasToc || headings.length > 0);
-const paintAfter = [
-  ...(showSidebar ? [{ id: "desktop-sidebar", media: "(min-width: 48rem)" }] : []),
-  ...(showToc && !isCustom ? [{ id: "nb-desktop-toc", media: "(min-width: 80rem)" }] : []),
+// The columns are sized before their content is parsed, so the page never
+// moves sideways while it loads. With no sidebar, the first column matches the
+// table of contents to keep the body centred.
+const columns = [
+  showSidebar && "md:grid md:grid-cols-[15rem_minmax(0,1fr)] lg:grid-cols-[var(--nb-sidebar-width)_minmax(0,1fr)]",
+  showSidebar && showToc && "xl:grid-cols-[var(--nb-sidebar-width)_minmax(0,1fr)_var(--nb-toc-width)]",
+  !showSidebar && showToc && "xl:grid xl:grid-cols-[var(--nb-toc-width)_minmax(0,1fr)_var(--nb-toc-width)]",
 ];
 ---
 
-<BaseLayout title={title} description={description} noindex={noindex || draft} markdownUrl={markdownUrl} socialImage={socialImage} socialImageAlt={socialImageAlt} locale={locale} lastUpdated={lastUpdated} head={head} collection={collection} entryId={entryId} paintAfter={paintAfter}>
+<BaseLayout title={title} description={description} noindex={noindex || draft} markdownUrl={markdownUrl} socialImage={socialImage} socialImageAlt={socialImageAlt} locale={locale} lastUpdated={lastUpdated} head={head} collection={collection} entryId={entryId}>
   <div class="flex flex-col min-h-screen">
     {hasHeader ? <slot name="header" /> : <Header collection={collection} entryId={entryId} showSidebar={showSidebar} />}
 
@@ -106,11 +110,11 @@ const paintAfter = [
       </main>
     ) : (
       <div class="flex-1 mx-auto w-full">
-        <div class="flex">
+        <div class:list={columns}>
           {/* The page's content comes first in source order, so agents and
-              text readers reach it before the sidebar; `order-first` keeps
-              the sidebar on the left. */}
-          <main id="main-content" tabindex="-1" transition:name="nb-content" class="flex-1 min-w-0">
+              text readers reach it before the sidebar; the grid keeps the
+              sidebar on the left. */}
+          <main id="main-content" tabindex="-1" transition:name="nb-content" class="min-w-0 md:col-start-2 md:row-start-1">
             <div class="mx-auto max-w-(--nb-content-max) px-4 md:px-6 pt-6 pb-12">
               {versionStatus?.isDeprecated && (
                 <Banner
@@ -181,7 +185,7 @@ const paintAfter = [
           </main>
 
           {showSidebar && (
-            <aside id="desktop-sidebar" aria-label="Sidebar" data-nb-desktop-sidebar class="order-first hidden md:flex w-60 lg:w-(--nb-sidebar-width) shrink-0 border-e border-border bg-background sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] flex-col relative">
+            <aside id="desktop-sidebar" aria-label="Sidebar" data-nb-desktop-sidebar class="hidden md:flex md:col-start-1 md:row-start-1 border-e border-border bg-background sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] flex-col relative">
               {/* One tree per page: this node moves into the mobile drawer
                   while it is open and comes back on close. It owns the
                   scroll, so open-group and scroll state follow it. */}
@@ -272,12 +276,8 @@ const paintAfter = [
           </script>
           )}
 
-          {/* No sidebar: a spacer the TOC's width keeps the body centred on the page. */}
-          {!showSidebar && showToc && <div aria-hidden="true" class="order-first hidden xl:block w-(--nb-toc-width) shrink-0" />}
-
-
           {showToc && (
-            <aside id="nb-desktop-toc" aria-label="On this page" data-nb-toc-scroll-host class="hidden xl:block w-(--nb-toc-width) shrink-0 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
+            <aside aria-label="On this page" data-nb-toc-scroll-host class="hidden xl:block xl:col-start-3 xl:row-start-1 sticky top-(--nb-header-height) h-[calc(100vh-var(--nb-header-height))] overflow-y-auto">
               <div class="pt-6 pb-8 ps-8 pe-6">
                 {hasToc ? <slot name="toc" /> : <TOC headings={headings} />}
               </div>
