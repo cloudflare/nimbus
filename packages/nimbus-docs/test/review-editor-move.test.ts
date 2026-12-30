@@ -120,6 +120,27 @@ describe("review editor: moving a block past another file's content", () => {
   });
 });
 
+describe("review editor: typing while the page renders again after a move", () => {
+  it("saves only what was typed, from where the move left it", async () => {
+    let applied: Record<string, unknown> | undefined;
+    const { root, editor } = await start(
+      `<p data-nbr="1.aa.0-3">aaa</p><p data-nbr="1.aa.5-8">bbb</p><div class="widget"><svg></svg></div>`,
+      ({ action, body }) => {
+        if (action === "apply") applied = body;
+        return action === "component" ? { rev: "bb", map: [[0, 3, 5], [5, 8, 0]] } : { status: "stale" };
+      },
+    );
+    await nudge(root, "bbb", "ArrowUp");
+    assert.deepEqual(order(root), ["bbb", "aaa", "div"]);
+    assert.ok(pageFetches > 0);
+    (root.querySelector("p")!.firstChild as Text).data = "bbb!";
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await editor.flush();
+    assert.equal(applied?.rev, "bb");
+    assert.deepEqual((applied?.ops as { replace: unknown }[]).map((op) => op.replace), [[[0, 3]]]);
+  });
+});
+
 describe("review editor: moving a block after the file changed elsewhere", () => {
   it("shows the latest page instead of moving by out-of-date positions once a title save finds the change", async () => {
     const heading = document.createElement("h1");

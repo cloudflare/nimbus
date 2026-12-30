@@ -3297,13 +3297,14 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       placedDoc.forEach((child) => void placedOrder.push(child.attrs.uid));
       const placed = view.nodeDOM(topPos(placedDoc, landedAt));
       const headings = placed instanceof Element ? [placed, ...placed.querySelectorAll(HEADINGS)].filter((element) => element.matches(HEADINGS)) : [];
-      const local =
+      const onlyMoved =
         working === 0 &&
         bus.edits === edited &&
-        sourcedAcross(fromIndex, landedAt, block.file) &&
         placedDoc.eq(tr.doc) &&
         placedOrder.length === order.length &&
-        placedOrder.every((uid, index) => uid === order[index]) &&
+        placedOrder.every((uid, index) => uid === order[index]);
+      const looksRendered =
+        sourcedAcross(fromIndex, landedAt, block.file) &&
         !(headings.length && view.dom.querySelector(`[data-nbr-island] :is(${HEADINGS})`)) &&
         !headings.some((heading) => [...document.querySelectorAll(`.nbr-pm :is(${HEADINGS})`)].some((other) => !headings.includes(other) && slugText(other) === slugText(heading))) &&
         !(placed instanceof Element && placed.querySelector("[data-footnote-ref]")) &&
@@ -3315,9 +3316,13 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       if (result.status === "saved") bus.record(result);
       else toast(result.status === "stale" ? "This page changed on disk. Showing the latest." : "That block can't be moved there.");
       const relocate = result.status === "saved" && Array.isArray(result.map) ? relocator(result.map as Relocation) : null;
-      if (relocate && local && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc && typeof result.rev === "string" && inOrder(block.file, relocate)) {
-        bases.set(block.file, result.rev);
+      const ordered = relocate && inOrder(block.file, relocate);
+      const synced = relocate && onlyMoved && rev !== undefined && !doubted.has(block.file) && view.state.doc === placedDoc && typeof result.rev === "string";
+      if (synced) {
+        bases.set(block.file, result.rev as string);
         for (const member of bus.members) member.relocate(block.file, relocate);
+      }
+      if (synced && ordered && looksRendered) {
         scheduleRemount();
         if (headings.length) options.onSaved?.();
       } else await bus.reloadAll();
