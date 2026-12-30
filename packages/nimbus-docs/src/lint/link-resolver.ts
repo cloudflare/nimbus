@@ -322,7 +322,7 @@ function stripBase(path: string, base: string): string | null {
   const suffix = path.slice(pathname.length);
   const segments = pathname.split("/");
   const depth = base.split("/").length;
-  if (decode(segments.slice(0, depth).join("/")) !== base) return null;
+  if (segments.length < depth || decode(segments.slice(0, depth).join("/")) !== base) return null;
   return `/${segments.slice(depth).join("/")}${suffix}`;
 }
 

@@ -173,7 +173,7 @@ export function formatRedirectsFile(
   for (const redirect of redirects) {
     const from = redirectPath(redirect.from);
     const to = redirectPath(redirect.to);
-    if (from === to || sources.has(from)) continue;
+    if (from === to.split(/[?#]/)[0] || sources.has(from)) continue;
     sources.add(from);
     appended.push(`${from} ${to} ${redirect.status}`);
   }

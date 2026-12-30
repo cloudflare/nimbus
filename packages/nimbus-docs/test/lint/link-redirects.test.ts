@@ -429,3 +429,8 @@ test("a percent-encoded rule under a non-ASCII base is followed as the platform 
     `"/old?lang=fr" redirects to "/new?lang=fr" — link to the destination directly.`,
   ]);
 });
+
+test("an encoded slash is not a segment boundary of base", () => {
+  const truth = { base: "/a/b", knownRoutes: ["/"], redirects: [r("/a%2Fb", "/a/b/")] };
+  assert.deepEqual(lint(truth, "[Home](/)"), []);
+});

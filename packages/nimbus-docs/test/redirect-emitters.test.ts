@@ -162,7 +162,7 @@ test("formatRedirectsFile: a line that is no rule reserves no source", () => {
 });
 
 test("formatRedirectsFile: two spellings of one path make one rule, and never a redirect to itself", () => {
-  const { redirects } = normalizeRedirects({ "/a b": "/a%20b", "/c d": "/first", "/c%20d": "/second" }, "/");
+  const { redirects } = normalizeRedirects({ "/a b": "/a%20b", "/e f": "/e%20f?q=1", "/c d": "/first", "/c%20d": "/second" }, "/");
   assert.equal(formatRedirectsFile(null, redirects), "/c%20d /first 301\n");
 });
 
