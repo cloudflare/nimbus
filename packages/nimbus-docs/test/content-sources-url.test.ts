@@ -352,13 +352,29 @@ test("a refused connection names its reason when the build falls back to the sav
   const server = await fileServer();
   const sources = { spec: { url: server.url() } };
   try {
-    await resolveContentSources(sources, { projectRoot: root, log: () => {} });
+    const fetched = await resolveContentSources(sources, { projectRoot: root, log: () => {} });
     await server.close();
     releaseContentSourceLeases(root);
     const offline = logs();
-    await resolveContentSources(sources, { projectRoot: root, log: offline.log });
-    assert.match(offline.lines.join("\n"), /the request failed \(ECONNREFUSED\)/);
+    const fallback = await resolveContentSources(sources, { projectRoot: root, log: offline.log });
+    assert.equal(fallback.snapshots.get("spec")!.revision, fetched.snapshots.get("spec")!.revision);
+    // When localhost resolves to one address, Node includes the address and port in the reason.
+    assert.match(offline.lines.join("\n"), /the request failed \([^)]*\bECONNREFUSED\b[^)]*\)/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("a refused connection with an empty aggregate error message reports its code", async (t) => {
+  const root = mkdtempSync(path.join(TEST_TMP, "nimbus-url-source-aggregate-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cause = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" });
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", { cause });
+  });
+  const sources = { spec: { url: "https://example.com/openapi.json" } };
+  await assert.rejects(
+    resolveContentSources(sources, { projectRoot: root, log: () => {} }),
+    /the request failed \(ECONNREFUSED\)/,
+  );
 });
