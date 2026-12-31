@@ -18,3 +18,4 @@
 - Selecting a block in review mode keeps its text colours on sites that style selected text.
 - Review mode saves edits on pages that keep two lists next to each other.
 - Review mode saves edits to text holding a component that renders as plain code, bold or a link.
+- Review mode's drag preview hugs the block, without the space around it on the page.
