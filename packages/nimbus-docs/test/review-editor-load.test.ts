@@ -245,4 +245,11 @@ describe("review editor: inline code inside other formatting", () => {
       { type: "text", value: "." },
     ]);
   });
+
+  it("doesn't let Astro prefetch the page behind a link being edited", () => {
+    const { loaded } = top('<p data-nbr="1.a.0-20">See <a href="/x/" class="button">this</a>.</p>');
+    const paragraph = document.createElement("p");
+    paragraph.append(DOMSerializer.fromSchema(schemaModule.schema).serializeFragment(loaded.doc.firstChild!.content, { document }));
+    assert.equal(paragraph.innerHTML, 'See <a class="button" data-astro-prefetch="false" href="/x/">this</a>.');
+  });
 });

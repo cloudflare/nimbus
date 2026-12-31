@@ -15,7 +15,7 @@ let headings: string[] = [];
 let renders = 0;
 let reloads = 0;
 let saved: (() => void) | undefined;
-let notify: ((data: { files: number[] }) => void) | undefined;
+let notify: ((data: { files: number[]; revs?: Record<number, string> }) => void) | undefined;
 let files = [0];
 let revisions: Record<number, string> = {};
 let synced = 0;
@@ -305,13 +305,30 @@ it("judges each render against the editor's headings as they are when it arrives
   assert.equal(synced, 1);
 });
 
-it("refreshes what's around the editor when the content store catches up after the page", async () => {
+it("refreshes what's around the editor when the content store catches up with an outside edit, not with its own", async () => {
   await boot(stampedPage(["a", "b"], "r1"), ".main");
   revisions = { 0: "r1" };
   render = stampedPage(["a", "b", "new"], "r1");
-  notify!({ files: [1] });
+  notify!({ files: [0], revs: { 0: "r1" } });
+  notify!({ files: [] });
   await settle(700);
-  assert.equal(renders, 1, "another page's edit is left alone");
+  assert.equal(renders, 1, "its own save renders nothing");
+
+  notify!({ files: [0], revs: { 0: "r2" } });
+  await settle(100);
+  assert.equal(toc(), "A,B");
+  notify!({ files: [] });
+  await settle(700);
+  assert.equal(toc(), "A,B,NEW");
+});
+
+it("refreshes what's around the editor once an edit to another page reaches the content store", async () => {
+  await boot(stampedPage(["a", "b"], "r1"), ".main");
+  revisions = { 0: "r1" };
+  render = stampedPage(["a", "b", "new"], "r1");
+  notify!({ files: [1], revs: { 1: "r1" } });
+  await settle(700);
+  assert.equal(renders, 1, "nothing to show before the store has it");
   notify!({ files: [] });
   await settle(700);
   assert.equal(toc(), "A,B,NEW");

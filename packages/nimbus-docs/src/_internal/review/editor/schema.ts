@@ -237,7 +237,7 @@ export const schema = new Schema({
           },
         },
       ],
-      toDOM: (mark): DOMOutputSpec => ["a", { ...(mark.attrs.extra ? JSON.parse(mark.attrs.extra) : {}), href: mark.attrs.href, title: mark.attrs.title }, 0],
+      toDOM: (mark): DOMOutputSpec => ["a", { ...(mark.attrs.extra ? JSON.parse(mark.attrs.extra) : {}), "data-astro-prefetch": "false", href: mark.attrs.href, title: mark.attrs.title }, 0],
     },
     em: {
       parseDOM: [{ tag: "em" }, { tag: "i" }],

@@ -347,6 +347,7 @@ export function reviewClient(
   let reloadTimer: ReturnType<typeof setTimeout> | undefined;
   let awaited: Record<number, string> | null = null;
   let revisionTimer: ReturnType<typeof setTimeout> | undefined;
+  let outsideEditAt = 0;
   const checkRevisions = () => {
     const current = editor;
     if (!current || !awaited) return;
@@ -356,7 +357,9 @@ export function reviewClient(
     }
     const expected = awaited;
     awaited = null;
-    if (!Object.entries(expected).every(([file, rev]) => current.revision(Number(file)) === rev)) scheduleReload(0);
+    if (Object.entries(expected).every(([file, rev]) => current.revision(Number(file)) === rev)) return;
+    outsideEditAt = Date.now();
+    scheduleReload(0);
   };
   const scheduleReload = (delay: number, attempts = 40) => {
     clearTimeout(reloadTimer);
@@ -668,9 +671,15 @@ export function reviewClient(
     }
     const current = editor;
     if (!current) return;
-    if (data?.files?.length === 0) return scheduleRefresh();
+    if (data?.files?.length === 0) {
+      if (Date.now() - outsideEditAt < 10_000) scheduleRefresh();
+      return;
+    }
     const mine = current.files();
-    if (data?.files && !data.files.some((file) => mine.includes(file))) return;
+    if (data?.files && !data.files.some((file) => mine.includes(file))) {
+      outsideEditAt = Date.now();
+      return;
+    }
     const revs = data?.revs;
     if (data?.files?.length && revs) {
       const relevant = data.files.filter((file) => mine.includes(file));
