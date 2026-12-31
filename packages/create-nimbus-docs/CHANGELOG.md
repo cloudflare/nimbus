@@ -1,5 +1,11 @@
 # @cloudflare/create-nimbus-docs
 
+## 0.10.1
+
+### Patch Changes
+
+- [#481](https://github.com/cloudflare/nimbus/pull/481) [`dc82bc3`](https://github.com/cloudflare/nimbus/commit/dc82bc39948a95489373b101aef2a497e0c2cca2) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - Docs pages and API pages with a table of contents no longer jump sideways while they load on wide screens.
+
 ## 0.10.0
 
 ### Minor Changes
