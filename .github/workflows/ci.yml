@@ -242,7 +242,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm lint
+      - run: pnpm check
 
   registry-scope:
     name: Registry scope guard

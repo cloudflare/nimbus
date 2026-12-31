@@ -8,8 +8,10 @@
     "build": "pnpm -r build",
     "test": "pnpm -r test",
     "typecheck": "pnpm --filter ./packages/nimbus-docs build && pnpm -r typecheck",
-    "lint": "oxlint",
-    "lint:fix": "oxlint --fix",
+    "check": "vp check",
+    "check:fix": "vp check --fix",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
     "dev": "pnpm --filter nimbus-starter-source dev",
     "build:templates": "node packages/create-nimbus-docs/scripts/copy-template.mjs",
     "api-reference:check": "node scripts/api-reference-check.mjs",
@@ -38,10 +40,9 @@
     "@cloudflare/oxlint-config": "0.4.0",
     "@playwright/test": "1.65.0",
     "cross-spawn": "7.1.2",
-    "oxlint": "^1.99.0",
     "pkg-pr-new": "^0.0.93",
     "semver": "7.8.6",
-    "tsrs": "^7.1.0",
+    "vite-plus": "1.12.0",
     "yaml": "2.9.1"
   }
 }
