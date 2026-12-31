@@ -150,9 +150,9 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-pm [data-nbr-lifted] { opacity: 0.35; }
 html[data-nbr-dragging], html[data-nbr-dragging] * { cursor: grabbing !important; user-select: none !important; }
 .nbr-bin { cursor: pointer; }
-.nbr-drop { position: absolute; z-index: 2147483000; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--nb-primary, #2563eb); pointer-events: none; }
+.nbr-drop { position: absolute; z-index: 2147483002; height: 2px; margin-top: -1px; border-radius: 1px; background: var(--nb-primary, #2563eb); pointer-events: none; }
 .nbr-drop[hidden] { display: none; }
-.nbr-ghost { position: fixed; left: 0; top: 0; z-index: 2147483001; box-sizing: border-box; margin: 0 !important; padding: 6px 12px !important; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; background: var(--nb-card, #fff); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); opacity: 0.94; pointer-events: none; overflow: hidden; max-height: 132px; }
+.nbr-ghost { position: fixed; left: 0; top: 0; z-index: 2147483001; box-sizing: border-box; margin: 0 !important; padding: 6px 12px !important; border: 1px solid var(--nb-border, #e5e5e5); border-radius: 8px; background: var(--nb-card, #fff); box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); opacity: 0.94; pointer-events: none; overflow: hidden; max-height: 40vh; }
 .nbr-ghost > * { margin-top: 0 !important; margin-bottom: 0 !important; }
 .nbr-toolbar2 input { all: unset; min-width: 220px; padding: 6px 8px; font: inherit; }
 .nbr-toolbar2 button.nbr-href { display: block; max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
@@ -4206,7 +4206,7 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     copy.classList.remove("ProseMirror-selectednode");
     if (!copy.classList.length) copy.removeAttribute("class");
     ghost.append(copy);
-    current.width = Math.min(block.getBoundingClientRect().width + 26, 380, window.innerWidth - 16);
+    current.width = block.getBoundingClientRect().width + 26;
     ghost.style.width = `${current.width}px`;
     document.body.append(ghost);
     const inset = parseFloat(getComputedStyle(ghost).paddingTop);
