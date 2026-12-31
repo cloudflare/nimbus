@@ -324,7 +324,12 @@ export function exampleSamples(operation: ApiOperationPage, names: readonly stri
     if (!selected) {
       throw new Error(`nimbus-docs: ${operation.title} has no request example "${example}".${nearest(example, examples.map((entry) => entry.id))}`);
     }
-    if (!selected.samples?.length) {
+    if (!selected.samples) {
+      throw new Error(
+        `nimbus-docs: the API reference for ${operation.title} was published without code samples for request example "${example}". Either the operation's page data is too large to include them, or the site that publishes it needs a newer Nimbus release.`,
+      );
+    }
+    if (!selected.samples.length) {
       throw new Error(`nimbus-docs: ${operation.title} has no code samples for request example "${example}".`);
     }
     samples = selected.samples;

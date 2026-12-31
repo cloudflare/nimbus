@@ -132,9 +132,11 @@ test("a named request never falls back to the operation's default samples", () =
   const page = {
     title: "Create a subscription",
     samples: [{ id: "curl", source: "daily" }],
-    requestExamples: [{ id: "weekly", samples: [] }],
+    requestExamples: [{ id: "weekly", samples: [] }, { id: "omitted" }, { id: "", samples: [{ id: "curl", source: "empty key" }] }],
   } as unknown as ApiOperationPage;
   assert.throws(() => exampleSamples(page, undefined, "weekly"), /no code samples for request example "weekly"/);
+  assert.throws(() => exampleSamples(page, undefined, "omitted"), /published without code samples for request example "omitted".*too large.*newer Nimbus/);
+  assert.equal(exampleSamples(page, undefined, "")[0]!.source, "empty key");
 });
 
 test("a whole response keeps every field", () => {

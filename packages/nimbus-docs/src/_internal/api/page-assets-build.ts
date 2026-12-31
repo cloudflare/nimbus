@@ -574,6 +574,11 @@ async function saveHighlights(cacheDirectory: string): Promise<void> {
   });
 }
 
+function withoutNamedSamples(page: ApiPageProps): ApiPageProps {
+  if (page.kind !== "operation" || !page.requestExamples) return page;
+  return { ...page, requestExamples: page.requestExamples.map(({ samples: _, ...example }) => example) };
+}
+
 export async function prepareApiAssetVersion(
   target: ResolvedApiVersion,
   root: string,
@@ -807,7 +812,7 @@ export async function prepareApiAssetVersion(
           prepareApiPageCode(pageProps),
         );
         for (const name of pageClasses) usedTokenClasses.add(name);
-        const { hash, bytes } = await writer.addRecord(prepared);
+        const { hash, bytes } = await writer.addRecord(prepared, () => withoutNamedSamples(prepared));
         memo = { hash, classes: [...pageClasses], bytes };
       }
       recordMemo.set(projectedHash, memo);

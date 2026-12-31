@@ -232,9 +232,10 @@ export class PageAssetWriter {
     return (await this.addRecord(record)).hash;
   }
 
-  /** {@link add}, with the record's stored JSON bytes. */
-  async addRecord(record: unknown): Promise<{ hash: string; bytes: number }> {
-    const bytes = JSON.stringify(record);
+  /** {@link add}, with the record's stored JSON bytes. A record over the asset budget is stored as `reduced` instead. */
+  async addRecord(record: unknown, reduced?: () => unknown): Promise<{ hash: string; bytes: number }> {
+    let bytes = JSON.stringify(record);
+    if (reduced && Buffer.byteLength(bytes) > this.maxAssetBytes) bytes = JSON.stringify(reduced());
     return { hash: await this.addSerialized(bytes), bytes: Buffer.byteLength(bytes) };
   }
 

@@ -17,6 +17,7 @@ import {
   preparationPackages,
   clearApiPageAssetManifest,
   prepareApiAssetFamily,
+  prepareApiAssetVersion,
   readApiAssetPageForBuild,
   externalReferenceReason,
   pruneApiPageAssetCache,
@@ -32,6 +33,7 @@ import {
 import { configurePageAssetCollections } from "../src/_internal/page-assets-config.js";
 import { coordinateDocumentHash as hashOfDocument } from "../src/_internal/api/coordinate-document.js";
 import { setLinkPolicy } from "../src/_internal/url.js";
+import { resolveApiFamily } from "../src/_internal/api/resolve-versions.js";
 import type { ApiSpec } from "../src/types.js";
 
 async function temporary(run: (root: string) => Promise<void>) {
@@ -87,6 +89,44 @@ test("sealed bounded packs share records across runs and never rewrite an earlie
     await next.finishVersion();
     assert.deepEqual(next.location(a), before);
     assert.equal(next.metrics.recordsReused, 1);
+  }));
+
+test("named request samples never push an operation over the asset budget", async () =>
+  temporary(async (root) => {
+    const examples = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`example${i}`, { value: { i } }]));
+    const api: ApiSpec = {
+      collection: "api",
+      samples: { generate: ["curl"] },
+      spec: {
+        openapi: "3.1.0",
+        info: { title: "Example", version: "1" },
+        paths: {
+          "/cats": {
+            post: {
+              operationId: "createCat",
+              parameters: [{ name: "filter", in: "query", required: true, schema: { type: "string" }, example: "x".repeat(2_000) }],
+              requestBody: { content: { "application/json": { examples } } },
+              responses: { "200": { description: "Success" } },
+            },
+          },
+        },
+      },
+    };
+    const prepare = async (budget?: number) => {
+      const writer = new PageAssetWriter(root, 1024, budget);
+      const { rows } = await prepareApiAssetVersion(resolveApiFamily(api, "/api")[0]!, root, writer, `budget-${budget}`);
+      const row = rows.find(({ id }) => id === "createCat")!;
+      const page = await readApiAssetPageForBuild(root, row);
+      assert.ok(page.kind === "operation");
+      return { bytes: row.bytes!, page };
+    };
+    const full = await prepare();
+    assert.ok(full.page.requestExamples!.every(({ samples }) => samples?.length === 1));
+    const reduced = await prepare(full.bytes - 1);
+    assert.ok(reduced.bytes < full.bytes);
+    assert.ok(reduced.page.requestExamples!.every((example) => !("samples" in example)));
+    assert.deepEqual(reduced.page.samples, full.page.samples);
+    await assert.rejects(prepare(reduced.bytes - 1), /deployment asset budget/);
   }));
 
 test("API preparation reuses versions, shares unchanged records and keeps URL context out", async () =>
