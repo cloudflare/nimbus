@@ -11,6 +11,7 @@ import { buildApiModel, getApiPageProps } from "../src/api/index.js";
 test("prepares every named request example", async () => {
   const model = await buildApiModel({
     collection: "named-examples",
+    samples: { generate: ["curl"] },
     spec: {
       openapi: "3.1.0",
       info: { title: "Named examples", version: "1" },
@@ -42,6 +43,11 @@ test("prepares every named request example", async () => {
   assert.equal(page.kind, "operation");
   if (page.kind !== "operation") return;
   assert.equal(page.requestExamples?.length, 2);
+  const resume = page.requestExamples?.find((example) => example.id === "resume")?.samples;
+  assert.ok(resume);
+  assert.deepEqual(resume.map((sample) => sample.lang), ["curl"]);
+  assert.match(resume[0]!.source, /"resume"/);
+  assert.ok(resume.every((sample) => !("highlightedHtml" in sample)));
   assert.ok(
     page.requestExamples?.every((example) =>
       example.highlightedHtml?.includes("<pre"),

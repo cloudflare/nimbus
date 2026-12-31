@@ -113,6 +113,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 test("the three components render reference data into a prerendered guide", async () => {
   const dist = await buildSite({
     example: '<ApiExample coordinate="api:getForecast" response={["location.name"]} />',
+    named: '<ApiExample coordinate="api:createSubscription" example="weekly" response={["id"]} />',
     deprecated: '<ApiExample coordinate="api:ping" response={false} />',
     fields: '<ApiFields coordinate="api:getForecast.query" />',
     older: '<ApiFields coordinate="api@v1:getForecast.query" />',
@@ -128,6 +129,15 @@ test("the three components render reference data into a prerendered guide", asyn
   assert.match(text(example), /"location"/);
   assert.doesNotMatch(text(example), /"days"/);
   assert.doesNotMatch(example, /<div[^>]*\sdata-nb-ax-peek/);
+
+  const namedHtml = await page("named");
+  for (const lang of ["bash", "typescript", "python"]) {
+    assert.match(namedHtml, new RegExp(`<pre[^>]*data-nb-lang="${lang}"[^>]*>.*<span style="--shiki-light:`));
+  }
+  const named = text(namedHtml);
+  assert.match(named, /"week"/);
+  assert.doesNotMatch(named, /"day"|"active"/);
+  assert.match(named, /"id"\s*:\s*42/);
 
   const deprecated = await page("deprecated");
   assert.match(deprecated, /<span class="[^"]*nb-ax-deprecated[^"]*"[^>]*>Ping<\/span>/);

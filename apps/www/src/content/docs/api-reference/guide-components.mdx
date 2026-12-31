@@ -45,15 +45,20 @@ They're yours to restyle, like every component in `src/components/ui/`.
 
 A response over 20 lines shows its first 10, and the reader can open the rest. The page's Markdown always has the whole response.
 
-Two props narrow it:
-
 | Prop | Shows |
 | --- | --- |
+| `example="cancelled"` | The named request example. Omit it to use the default request. |
 | `samples={["curl"]}` | Only the languages named, in that order. Without it, every language, and the reader's choice carries across the site. |
 | `response={["days.date", "days.temperature_max"]}` | Only those fields of the example response. |
 | `response={false}` | No response. |
 
 A sample name matches a sample's id, language or label.
+
+Set `example` to the exact key under `examples` on the request body's primary media type. In the weather demo, `cancelled` shows how to subscribe to alert cancellations.
+
+```mdx
+<ApiExample coordinate="api:createSubscription" example="cancelled" response={false} />
+```
 
 ## Show fields
 
@@ -118,7 +123,7 @@ A component reads the spec as it is at build time, so a changed type, descriptio
 
 ## Mistakes fail the build
 
-An unknown coordinate, field, response path or sample name fails the build. Most errors suggest the nearest name, or list what exists.
+An unknown coordinate, field, request example, response path or sample name fails the build. Most errors suggest the nearest name, or list what exists.
 
 On a page rendered on request, two cases are checked when the page is requested instead:
 

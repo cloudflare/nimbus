@@ -384,10 +384,12 @@ export interface NamedRequestExample extends DerivedExample {
   id: string;
   label: string;
   description?: string;
+  /** Generated samples for this request body. Absent for webhooks. */
+  samples?: CodeSample[];
 }
 
 export interface CodeSample {
-  /** Unique within the operation: the language for its first sample, then
+  /** Unique within this list of samples: the language for its first sample, then
    *  `<lang>-2`, `<lang>-3`, … for further samples in the same language. */
   id: string;
   /** `curl`, `typescript`, `python`, …: the syntax, not the sample's identity. */

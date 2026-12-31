@@ -142,15 +142,29 @@ export function alerts(v: Version): Area {
           id: "createSubscription",
           summary: "Subscribe to alerts",
           description: "Events are signed with your webhook secret. See the Webhooks guide for verifying them.",
-          body: obj(
-            {
-              url: str("", "https://example.com/hooks/weather"),
-              events: arr(enm("", EVENTS, "alert.issued")),
-              zones: arr(str("", "zone_no_03")),
-              min_severity: enm("", ["minor", "moderate", "severe", "extreme"], "moderate"),
+          body: {
+            content: {
+              "application/json": {
+                schema: obj(
+                  {
+                    url: str("", "https://example.com/hooks/weather"),
+                    events: arr(enm("", EVENTS, "alert.issued")),
+                    zones: arr(str("", "zone_no_03")),
+                    min_severity: enm("", ["minor", "moderate", "severe", "extreme"], "moderate"),
+                  },
+                  ["url", "events"],
+                ),
+                examples: {
+                  issued: {
+                    value: { url: "https://example.com/hooks/weather", events: ["alert.issued"], zones: ["zone_no_03"], min_severity: "moderate" },
+                  },
+                  cancelled: {
+                    value: { url: "https://example.com/hooks/weather", events: ["alert.cancelled"] },
+                  },
+                },
+              },
             },
-            ["url", "events"],
-          ),
+          },
           responses: { "201": ref("Subscription") },
         })],
         ["/alerts/subscriptions/{subscription_id}", "get", op(tag, {

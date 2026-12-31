@@ -2067,8 +2067,15 @@ export async function getApiCoordinate(astro: RouteContext, coordinate: string):
 
 export async function highlightedResponse(response: import("./_internal/api/coordinate-components.js").ExampleResponse): Promise<string> {
   if (response.highlightedHtml) return response.highlightedHtml;
-  const { highlightJson } = await import("./_internal/api/json-highlight.js");
-  return highlightJson(response.source);
+  const { highlightCode } = await import("./_internal/api/code-highlight.js");
+  return highlightCode(response.source, response.lang);
+}
+
+export async function highlightedSample(sample: import("./_internal/api/api-view-types.js").ApiCodeSampleView): Promise<string> {
+  if (sample.highlightedHtml) return sample.highlightedHtml;
+  const { highlightCode } = await import("./_internal/api/code-highlight.js");
+  const { sampleLang } = await import("./_internal/api/coordinate-components.js");
+  return highlightCode(sample.source, sampleLang(sample.lang));
 }
 
 export {
