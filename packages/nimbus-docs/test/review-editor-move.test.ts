@@ -177,3 +177,17 @@ describe("review editor: heading text", () => {
     assert.notDeepEqual(editor.headingTexts(headingsIn(page.replace("Beta", "Gamma"))), editor.headings());
   });
 });
+
+describe("review editor: neighbouring lists", () => {
+  it("saves only the edited block when the source keeps two lists apart", async () => {
+    const list = (from: number, text: string) => `<ul data-nbr="1.aa.${from}-${from + 5}"><li data-nbr="1.aa.${from}-${from + 5}">${text}</li></ul>`;
+    const { root, editor, calls } = await start(`<p data-nbr="1.aa.0-5">Intro</p>${list(10, "One")}${list(20, "Two")}`, ({ action }) => (action === "apply" ? { status: "refused" } : {}));
+    (root as HTMLElement).focus();
+    root.querySelector("p")!.firstChild!.nodeValue = "Intros";
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(root.querySelectorAll("ul").length, 2);
+    await editor.flush();
+    const ops = calls.filter((call) => call.action === "apply").flatMap(({ body }) => body.ops as { replace: number[][] }[]);
+    assert.deepEqual(ops.map((op) => op.replace), [[[0, 5]]]);
+  });
+});

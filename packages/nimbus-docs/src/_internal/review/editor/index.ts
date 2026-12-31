@@ -290,17 +290,32 @@ const sameSize = (tr: Transaction) =>
     return same;
   });
 
+const neighbours = (doc: PMNode) => {
+  const pairs = new Set<string>();
+  const scan = (parent: PMNode) => {
+    let previous: PMNode | null = null;
+    parent.forEach((child) => {
+      if (previous?.type === child.type && merges(child)) pairs.add(`${previous.attrs.uid} ${child.attrs.uid}`);
+      if (child.type === N.container) scan(child);
+      previous = child;
+    });
+  };
+  scan(doc);
+  return pairs;
+};
+
 const uidKey = new PluginKey("nbr-uid");
 const uidPlugin = new Plugin({
   key: uidKey,
-  appendTransaction(transactions, _old, state) {
+  appendTransaction(transactions, old, state) {
     if (!transactions.some((tr) => tr.docChanged)) return null;
+    const apart = neighbours(old.doc);
     const joined = state.tr;
     const seam = (parent: PMNode, offset: number) => {
       let previous: PMNode | null = null;
       parent.forEach((child, childOffset) => {
         const pos = offset + childOffset;
-        if (previous?.type === child.type && merges(child)) {
+        if (previous?.type === child.type && merges(child) && !apart.has(`${previous.attrs.uid} ${child.attrs.uid}`)) {
           const joinAt = joined.mapping.map(pos);
           if (joined.doc.resolve(joinAt).nodeBefore?.type === child.type) joined.join(joinAt);
         }
