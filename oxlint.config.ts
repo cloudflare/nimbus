@@ -97,6 +97,33 @@ export default defineConfig({
         "typescript/only-throw-error": "off", // Caught errors are kept as `unknown` and rethrown.
       },
     },
+    {
+      // This script already had ESLint's recommended rules, with their default options.
+      files: ["packages/create-nimbus-docs/scripts/repin-preview.mjs"],
+      // `no-undef` accepts only these globals here, not everything in browsers and Node.js.
+      env: { browser: false, node: false },
+      globals: {
+        Buffer: "readonly",
+        console: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+      },
+      rules: {
+        "eslint/no-control-regex": "error",
+        "eslint/no-empty": "error",
+        // "^$" because Oxlint ignores names that start with "_" by default.
+        "eslint/no-unused-vars": [
+          "error",
+          { args: "after-used", argsIgnorePattern: "^$", caughtErrors: "all", varsIgnorePattern: "^$" },
+        ],
+        "eslint/no-useless-assignment": "error",
+        "eslint/no-useless-escape": "error",
+        "eslint/preserve-caught-error": "error",
+      },
+    },
     // Single reviewed cases. The rules stay on everywhere else.
     {
       files: ["packages/nimbus-docs/src/integration.ts"],
