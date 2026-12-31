@@ -23,17 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
-      # Root script builds nimbus-docs, then runs `pnpm -r typecheck`.
-      - run: pnpm typecheck
+      # Root script builds nimbus-docs, then runs `vp run -r typecheck`.
+      - run: vp run typecheck
 
   # `next` applies pending changesets exactly as the release PR will (versions,
   # CHANGELOGs, reviewed baselines, registry) before testing, so a test that
@@ -66,27 +65,26 @@ jobs:
         with:
           fetch-depth: ${{ matrix.fetch-depth }}
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
       - if: matrix.next
-        run: pnpm changeset:version
+        run: vp run changeset:version
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-      - run: pnpm --filter ./packages/nimbus-docs build
+      - run: vp run @cloudflare/nimbus-docs#build
 
       - if: matrix.shard == 'other'
-        run: pnpm test:upgrades
+        run: vp run test:upgrades
 
       - if: matrix.shard == 'other'
-        run: pnpm -r --filter '!@cloudflare/nimbus-docs' test
+        run: vp run --filter '!@cloudflare/nimbus-docs' --filter '!nimbus-monorepo' test
 
       # The sample wire tests run each generated sample with its real client;
       # with CI set, a missing client fails them instead of skipping.
@@ -102,6 +100,10 @@ jobs:
       # No --test-force-exit: on node 24, process.exit() can deadlock joining
       # V8's compiler threads (nodejs/node#64274), so files must exit on
       # their own.
+      # The packed-migration test's site is outside the repo; it uses the repo's pnpm version.
+      - if: matrix.shard != 'other'
+        run: vp env default "$(jq -r .packageManager package.json)"
+
       - if: matrix.shard != 'other'
         working-directory: packages/nimbus-docs
         run: |
@@ -136,16 +138,15 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
-      - run: pnpm --filter "@nimbus/www..." build
+      - run: vp run -t @nimbus/www#build
       - run: node scripts/deploy-config-drift.mjs apps/www/.cloudflare/output/v1 apps/www/cloudflare-output
       # Cloudflare rejects a _redirects file with two rules for one path, and
       # Astro writes the config's redirects into it beside public/_redirects.
@@ -167,21 +168,20 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
       # The specs and the sandbox API's answers are generated; a hand edit the
       # generator would undo, or a spec change without new answers, fails here.
       - name: Generated specs and sandbox answers are current
         run: |
-          pnpm --filter @nimbus/demo-weather generate-spec
-          pnpm --filter @nimbus/demo-weather fixture-api:routes
+          vp run @nimbus/demo-weather#generate-spec
+          vp run @nimbus/demo-weather#fixture-api:routes
           stale=$(git status --porcelain -- apps/demo/src/api apps/demo/fixture-api/src)
           if [ -n "$stale" ]; then
             printf '%s\n' "$stale"
@@ -191,17 +191,17 @@ jobs:
 
       # The sandbox's answers: the world, the overlay and every operation's
       # body against its response schema.
-      - run: pnpm --filter @nimbus/demo-weather fixture-api:test
+      - run: vp run @nimbus/demo-weather#fixture-api:test
 
       # The release deploys the sandbox API from this config; it must bundle.
       - run: pnpm exec wrangler deploy --dry-run --config fixture-api/wrangler.jsonc --tsconfig "$PWD/tsconfig.json" --outdir "$RUNNER_TEMP/fixture-api"
         working-directory: apps/demo
 
-      - run: pnpm --filter "@nimbus/demo-weather^..." build
+      - run: vp run --filter "@nimbus/demo-weather^..." build
 
-      - run: pnpm --filter @nimbus/demo-weather check
+      - run: vp run @nimbus/demo-weather#check
 
-      - run: pnpm --filter @nimbus/demo-weather build
+      - run: vp run @nimbus/demo-weather#build
       # The release deploys the demo with this checked-in config, not the one
       # the build writes; an adapter change that moves them apart fails here.
       - run: node scripts/deploy-config-drift.mjs apps/demo/.cloudflare/output/v1 apps/demo/cloudflare-output
@@ -214,14 +214,13 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
       - run: node --test scripts/child-process.test.mjs
 
@@ -233,16 +232,15 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
-      - run: pnpm check
+      - run: vp check
 
   registry-scope:
     name: Registry scope guard
@@ -252,16 +250,15 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
-      - run: pnpm --filter @nimbus/www generate-registry
+      - run: vp run @nimbus/www#generate-registry
 
       # Registry payloads must import the scoped package. A bare
       # `grep 'from "nimbus-docs'` false-passes because the JSON escapes the
