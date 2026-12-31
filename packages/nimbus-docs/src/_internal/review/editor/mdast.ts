@@ -50,7 +50,7 @@ export function inlineToMdast(parent: PMNode): Md[] {
         if (last?.type === "text") last.value += child.text!;
         else target.push({ type: "text", value: child.text });
       }
-    } else if (child.type.name === "hard_break") target.push({ type: "break" });
+    } else if (child.type.name === "hard_break") target.push(child.attrs.html ? { type: "nbrIsland", key: child.attrs.html } : { type: "break" });
     else if (child.type.name === "image") target.push({ type: "image", url: child.attrs.src, alt: child.attrs.alt ?? "", title: child.attrs.title ?? null });
     else if (child.type.name === "inline_island") target.push({ type: "nbrIsland", key: child.attrs.html });
   });

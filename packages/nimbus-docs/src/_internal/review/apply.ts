@@ -95,7 +95,10 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
     if (node.children) {
       const merged: unknown[] = [];
       const childPhrasing = inPhrasing || PHRASING_PARENTS.has(node.type);
-      for (const child of (node.children as Node[]).map((child) => one(child, childPhrasing))) {
+      for (const [index, original] of (node.children as Node[]).entries()) {
+        const child = one(original, childPhrasing);
+        const previous = (node.children as Node[])[index - 1];
+        if (previous?.type === "mdxJsxTextElement" && previous.name === "br" && original.type === "text") (child as { value: string }).value = (child as { value: string }).value.trimStart();
         const last = merged.at(-1) as { type?: string; value?: string } | undefined;
         const current = child as { type?: string; value?: string };
         if (current.type === "text" && last?.type === "text") last.value = (last.value ?? "") + current.value;
@@ -305,7 +308,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       op.replace = moved;
       const located = locate(tree, op.replace);
       const originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
-      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: "stale", reason: "content" };
+      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: base === file.rev ? "refused" : "stale", reason: "content" };
       const marks = specials(originals);
       const holes = placeholders(op.before);
       if (marks.length !== holes.length) return { status: "stale", reason: "islands" };

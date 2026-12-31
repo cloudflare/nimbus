@@ -33,6 +33,7 @@ const TAGS: Record<string, string> = {
   emphasis: "em",
   strong: "strong",
   delete: "del",
+  break: "br",
   inlineCode: "code",
   link: "a",
   linkReference: "a",

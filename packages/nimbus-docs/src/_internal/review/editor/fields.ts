@@ -46,6 +46,18 @@ const leafMatches = (scope: ParentNode, value: string, accept: (element: HTMLEle
       accept(element),
   );
 
+/** Runs one save at a time for the whole page, since each save moves the others' places in the file. */
+export async function takeTurn(bus: Bus, save: () => Promise<void>): Promise<void> {
+  while (bus.saving) await bus.saving;
+  const work = save();
+  bus.saving = work
+    .catch(() => {})
+    .then(() => {
+      bus.saving = null;
+    });
+  await work;
+}
+
 export function createFields({ post, toast, onSaved, region, bus, bases, doubted, files, root, removeItem }: FieldsOptions) {
   let fields: PropField[] = [];
   let closed = false;
@@ -183,7 +195,7 @@ export function createFields({ post, toast, onSaved, region, bus, bases, doubted
 
   function save(field: PropField) {
     clearTimeout(field.timer);
-    field.saving = (field.saving ?? Promise.resolve()).then(() => write(field));
+    field.saving = (field.saving ?? Promise.resolve()).then(() => takeTurn(bus, () => write(field)));
     return field.saving;
   }
 

@@ -619,3 +619,24 @@ describe("review config", () => {
     await refused;
   });
 });
+
+describe("review saves: line breaks", () => {
+  const text = (value: string) => ({ type: "text", value });
+  const kept = { type: "nbrIsland", key: "br" };
+
+  it("edits text around a <br/> and leaves the tag and its line ending as written", () => {
+    const source = "First <br/>\nSecond <br />\nThird\n";
+    const { file, tree } = open("breaks.mdx", source);
+    const lines = (last: string) => ({ type: "paragraph", children: [text("First "), { ...kept, key: "a" }, text("Second "), { ...kept, key: "b" }, text(last)] });
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, lines("Third"), [lines("Thirds")])]);
+    assert.equal(result.status, "saved");
+    assert.equal((result as { text: string }).text, source.replace("Third", "Thirds"));
+  });
+
+  it("only blames the file on disk for a refused edit when the file changed", () => {
+    const { file, tree } = open("mismatch.mdx", "One.\n");
+    const op = () => replace(file, tree.children![0]!, paragraph("Other."), [paragraph("Others.")]);
+    assert.equal(applyOps(file.id, [op()], file.rev).status, "refused");
+    assert.equal(applyOps(file.id, [op()], "000000000000").status, "stale");
+  });
+});

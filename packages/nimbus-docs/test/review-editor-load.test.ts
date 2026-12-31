@@ -264,3 +264,14 @@ describe("review editor: components inside text", () => {
     assert.deepEqual(parts, ["code:name", ": ", "inline_island", ": ", "inline_island", ": ", "inline_island", ": text"]);
   });
 });
+
+describe("review editor: line breaks", () => {
+  it("tells a <br> written as a component from Markdown's own", () => {
+    const { loaded } = top('<p data-nbr="1.a.0-60">One<br data-nbr="1.a.3-6">two<br>\nthree<br>four</p>');
+    const breaks: unknown[] = [];
+    loaded.doc.firstChild!.forEach((node) => node.type.name === "hard_break" && breaks.push(node.attrs.html));
+    assert.equal(breaks.length, 3);
+    assert.equal(breaks[0], null);
+    assert.ok(breaks[1] && breaks[2] && breaks[1] !== breaks[2]);
+  });
+});

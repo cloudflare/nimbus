@@ -191,3 +191,36 @@ describe("review editor: neighbouring lists", () => {
     assert.deepEqual(ops.map((op) => op.replace), [[[0, 5]]]);
   });
 });
+
+describe("review editor: saves", () => {
+  it("saves one part of a page at a time", async () => {
+    const waiting: ((value: Record<string, unknown>) => void)[] = [];
+    const html = (from: number, text: string) => `<p data-nbr="1.aa.${from}-${from + 5}">${text}</p>`;
+    const roots = [html(0, "First"), html(20, "Other")].map((part) => {
+      const root = document.createElement("div");
+      root.innerHTML = part;
+      return root;
+    });
+    document.body.replaceChildren(...roots);
+    const sent: { replace: number[][] }[][] = [];
+    const post = async (action: string, body: Record<string, unknown> = {}) => {
+      if (action !== "apply") return { status: "saved" };
+      sent.push(body.ops as { replace: number[][] }[]);
+      return new Promise<Record<string, unknown> & { status: string }>((resolve) => waiting.push(resolve as never));
+    };
+    const bus: import("../src/_internal/review/editor/index.ts").Bus = { members: new Set(), reloadAll: async () => {}, inserts: [], redos: [], texts: new Map(), record: () => {}, edits: 0, available: new Map(), saving: null };
+    const main = await editorModule.startEditor({ root: roots[0]!, toast: () => {}, post, bus });
+    const other = await editorModule.startEditor({ root: roots[1]!, toast: () => {}, post, region: true, bus });
+    roots[0]!.querySelector("p")!.firstChild!.nodeValue = "First!!!";
+    roots[1]!.querySelector("p")!.firstChild!.nodeValue = "Other!";
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const saves = [main.flush(), other.flush()];
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(sent.map((ops) => ops.map((op) => op.replace)), [[[[0, 5]]]]);
+    waiting[0]!({ status: "saved", rev: "bb", outside: [], ops: [{ op: 0, start: 0, end: 5, delta: 3, ranges: [[0, 8]] }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(sent[1]!.map((op) => op.replace), [[[23, 28]]]);
+    waiting[1]!({ status: "saved", rev: "cc", outside: [], ops: [{ op: 0, start: 23, end: 28, delta: 1, ranges: [[23, 29]] }] });
+    await Promise.all(saves);
+  });
+});

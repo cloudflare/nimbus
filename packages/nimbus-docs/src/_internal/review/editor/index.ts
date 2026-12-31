@@ -54,7 +54,7 @@ const isEmptyParagraph = (node: PMNode) => {
 const MAPPED_TYPES = new Set(["island", "container"]);
 import type { Shift as SaveResult } from "../apply.js";
 import { PLACEHOLDERS } from "../registry.js";
-import { createFields } from "./fields.js";
+import { createFields, takeTurn } from "./fields.js";
 import { awayFromInert } from "./inert.js";
 import { clearSlash } from "./slash.js";
 import { editableText, loadDocument, shownText, type CodeUnit, type Loaded } from "./load.js";
@@ -999,6 +999,7 @@ export interface Bus {
   record: (result: Record<string, unknown>, owner?: EditorView, redone?: boolean) => void;
   edits: number;
   available: Map<number, Promise<Record<string, unknown>>>;
+  saving: Promise<void> | null;
   last?: EditorView;
   step?: (from: Element, down: boolean, pick?: boolean) => boolean;
   moveFrom?: (title: HTMLElement, direction: 1 | -1) => boolean;
@@ -1300,6 +1301,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     texts: new Map(),
     edits: 0,
     available: new Map(),
+    saving: null,
     record: (result, owner, redone) => {
       for (const id of (result.dropped as string[] | undefined) ?? []) {
         const at = bus.inserts.indexOf(id);
@@ -2338,13 +2340,11 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
     return failure ?? ops;
   }
 
-  async function flush(lazy = false): Promise<void> {
+  const flush = (lazy = false) => takeTurn(bus, () => save(lazy));
+
+  async function save(lazy: boolean): Promise<void> {
     clearTimeout(timer);
     scheduled = false;
-    if (saving) {
-      await saving;
-      return flush(lazy);
-    }
     if (mergeGaps(view.state.doc).length) {
       if (lazy) {
         scheduled = true;

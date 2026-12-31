@@ -188,6 +188,7 @@ export const schema = new Schema({
       inline: true,
       group: "inline",
       selectable: false,
+      attrs: { html: { default: null } },
       parseDOM: [{ tag: "br" }],
       toDOM: (): DOMOutputSpec => ["br"],
     },
