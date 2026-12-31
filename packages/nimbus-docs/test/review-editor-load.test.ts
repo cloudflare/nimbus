@@ -200,7 +200,7 @@ describe("review editor: selection never rests on a block it can't edit", () => 
 describe("review editor: inline code inside other formatting", () => {
   it("keeps the link, bold and italics around inline code", async () => {
     const { toMdast } = await import("../src/_internal/review/editor/mdast.ts");
-    const { loaded } = top('<p data-nbr="1.a.0-60">Use <a href="/cf/">CLI (<code>cf</code>)</a>, <strong><code>a</code></strong> or <em><code>b</code></em>.</p>');
+    const { loaded } = top('<p data-nbr="1.a.0-60">Use <a data-nbr="1.a.2-3" href="/cf/">CLI (<code data-nbr="1.a.4-5">cf</code>)</a>, <strong data-nbr="1.a.6-7"><code data-nbr="1.a.8-9">a</code></strong> or <em data-nbr="1.a.10-11"><code data-nbr="1.a.12-13">b</code></em>.</p>');
     assert.deepEqual(toMdast(loaded.doc.child(0)).children, [
       { type: "text", value: "Use " },
       { type: "link", url: "/cf/", title: null, children: [{ type: "text", value: "CLI (" }, { type: "inlineCode", value: "cf" }, { type: "text", value: ")" }] },
@@ -234,7 +234,7 @@ describe("review editor: inline code inside other formatting", () => {
 
   it("keeps repeated spaces inside inline code", async () => {
     const { toMdast } = await import("../src/_internal/review/editor/mdast.ts");
-    const { loaded } = top('<p data-nbr="1.a.0-40">Run <code>a  b</code>, <a href="/x/"><code>c   d</code></a> and <strong><code>e  f</code></strong>.</p>');
+    const { loaded } = top('<p data-nbr="1.a.0-40">Run <code data-nbr="1.a.2-3">a  b</code>, <a data-nbr="1.a.4-5" href="/x/"><code data-nbr="1.a.6-7">c   d</code></a> and <strong data-nbr="1.a.8-9"><code data-nbr="1.a.10-11">e  f</code></strong>.</p>');
     assert.deepEqual(toMdast(loaded.doc.child(0)).children, [
       { type: "text", value: "Run " },
       { type: "inlineCode", value: "a  b" },
@@ -247,9 +247,20 @@ describe("review editor: inline code inside other formatting", () => {
   });
 
   it("doesn't let Astro prefetch the page behind a link being edited", () => {
-    const { loaded } = top('<p data-nbr="1.a.0-20">See <a href="/x/" class="button">this</a>.</p>');
+    const { loaded } = top('<p data-nbr="1.a.0-20">See <a data-nbr="1.a.2-3" href="/x/" class="button">this</a>.</p>');
     const paragraph = document.createElement("p");
     paragraph.append(DOMSerializer.fromSchema(schemaModule.schema).serializeFragment(loaded.doc.firstChild!.content, { document }));
     assert.equal(paragraph.innerHTML, 'See <a class="button" data-astro-prefetch="false" href="/x/">this</a>.');
+  });
+});
+
+describe("review editor: components inside text", () => {
+  it("keeps a component that renders as plain code, bold or a link apart from Markdown's own", () => {
+    const { loaded } = top(
+      '<p data-nbr="1.a.0-80"><code data-nbr="1.a.0-6">name</code> <code class="type">string</code> <strong>required</strong> <a href="/x/"><code>x</code></a> text</p>',
+    );
+    const parts: string[] = [];
+    loaded.doc.firstChild!.forEach((node) => parts.push(node.isText ? `${node.marks.map((mark) => mark.type.name).join()}:${node.text}` : node.type.name));
+    assert.deepEqual(parts, ["code:name", ": ", "inline_island", ": ", "inline_island", ": ", "inline_island", ": text"]);
   });
 });

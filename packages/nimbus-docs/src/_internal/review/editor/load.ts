@@ -22,6 +22,8 @@ export interface Loaded {
 const INLINE_TAGS = new Set(["A", "EM", "I", "STRONG", "B", "DEL", "S", "CODE", "BR", "IMG", "SPAN"]);
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "PRE", "HR", "FIGURE", "DIV", "SECTION", "ASIDE", "DETAILS"]);
 const PART_TAGS = new Set(["LI", "THEAD", "TBODY", "TR", "TD", "TH"]);
+const PART = "data-nbr-part";
+const UNSTAMPED = ":is(a, b, code, del, em, i, img, s, strong):not([data-nbr], pre *, sup *, [data-nbr-decoration], [data-nbr-decoration] *, .heading-anchor)";
 const UNREAD = "[data-nbr-decoration], a[data-footnote-backref], .heading-anchor, input, button";
 
 export const shownText = (node: Node): string =>
@@ -128,6 +130,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
         return value ? Fragment.from(schema.text(value)) : Fragment.empty;
       },
     },
+    { tag: `[${PART}]`, node: "inline_island", priority: 95, getAttrs: (dom) => ({ html: inlineIsland(dom as HTMLElement).html }) },
     { tag: "sup", node: "inline_island", getAttrs: (dom) => ({ html: (dom as HTMLElement).outerHTML }) },
     ...PMDOMParser.fromSchema(schema).rules,
     {
@@ -146,6 +149,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
   const parseStamped = (element: Element): PMNode[] => {
     const holder = document.createElement("div");
     holder.append(element.cloneNode(true));
+    for (const element of holder.querySelectorAll(UNSTAMPED)) element.setAttribute(PART, "");
     for (const code of holder.querySelectorAll<HTMLElement>("code")) if (!code.closest("pre")) code.style.whiteSpace = "pre";
     const doc = parser.parse(holder, { topNode: schema.topNodeType.create() });
     const nodes: PMNode[] = [];
