@@ -37,19 +37,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
+          run-install: false
 
       - name: Pack
         id: pack
         run: |
-          pnpm install --frozen-lockfile
-          pnpm upgrades:check
-          pnpm --filter ./packages/nimbus-docs --filter ./packages/create-nimbus-docs build
+          vp install --frozen-lockfile
+          vp run upgrades:check
+          vp run @cloudflare/create-nimbus-docs#build
+          # The build doesn't fail on type errors.
+          vp check
           node scripts/release.mjs pack --out "$RUNNER_TEMP/candidate"
+
+      # Sites created outside the repo use the repo's pnpm version.
+      - run: vp env default "$(jq -r .packageManager package.json)"
 
       - name: Verify
         run: node scripts/release.mjs verify --from "$RUNNER_TEMP/candidate"
@@ -98,18 +102,16 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
 
-      # No `version:` here — the root package.json `packageManager` field is the
-      # single source of truth (pinning both can error on action-setup v4).
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
+      # pnpm and Vite+ versions come from the root package.json.
       # No cache: a store another job wrote could put its code in this one.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          run-install: false
 
       # 0.x major-release guard: a stray `major` changeset must not publish
-      # 1.0.0 unattended. Runs on the pinned Node (after setup-node) and before
+      # 1.0.0 unattended. Runs on the pinned Node (after setup-vp) and before
       # `changeset version` consumes the changesets.
       - name: Guard against an unattended 1.0.0
         run: node scripts/check-no-major.mjs
@@ -117,7 +119,7 @@ jobs:
       # Only the locked release toolchain runs here (changesets, semver, tsx),
       # with install scripts off. Packing, building and template verification
       # happened in verify-release.
-      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: vp install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -162,7 +164,7 @@ jobs:
         id: publish
         uses: changesets/action@3841a0683d3cfa6dae0f9bb335290003010fe3f0 # v1.9.0
         with:
-          version: pnpm changeset:version
+          version: vp run changeset:version
           publish: node scripts/release.mjs publish --from ${{ runner.temp }}/candidate
           createGithubReleases: false # reconcile them after the published output is recorded
           commit: "chore: bump package versions"
@@ -244,11 +246,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
+          run-install: false
 
       - name: Require reviewed Cloudflare settings at the release SHA
         working-directory: apps/www
@@ -256,9 +257,9 @@ jobs:
           for file in cloudflare.config.ts cloudflare-output/config.json cloudflare-output/workers/default/worker.config.json; do
             test -f "$file" || { echo "::error::This release predates the reviewed cf configuration ($file). Use the matching release workflow."; exit 1; }
           done
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cloudflare/nimbus-docs build
-      - run: pnpm --filter @nimbus/www generate-registry
+      - run: vp install --frozen-lockfile
+      - run: vp run @cloudflare/nimbus-docs#build
+      - run: vp run @nimbus/www#generate-registry
       - run: pnpm --filter @nimbus/www exec astro check
       - name: Build and verify the production Worker
         working-directory: apps/www
@@ -290,14 +291,13 @@ jobs:
           ref: ${{ needs.build-www.outputs.sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
+          run-install: false
 
       - name: Install deployment tools
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: vp install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -367,11 +367,10 @@ jobs:
           git merge-base --is-ancestor "$RELEASE_SHA" origin/main
           git checkout --detach "$RELEASE_SHA"
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
+          run-install: false
 
       - name: Require reviewed Cloudflare settings at the release SHA
         working-directory: apps/demo
@@ -379,8 +378,8 @@ jobs:
           for file in cloudflare.config.ts cloudflare-output/config.json cloudflare-output/workers/default/worker.config.json; do
             test -f "$file" || { echo "::error::This release predates the reviewed cf configuration ($file). Use the matching release workflow."; exit 1; }
           done
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @cloudflare/nimbus-docs build
+      - run: vp install --frozen-lockfile
+      - run: vp run @cloudflare/nimbus-docs#build
       - name: Build and verify the production Worker
         working-directory: apps/demo
         run: |
@@ -411,14 +410,13 @@ jobs:
           ref: ${{ needs.build-www.outputs.sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
+          run-install: false
 
       - name: Install deployment tools
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: vp install --frozen-lockfile --ignore-scripts
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

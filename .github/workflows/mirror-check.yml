@@ -36,19 +36,17 @@ jobs:
           ref: templates-v${{ inputs.version }}
           path: templates
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
-          package_json_file: monorepo/package.json
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
+          working-directory: monorepo
           node-version: 24
+          run-install: false
 
       - name: Regenerate from source and diff against the templates tag
         run: |
           set -euo pipefail
           cd monorepo
-          pnpm install --frozen-lockfile
+          vp install --frozen-lockfile
           node packages/create-nimbus-docs/scripts/copy-template.mjs --out "${RUNNER_TEMP}/generated"
           cd ..
           diffs=0

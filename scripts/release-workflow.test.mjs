@@ -18,15 +18,21 @@ const usesSecrets = (job) => JSON.stringify(job).includes("secrets.");
 const credentialed = ([, job]) =>
   job.permissions?.["id-token"] === "write" || job.permissions?.contents === "write" || usesSecrets(job);
 const runs = (job) => job.steps.filter((step) => step.run).map((step) => ({ step, run: step.run }));
-const setupNode = (job) => job.steps.filter((step) => String(step.uses).startsWith("actions/setup-node@"));
+const setupVp = (job) => job.steps.filter((step) => String(step.uses).startsWith("voidzero-dev/setup-vp@"));
+const assertNoCache = (step, name) => {
+  for (const input of ["cache", "cache-toolchain"]) assert.equal(step.with?.[input], undefined, `${name} restores a cache`);
+  // The action would otherwise install by itself, with install scripts on.
+  assert.equal(step.with?.["run-install"], false, `${name} installs in the setup step`);
+};
 
 test("credentialed jobs restore no cache and install with scripts off", () => {
   const names = jobs.filter(credentialed).map(([name]) => name);
   assert.deepEqual(names.sort(), ["deploy-demo-weather", "deploy-www", "release"]);
   for (const [name, job] of jobs.filter(credentialed)) {
-    for (const step of setupNode(job)) assert.equal(step.with?.cache, undefined, `${name} restores a cache`);
+    assert.equal(setupVp(job).length, 1, `${name} sets up Vite+`);
+    for (const step of setupVp(job)) assertNoCache(step, name);
     for (const { run } of runs(job)) {
-      for (const install of run.match(/pnpm install[^\n]*/g) ?? []) {
+      for (const install of run.match(/\b(?:pnpm|vp) install[^\n]*/g) ?? []) {
         assert.match(install, /--frozen-lockfile/, `${name}: ${install}`);
         assert.match(install, /--ignore-scripts/, `${name}: ${install}`);
       }
@@ -37,6 +43,7 @@ test("credentialed jobs restore no cache and install with scripts off", () => {
 test("credentialed jobs build, pack and verify nothing", () => {
   const forbidden = [
     /\bpnpm (?:--filter \S+ )*(?:run )?build\b/,
+    /\bvp (?:run [^\n]*\bbuild|build|pack)\b/,
     /\bastro build\b/,
     /release\.mjs (?:pack|verify)\b/,
     /release\.mjs publish(?! --from)/,
@@ -101,7 +108,8 @@ test("verify-release holds nothing and restores no cache; release needs it and n
   assert.deepEqual(verify.permissions, { contents: "read" });
   assert.equal(verify.environment, undefined);
   assert.equal(usesSecrets(verify), false);
-  for (const step of setupNode(verify)) assert.equal(step.with?.cache, undefined);
+  assert.equal(setupVp(verify).length, 1);
+  for (const step of setupVp(verify)) assertNoCache(step, "verify-release");
   const checkout = verify.steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
   assert.equal(checkout.with?.["persist-credentials"], false);
 
