@@ -242,6 +242,8 @@ export interface ApiRequestExampleView extends ApiExampleView {
   id: string;
   label: string;
   description?: string;
+  /** Generated samples for this request body. Absent for webhooks. */
+  samples?: ApiCodeSampleView[];
 }
 
 export interface ApiRequestBodyView {
@@ -275,7 +277,7 @@ export interface ApiResponseMediaView {
 }
 
 export interface ApiCodeSampleView {
-  /** Unique within the operation; key panels and picker options by this. The
+  /** Unique within this list of samples; key panels and picker options by this. The
    *  first sample in a language uses the language itself (`python`), so a
    *  saved or linked language choice still matches; further samples in the
    *  same language are `python-2`, `python-3`, and so on. */

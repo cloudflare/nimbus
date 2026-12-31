@@ -179,7 +179,11 @@ export interface OpSpec {
   summary: string;
   description?: string;
   params?: Param[];
-  body?: Schema | { content: Record<string, { schema: Schema; example?: unknown }>; required?: boolean; description?: string };
+  body?: Schema | {
+    content: Record<string, { schema: Schema; example?: unknown; examples?: Record<string, { value: unknown }> }>;
+    required?: boolean;
+    description?: string;
+  };
   /** Status → schema, `null` for an empty response, or full media map. */
   responses: Record<string, Schema | null | { description: string; content: Record<string, { schema: Schema }> }>;
   deprecated?: boolean;

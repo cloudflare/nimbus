@@ -506,7 +506,12 @@ describe("derived response examples", () => {
       },
     };
     const page = await operationPage(spec, "changeThing");
-    assert.deepEqual(page.requestExamples, [
+    const examples = page.requestExamples ?? [];
+    for (const { id, samples } of examples) {
+      const curl = samples?.find((s) => s.lang === "curl");
+      assert.ok(curl?.source.includes(JSON.stringify(id)));
+    }
+    assert.deepEqual(examples.map(({ samples: _samples, ...example }) => example), [
       {
         id: "pause",
         label: "Pause",
