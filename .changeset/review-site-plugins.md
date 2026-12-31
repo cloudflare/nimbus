@@ -19,3 +19,4 @@
 - Review mode saves edits on pages that keep two lists next to each other.
 - Review mode saves edits to text holding a component that renders as plain code, bold or a link.
 - Review mode's drag preview is the size the block is on the page, without the space around it.
+- Review mode saves edits to text with a `<br/>` in it, and edits made in two parts of a page at once.
