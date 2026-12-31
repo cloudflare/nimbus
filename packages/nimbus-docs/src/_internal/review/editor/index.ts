@@ -145,6 +145,7 @@ html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !importa
 .nbr-grip { position: absolute; z-index: 2147483000; display: flex; align-items: center; justify-content: center; width: 20px; height: 24px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--nb-muted-foreground, #8a8a8a); cursor: pointer; }
 .nbr-grip:hover { background: var(--nb-muted, #f2f2f2); color: var(--nb-foreground, #111); }
 .nbr-grip[hidden] { display: none; }
+.nbr-grip svg { max-width: 100%; }
 .nbr-grip { cursor: grab; touch-action: none; }
 .nbr-pm [data-nbr-lifted] { opacity: 0.35; }
 html[data-nbr-dragging], html[data-nbr-dragging] * { cursor: grabbing !important; user-select: none !important; }
@@ -4057,7 +4058,8 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
   const spot = (block: HTMLElement) => {
     const rect = block.getBoundingClientRect();
     const line = Math.min(parseFloat(getComputedStyle(block).lineHeight) || 24, rect.height || 24);
-    return { left: Math.max(2, rect.left + window.scrollX - 26), top: rect.top + window.scrollY + (line - 24) / 2 };
+    const left = Math.max(0, rect.left - 26);
+    return { left: left + window.scrollX, width: Math.min(20, rect.left - left - 4), top: rect.top + window.scrollY + (line - 24) / 2 };
   };
   const place = () => {
     if (drag?.ghost) return;
@@ -4070,14 +4072,14 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     shown = block;
     if (block) {
       const at = spot(block);
-      Object.assign(button.style, { left: `${at.left}px`, top: `${at.top}px` });
+      Object.assign(button.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px` });
     }
     if (chosen) {
       const at = spot(chosen);
       const beside = at.left >= 26;
       const below = !clash(sibling(chosen, true), at.top + 24) || clash(sibling(chosen, false), at.top - 24);
       const top = beside ? at.top : below ? at.top + 24 : at.top - 24;
-      Object.assign(bin.style, { left: `${beside ? at.left - 22 : at.left}px`, top: `${top}px` });
+      Object.assign(bin.style, { left: `${beside ? at.left - 22 : at.left}px`, top: `${top}px`, width: `${at.width}px` });
       if (!beside && block && block !== chosen && clash(block, top)) button.style.top = `${top + 24}px`;
     }
   };
