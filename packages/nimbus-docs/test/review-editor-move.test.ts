@@ -224,3 +224,21 @@ describe("review editor: saves", () => {
     await Promise.all(saves);
   });
 });
+
+describe("review editor: content that isn't in the file as shown", () => {
+  const edit = async (html: string) => {
+    const { root, editor, calls } = await start(html, ({ action }) => (action === "apply" ? { status: "refused" } : {}));
+    root.querySelector("p[data-nbr], p")!.firstChild!.nodeValue = "Intros";
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await editor.flush();
+    return calls.filter((call) => call.action === "apply").flatMap(({ body }) => (body.ops as { replace: number[][]; after: unknown[] }[]).map((op) => [op.replace, op.after.length]));
+  };
+
+  it("never saves a standalone image the page already had as a new one", async () => {
+    assert.deepEqual(await edit('<p data-nbr="1.aa.0-5">Intro</p><img data-nbr="1.aa.7-30" src="/_image?href=x" alt="Shot"><p data-nbr="1.aa.32-36">Last</p>'), [[[[0, 5]], 1]]);
+  });
+
+  it("never saves unmarked content the page already had", async () => {
+    assert.deepEqual(await edit('<p data-nbr="1.aa.0-5">Intro</p><img src="/_image?href=x" alt="Shot"><p data-nbr="1.aa.32-36">Last</p>'), [[[[0, 5]], 1]]);
+  });
+});

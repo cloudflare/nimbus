@@ -284,3 +284,12 @@ describe("review editor: a component's own script", () => {
     assert.deepEqual(nodes, ["All ", false, true, " pass"]);
   });
 });
+
+describe("review editor: a block tag inside a table cell", () => {
+  it("is kept as a component", () => {
+    const { loaded } = top('<table data-nbr="1.a.0-60"><tbody><tr data-nbr="1.a.0-20"><th data-nbr="1.a.2-18"><div style="width:120px">Field</div></th></tr></tbody></table>');
+    const kinds: string[] = [];
+    loaded.doc.descendants((node) => void (node.isInline && kinds.push(node.type.name)));
+    assert.deepEqual(kinds, ["inline_island"]);
+  });
+});

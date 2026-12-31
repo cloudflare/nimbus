@@ -23,7 +23,7 @@ const INLINE_TAGS = new Set(["A", "EM", "I", "STRONG", "B", "DEL", "S", "CODE", 
 const BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "LI", "BLOCKQUOTE", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "PRE", "HR", "FIGURE", "DIV", "SECTION", "ASIDE", "DETAILS"]);
 const PART_TAGS = new Set(["LI", "THEAD", "TBODY", "TR", "TD", "TH"]);
 const PART = "data-nbr-part";
-const UNSTAMPED = ":is(a, b, br, code, del, em, i, img, s, strong):not([data-nbr], pre *, sup *, [data-nbr-decoration], [data-nbr-decoration] *, .heading-anchor)";
+const UNSTAMPED = ":is(a, b, br, code, del, em, i, img, s, strong):not([data-nbr], pre *, sup *, [data-nbr-decoration], [data-nbr-decoration] *, .heading-anchor), :is(td, th) > :is(div, p, ul, ol, details):not([data-nbr], [data-nbr-wrapper], [data-nbr-decoration])";
 const UNREAD = "[data-nbr-decoration], a[data-footnote-backref], .heading-anchor, input, button";
 
 export const shownText = (node: Node): string =>
@@ -186,8 +186,11 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     for (const element of [...container.children]) {
       const decorated = element.hasAttribute(DECORATION);
       if (element.hasAttribute("data-nbr") && !decorated) {
-        out.push(...parseStamped(element));
-        continue;
+        const parsed = parseStamped(element);
+        if (parsed.every((node) => node.attrs.src)) {
+          out.push(...parsed);
+          continue;
+        }
       }
       const shell = decorated ? undefined : shellOf(element);
       if (shell) {
