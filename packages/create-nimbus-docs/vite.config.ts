@@ -81,9 +81,8 @@ export default defineConfig({
         command: "vp pack",
         // Bundles the adapter recipes from the built framework.
         dependsOn: ["@cloudflare/nimbus-docs#pack"],
-        cache: {
-          env: ["NIMBUS_PREVIEW", "NIMBUS_PREVIEW_REF", "NIMBUS_PREVIEW_REGISTRY_URL", "PR_NUMBER"],
-        },
+        // A cache hit doesn't empty `dist`, so the templates of a preview build would stay in it.
+        cache: false,
       },
     },
   },
