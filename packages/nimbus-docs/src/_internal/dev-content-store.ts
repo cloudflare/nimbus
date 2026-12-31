@@ -43,10 +43,11 @@ export function devContentStorePlugin(file: string): Plugin {
 // Astro 7.5 invalidates the store directly but leaves deferred MDX imports
 // to the filesystem watcher. Vite can miss the atomic rename on Linux. Track
 // this one file independently until Astro invalidates the import map too.
+// Its name in dev is `dev-content-modules.mjs` since Astro 7.5.3.
 // Astro skips the write entirely when the import list is unchanged.
 export function devContentImportsPlugin(root: string): Plugin {
-  const file = path.join(root, ".astro", "content-modules.mjs");
-  const ids = [file.split(path.sep).join("/"), "\0astro:content-module-imports"];
+  const files = ["dev-content-modules.mjs", "content-modules.mjs"].map((name) => path.join(root, ".astro", name));
+  const ids = [...files.map((file) => file.split(path.sep).join("/")), "\0astro:content-module-imports"];
   let stop: (() => void) | undefined;
   return {
     name: "nimbus-docs:dev-content-imports",
@@ -67,8 +68,8 @@ export function devContentImportsPlugin(root: string): Plugin {
           }
         }
       };
-      watchFile(file, { interval: 250, persistent: false }, refresh);
-      stop = () => unwatchFile(file, refresh);
+      for (const file of files) watchFile(file, { interval: 250, persistent: false }, refresh);
+      stop = () => files.forEach((file) => unwatchFile(file, refresh));
     },
     closeBundle() {
       stop?.();

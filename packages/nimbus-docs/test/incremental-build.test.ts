@@ -108,3 +108,35 @@ test("incremental build: a layout with bundled font assets skips unchanged pages
   const second = await sites.buildSite({}, { ...options, root: first.root });
   for (const file of DOCS_PAGES) assert.equal(outcome(second.logs, file), "skipped", `${file} is skipped when nothing changed`);
 });
+
+// Astro leaves unchanged MDX out of an incremental build's bundle, and rebuilds
+// when a page needs it after all. `getDocsPageProps` wraps the error that says
+// so, which Astro 7.5.3 and 7.5.4 don't recognize (withastro/astro#19209).
+test("incremental build: a page rebuilds for its key alone, its own file unchanged", { timeout: 240_000 }, async () => {
+  const options = { experimental: { incrementalBuild: true }, logLevel: "info" as const, base: "/" };
+  const names = Array.from({ length: 12 }, (_, i) => `page-${String(i).padStart(2, "0")}`);
+  const files = {
+    ...FILES,
+    ...Object.fromEntries(names.map((name) => [`src/content/docs/${name}.mdx`, page(name, `Body of ${name}.`)])),
+    "src/pages/[...slug].astro": PAGE.replace(
+      "export const getStaticPaths = getDocsStaticPaths;",
+      `export const getStaticPaths = async (context) => (await getDocsStaticPaths(context)).map((path) =>
+  path.params.slug === "page-11" ? { ...path, cacheKey: path.cacheKey + process.env.NIMBUS_TEST_KEY } : path);`,
+    ),
+  };
+  const build = async (key: string, changes: Record<string, string>, root?: string) => {
+    process.env.NIMBUS_TEST_KEY = key;
+    try {
+      return await sites.buildSite(changes, { ...options, root });
+    } finally {
+      delete process.env.NIMBUS_TEST_KEY;
+    }
+  };
+  const first = await build("one", files);
+  assert.equal(outcome(first.logs, "page-11/index.html"), "rendered");
+
+  const second = await build("two", {}, first.root);
+  assert.equal(outcome(second.logs, "page-10/index.html"), "skipped");
+  assert.equal(outcome(second.logs, "page-11/index.html"), "rendered");
+  assert.match(await readFile(path.join(first.root, "dist/page-11/index.html"), "utf8"), /Body of page-11\./);
+});

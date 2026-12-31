@@ -30,7 +30,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@resvg/resvg-js": "^2.6.2",
     "@scalar/openapi-parser": "0.29.20",
-    "astro": "7.5.1",
+    "astro": "7.5.5",
     "clsx": "^2.1.1",
     "openapi-sampler": "1.7.10",
     "react": "^19.3.1",
