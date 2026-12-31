@@ -633,6 +633,15 @@ describe("review saves: line breaks", () => {
     assert.equal((result as { text: string }).text, source.replace("Third", "Thirds"));
   });
 
+  it("changes only the typed characters in a list with a <br/> before code on the next line", () => {
+    const source = "* One:<br/>\n  `code here`\n* Two\n";
+    const { file, tree } = open("breaks-list.mdx", source);
+    const item = (...children: unknown[]) => ({ type: "listItem", spread: false, checked: null, children: [{ type: "paragraph", children }] });
+    const view = (last: string) => ({ type: "list", ordered: false, start: null, spread: false, children: [item(text("One:"), kept, { type: "inlineCode", value: "code here" }), item(text(last))] });
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, view("Two"), [view("Twos")])]);
+    assert.equal((result as { text: string }).text, source.replace("Two", "Twos"));
+  });
+
   it("only blames the file on disk for a refused edit when the file changed", () => {
     const { file, tree } = open("mismatch.mdx", "One.\n");
     const op = () => replace(file, tree.children![0]!, paragraph("Other."), [paragraph("Others.")]);

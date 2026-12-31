@@ -166,6 +166,28 @@ function placeholders(nodes: PatchNode[]): PatchNode[] {
   return out;
 }
 
+const lineEnds = new WeakMap<Node, string>();
+
+/** Notes the whitespace after each `<br/>`, which a browser drops, so an edit nearby can put it back. */
+function noteLineEnds(nodes: Node[]): void {
+  for (const node of nodes) {
+    const children = (node.children as Node[] | undefined) ?? [];
+    children.forEach((child, index) => {
+      const next = children[index + 1];
+      if (child.type === "mdxJsxTextElement" && child.name === "br" && next?.type === "text") lineEnds.set(child, /^\s*/.exec(String(next.value))![0]);
+    });
+    noteLineEnds(children);
+  }
+}
+
+function withLineEnds(children: PatchNode[]): PatchNode[] {
+  return children.flatMap((child, index) => {
+    const end = index > 0 ? lineEnds.get(children[index - 1] as Node) : undefined;
+    if (!end) return [child];
+    return child.type === "text" ? [{ ...child, value: end + String(child.value).trimStart() }] : [{ type: "text", value: end }, child];
+  });
+}
+
 const seenIslands = new Map<number, Map<string, Node>>();
 
 function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<string, Node>): PatchNode[] | undefined {
@@ -177,7 +199,7 @@ function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<s
       return (original ?? node) as PatchNode;
     }
     if (node.type === "nbrBlockIsland" || node.type === "nbrContainer") missing = true;
-    return node.children ? { ...node, children: node.children.map(map) } : node;
+    return node.children ? { ...node, children: withLineEnds(node.children.map(map)) } : node;
   };
   const out = nodes.map(map);
   return missing ? undefined : out;
@@ -337,6 +359,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       const originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
       if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: base === file.rev ? "refused" : "stale", reason: "content" };
       const marks = specials(originals);
+      noteLineEnds(originals);
       const holes = placeholders(op.before);
       if (marks.length !== holes.length) return { status: "stale", reason: "islands" };
       const islands = new Map(holes.map((hole, index) => [String(hole.key), marks[index]!]));
