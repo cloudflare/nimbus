@@ -3322,7 +3322,7 @@ export async function startEditor(options: EditorOptions): Promise<ReviewEditor>
       const looksRendered =
         sourcedAcross(fromIndex, landedAt, block.file) &&
         !(headings.length && view.dom.querySelector(`[data-nbr-island] :is(${HEADINGS})`)) &&
-        !headings.some((heading) => [...document.querySelectorAll(`.nbr-pm :is(${HEADINGS})`)].some((other) => !headings.includes(other) && slugText(other) === slugText(heading))) &&
+        !headings.some((heading) => [...document.querySelectorAll(`.nbr-pm :is(${HEADINGS})`)].some((other) => !headings.includes(other) && !other.closest(".nbr-ghost") && slugText(other) === slugText(heading))) &&
         !(placed instanceof Element && placed.querySelector("[data-footnote-ref]")) &&
         ![...bus.members].some((member) => member.repeats(block.file));
       reveal(landedAt, keep);
@@ -4200,7 +4200,7 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     document.documentElement.setAttribute("data-nbr-dragging", "");
     view.dispatch(view.state.tr.setMeta(liftedKey, topPos(view.state.doc, current.index)));
     const ghost = document.createElement("div");
-    ghost.className = [...view.dom.classList].filter((name) => !/^(ProseMirror|nbr-)/.test(name)).join(" ") + " nbr-ghost";
+    ghost.className = [...view.dom.classList].filter((name) => !name.startsWith("ProseMirror")).join(" ") + " nbr-ghost";
     const copy = block.cloneNode(true) as HTMLElement;
     for (const name of ["data-nbr-picked", "data-nbr-lifted"]) copy.removeAttribute(name);
     copy.classList.remove("ProseMirror-selectednode");
@@ -4209,6 +4209,9 @@ function createGrip(view: EditorView, remove: () => void, move: (from: number, b
     current.width = Math.min(block.getBoundingClientRect().width + 26, 380, window.innerWidth - 16);
     ghost.style.width = `${current.width}px`;
     document.body.append(ghost);
+    const inset = parseFloat(getComputedStyle(ghost).paddingTop);
+    copy.style.setProperty("margin-top", `${inset - copy.offsetTop}px`, "important");
+    ghost.style.height = `${copy.offsetHeight + ghost.offsetHeight - ghost.clientHeight + inset * 2}px`;
     current.ghost = ghost;
     current.frame = requestAnimationFrame(tick);
     return true;
