@@ -12,7 +12,7 @@
     "typecheck": "astro check",
     "test": "node --import tsx --test \"registry/**/*.test.ts\" \"src/data/**/*.test.ts\"",
     "preview:cf": "astro preview",
-    "predeploy": "pnpm --filter @cloudflare/nimbus-docs build && pnpm run generate-registry && astro check",
+    "predeploy": "vp run @cloudflare/nimbus-docs#build && pnpm run generate-registry && astro check",
     "deploy": "cf deploy",
     "build:workers": "WWW_NOINDEX=1 pnpm run predeploy && WWW_NOINDEX=1 pnpm exec cf build && node ../../scripts/worker-preview.mjs"
   },

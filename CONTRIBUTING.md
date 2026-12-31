@@ -42,7 +42,7 @@ Before you open a PR:
 - Edit `packages/nimbus-starter-source/`, never the `templates` branch — that's generated, and direct edits get clobbered on the next release.
 - Add a changeset for anything user-facing. Starter edits need a `create-nimbus-docs` changeset, or the freshness guard fails the PR.
 - For every intentional public API break, apply the `breaking-change` PR label and add a linked entry to the comprehensive upgrade manifest. Use `optional` only when every existing site keeps building with the same output without acting; conditional entries stay `review-required`. Every entry carries manual guidance; add a migration ID, detector, transform, bounded task, and focused fixtures only when maintainers deliberately classify the change as common, mechanical, and canonically detectable. An `optional` entry ships in any `@cloudflare/nimbus-docs` release; the others need a minor (a major after 1.0). The version-bump PR moves each unreleased entry to the version it releases. Run `pnpm upgrades:check`. CI verifies the declaration, pending changeset, and manifest continuity. If a shipped release missed an entry, add it with that release's `introducedIn` and `"backfill": true`, as `review-required` with no migration ID, linked to a pending `@cloudflare/nimbus-docs` changeset; sites upgrading across that release then see it, and the check lists it for review.
-- Check that `pnpm check`, `pnpm typecheck`, `pnpm -r test`, and `pnpm templates:check` pass.
+- Check that `pnpm check`, `pnpm typecheck`, `pnpm test`, and `pnpm templates:check` pass.
 
 For Markdown pipeline changes, extend the small mixed-format fixture in
 `scripts/fixtures/content-integrity/`. The template check installs the packed
@@ -72,14 +72,14 @@ pnpm templates:check     # generate + scaffold + build one variant end to end
 pnpm local               # scaffold a throwaway site against your local packages
 pnpm check               # lint the published packages
 pnpm typecheck           # typecheck the whole workspace
-pnpm -r test             # every package's tests, incl. the registry tier-invariant guard
+pnpm test                # every package's tests, incl. the registry tier-invariant guard
 RUN_PACKED_MIGRATION=true pnpm --filter @cloudflare/nimbus-docs test   # also the packed-migration test (installs from npm; CI runs it on main and the release PR)
 ```
 
 Working on the docs site (`apps/www`):
 
 ```sh
-pnpm --filter "@nimbus/www..." build   # build www plus the workspace packages it depends on
+pnpm exec vp run -t @nimbus/www#build   # build www plus the workspace packages it depends on
 ```
 
 Production deploys only from the Release workflow; see [Releases](#releases).

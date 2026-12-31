@@ -5,9 +5,9 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "pnpm -r build",
-    "test": "pnpm -r test",
-    "typecheck": "pnpm --filter ./packages/nimbus-docs build && pnpm -r typecheck",
+    "build": "vp run -r build",
+    "test": "vp run -r test",
+    "typecheck": "vp run @cloudflare/nimbus-docs#build && vp run -r typecheck",
     "check": "vp check",
     "check:fix": "vp check --fix",
     "lint": "vp lint",
