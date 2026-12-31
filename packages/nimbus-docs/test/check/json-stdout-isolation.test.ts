@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
 const CLI = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 const TSX = import.meta.resolve("tsx");
@@ -106,7 +106,7 @@ test("check --fix without a terminal names the skipped prompt even when only a w
   }
 });
 
-test("lint and check finish writing large JSON reports to a pipe before exiting", (t) => {
+function largeReport(t: TestContext, severity: "error" | "warn") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nimbus-json-pipe-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, "src/content/docs"), { recursive: true });
@@ -118,9 +118,13 @@ test("lint and check finish writing large JSON reports to a pipe before exiting"
   fs.mkdirSync(path.join(dir, ".nimbus"));
   fs.writeFileSync(
     path.join(dir, ".nimbus/lint.json"),
-    JSON.stringify({ version: 1, rules: { "nimbus/list-marker-style": "error" } }),
+    JSON.stringify({ version: 1, markdownFeatures: {}, rules: { "nimbus/list-marker-style": severity } }),
   );
+  return { dir, count };
+}
 
+test("lint and check finish writing large JSON reports to a pipe before exiting", (t) => {
+  const { dir, count } = largeReport(t, "error");
   for (const args of [
     ["lint", "--format", "json"],
     ["check", "--lint", "--json"],
@@ -133,4 +137,16 @@ test("lint and check finish writing large JSON reports to a pipe before exiting"
     assert.equal(res.status, 1, res.stderr);
     assert.equal(JSON.parse(res.stdout).summary.errors, count);
   }
+});
+
+test("lint keeps its success exit code when the reader closes a warnings-only pipe early", { skip: process.platform === "win32" }, (t) => {
+  const { dir } = largeReport(t, "warn");
+  const res = spawnSync(
+    "bash",
+    ["-o", "pipefail", "-c", '"$@" | head -c 100', "bash", process.execPath, "--import", TSX, CLI, "lint", "--format", "json"],
+    { cwd: dir, encoding: "utf8" },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stdout.length, 100);
+  assert.equal(res.stderr, "");
 });

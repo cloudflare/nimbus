@@ -853,6 +853,10 @@ function spawnInstall(bin: string, args: string[], cwd: string): Promise<void> {
 // Entrypoint
 // ---------------------------------------------------------------------------
 
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") throw error;
+});
+
 main().catch((err) => {
   p.log.error(`${(err as Error).message}`);
   process.exit(1);

@@ -109,7 +109,6 @@ export async function checkCommand(flags: CheckCliFlags): Promise<void> {
     );
   }
 
-  // Let stdout finish writing the report when it is piped to another process.
   process.exitCode = interrupted ? 130 : exitCodeFor(result.summary);
 }
 
