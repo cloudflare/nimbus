@@ -188,6 +188,25 @@ function withLineEnds(children: PatchNode[]): PatchNode[] {
   });
 }
 
+const images = (nodes: PatchNode[]): PatchNode[] => nodes.flatMap((node) => (/^image(Reference)?$/.test(node.type) ? [node] : images(node.children ?? [])));
+
+/** Swaps each image on the page for the one in the file, whose address differs once Astro optimises it. */
+function withFileImages(nodes: PatchNode[], known: Map<string, Node>): PatchNode[] {
+  return nodes.map((node) => {
+    if (node.type !== "image") return node.children ? { ...node, children: withFileImages(node.children, known) } : node;
+    const { key, ...image } = node;
+    return (known.get(`image ${key}`) as PatchNode | undefined) ?? (image as PatchNode);
+  });
+}
+
+function pairImages(shown: PatchNode[], originals: Node[]): Map<string, Node> {
+  const [page, file] = [images(shown), images(originals as PatchNode[])];
+  const pairs = page.flatMap((image, index) => (image.key && file[index]?.type === "image" && (file[index]!.alt ?? "") === (image.alt ?? "") ? [[`image ${image.key}`, file[index] as Node] as const] : []));
+  return new Map(page.length === file.length ? pairs : []);
+}
+
+const onlyShown = (nodes: PatchNode[]) => images(nodes).some((image) => /\/(_image\?|@fs\/)/.test(String(image.url)));
+
 const seenIslands = new Map<number, Map<string, Node>>();
 
 function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<string, Node>): PatchNode[] | undefined {
@@ -357,6 +376,10 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       op.replace = moved;
       const located = locate(tree, op.replace);
       const originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
+      const pictures = pairImages(op.before, originals);
+      for (const [key, node] of pictures) seen.set(key, node);
+      op.before = withFileImages(op.before, pictures);
+      op.after = withFileImages(op.after, new Map([...seen, ...pictures]));
       if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: base === file.rev ? "refused" : "stale", reason: "content" };
       const marks = specials(originals);
       noteLineEnds(originals);
@@ -380,6 +403,11 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
         op.anchor = { ...op.anchor, start: moved[0], end: moved[1] };
       }
       const located = locate(tree, [[op.anchor.start, op.anchor.end]]);
+      if (op.anchor.node && located) {
+        const kept = [(located.parent.children as Node[])[located.index]!];
+        op.anchor.node = withFileImages([op.anchor.node], pairImages([op.anchor.node], kept))[0]!;
+      }
+      op.after = withFileImages(op.after, seen);
       const anchorMatches =
         located && (!op.anchor.node || JSON.stringify(normalize([(located.parent.children as Node[])[located.index]!], definitions)) === JSON.stringify(normalize([op.anchor.node as Node], definitions)));
       if (!located || !anchorMatches) return { status: "stale", reason: "anchor" };
@@ -417,7 +445,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
   let failed = 0;
   const results: { op: number; start: number; end: number; delta: number; count: number; located: Located; newEnd: number }[] = [];
   for (const plan of planned) {
-    if (unsafeLinks(plan.after)) {
+    if (unsafeLinks(plan.after) || onlyShown(plan.after)) {
       failed++;
       continue;
     }

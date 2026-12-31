@@ -151,6 +151,7 @@ export function loadDocument(root: Element, codeUnits: CodeUnit[]): Loaded {
     const holder = document.createElement("div");
     holder.append(element.cloneNode(true));
     holder.querySelectorAll(UNSTAMPED).forEach((element, index) => element.setAttribute(PART, element.tagName === "BR" ? String(index) : ""));
+    holder.querySelectorAll("img[data-nbr]").forEach((image, index) => image.setAttribute("data-nbr-image", `${index} ${image.getAttribute("src")}`));
     for (const code of holder.querySelectorAll<HTMLElement>("code")) if (!code.closest("pre")) code.style.whiteSpace = "pre";
     const doc = parser.parse(holder, { topNode: schema.topNodeType.create() });
     const nodes: PMNode[] = [];

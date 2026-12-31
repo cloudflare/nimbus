@@ -196,7 +196,7 @@ export const schema = new Schema({
       inline: true,
       group: "inline",
       draggable: false,
-      attrs: { src: { default: "" }, alt: { default: null as string | null }, title: { default: null as string | null } },
+      attrs: { src: { default: "" }, alt: { default: null as string | null }, title: { default: null as string | null }, key: { default: null as string | null } },
       parseDOM: [
         {
           tag: "img[src]",
@@ -204,6 +204,7 @@ export const schema = new Schema({
             src: (dom as HTMLElement).getAttribute("src"),
             alt: (dom as HTMLElement).getAttribute("alt"),
             title: (dom as HTMLElement).getAttribute("title"),
+            key: (dom as HTMLElement).getAttribute("data-nbr-image"),
           }),
         },
       ],

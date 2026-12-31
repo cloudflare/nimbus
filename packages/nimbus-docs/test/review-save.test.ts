@@ -680,3 +680,35 @@ describe("review saves: the same formatting written another way", () => {
     assert.equal(save("single.mdx", source, view("Body."), view("Bodies.")), source.replace("Body.", "Bodies."));
   });
 });
+
+describe("review saves: images", () => {
+  const text = (value: string) => ({ type: "text", value });
+  const image = (url: string, key: string | null = "0", alt = "Shot") => ({ type: "image", url, alt, title: null, key });
+  const list = (label: string, ...rest: unknown[]) => ({
+    type: "list",
+    ordered: true,
+    start: 1,
+    spread: true,
+    children: [{ type: "listItem", spread: true, checked: null, children: [paragraph(label), { type: "paragraph", children: rest }] }],
+  });
+  const shown = "/_image?href=%2Fshot.png&w=10";
+
+  it("edits a list around an image that's shown at another address", () => {
+    const source = "1. Open it.\n\n   ![Shot](~/assets/shot.png)\n";
+    const { file, tree } = open("image-list.mdx", source);
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, list("Open it.", image(shown)), [list("Open this.", image(shown))])], file.rev);
+    assert.equal((result as { text: string }).text, source.replace("it.", "this."));
+  });
+
+  it("never writes the address an image is only shown at", () => {
+    const { file, tree } = open("image-paste.mdx", "One.\n");
+    const pasted = (key: string | null) => ({ type: "paragraph", children: [text("One. "), image(shown, key)] });
+    for (const key of [null, "9"]) assert.equal(applyOps(file.id, [replace(file, tree.children![0]!, paragraph("One."), [pasted(key)])], file.rev).status, "refused");
+  });
+
+  it("still refuses a different image", () => {
+    const { file, tree } = open("image-other.mdx", "![Shot](~/assets/shot.png) One.\n");
+    const view = (last: string) => ({ type: "paragraph", children: [image(shown, "0", "Other"), text(last)] });
+    assert.equal(applyOps(file.id, [replace(file, tree.children![0]!, view(" One."), [view(" Two.")])], file.rev).status, "refused");
+  });
+});
