@@ -240,6 +240,9 @@ jobs:
 
       - run: vp install --frozen-lockfile
 
+      # The CLI's types come from the built framework.
+      - run: vp run @cloudflare/nimbus-docs#build
+
       - run: vp check
 
   registry-scope:

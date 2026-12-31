@@ -9,11 +9,8 @@ export default defineConfig({
   lint: {
     extends: [cloudflare],
     env: cloudflare.env,
-    options: {
-      // `pnpm typecheck` covers compiler errors. It also reports types that can't be written to the
-      // published declarations, which this can't, and it needs a build first.
-      typeCheck: false,
-    },
+    // The CLI imports the built framework, so `pnpm check` builds it first.
+    options: { typeCheck: true },
     ignorePatterns: [
       ...cloudflare.ignorePatterns,
       "**/dist/**",

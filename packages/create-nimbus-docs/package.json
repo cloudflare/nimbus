@@ -42,7 +42,6 @@
     "build": "vp run pack",
     "dev": "vp pack --watch",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit",
     "prepack": "vp pack"
   },
   "dependencies": {

@@ -127,7 +127,6 @@
 	"scripts": {
 		"build": "vp run pack",
 		"dev": "cd ../.. && vp pack --workspace packages/nimbus-docs --watch",
-		"typecheck": "tsc --noEmit",
 		"test": "node --import tsx --test --test-concurrency=4 \"test/**/*.test.ts\"",
 		"pull:api-fixtures": "node scripts/pull-api-fixtures.mjs",
 		"prepack": "cd ../.. && vp pack --workspace packages/nimbus-docs"
