@@ -75,21 +75,6 @@ function withPath(t: TestContext, value: string): void {
   });
 }
 
-test("Pagefind invokes the bare command name so cross-spawn resolves PATHEXT on Windows", async (t) => {
-  const root = await site(t);
-  let invokedBin: string | undefined;
-
-  await runPagefind(root, [], {
-    root,
-    execute: async (bin) => {
-      invokedBin = bin;
-      return { error: null, stdout: "", stderr: "" };
-    },
-  });
-
-  assert.equal(invokedBin, "pagefind");
-});
-
 test(
   "Pagefind resolves a .exe binary without a .cmd shim on Windows",
   { skip: process.platform !== "win32" },

@@ -225,6 +225,9 @@ jobs:
 
       - run: node --test scripts/child-process.test.mjs
 
+      - working-directory: packages/nimbus-docs
+        run: node --import tsx --test test/pagefind-cleanup.test.ts
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

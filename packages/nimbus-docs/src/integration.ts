@@ -5516,10 +5516,6 @@ export async function runPagefind(
   }> = [];
   const ownedDirectories: Array<{ path: string; dev: bigint; ino: bigint }> =
     [];
-  // cross-spawn resolves PATHEXT itself: `pagefind.exe` (Bun) is spawned
-  // directly, and `pagefind.cmd` (npm, pnpm, Yarn) runs via cmd.exe with
-  // batch escaping.
-  const bin = "pagefind";
   let primaryError: unknown;
 
   try {
@@ -5590,7 +5586,7 @@ export async function runPagefind(
     }
 
     const { error, stdout, stderr } = await execute(
-      bin,
+      "pagefind",
       ["--site", siteDir, ...(outputPath ? ["--output-path", outputPath] : [])],
       root,
     );
