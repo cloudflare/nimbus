@@ -166,7 +166,7 @@ export function agentSites() {
   return {
     buildSite,
     async cleanup() {
-      await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true })));
+      await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, maxRetries: 5 })));
     },
   };
 }

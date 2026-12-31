@@ -912,6 +912,20 @@ test("uses locale-independent ordering in llms.txt indexes", async () => {
   assert.deepEqual(titles, ["Alpha", "zulu", "äther"]);
 });
 
+test("bakes the same manifest whichever order the pages finish loading in", async () => {
+  const pages = [
+    { id: "faq", body: "Questions.", data: { title: "FAQ" } },
+    { id: "guides/setup", body: "Set up.", data: { title: "Setup" } },
+  ];
+  const manifests = [];
+  for (const entries of [pages, pages.toReversed()]) {
+    const projectRoot = await root();
+    commit(projectRoot, "docs", entries);
+    manifests.push(await bakeAgentEndpointAssets({ root: projectRoot, base: "/docs", site: "https://example.test", title: "Test" }));
+  }
+  assert.deepEqual(manifests[0], manifests[1]);
+});
+
 test("preserves protocol-relative social images", async () => {
   const projectRoot = await root();
   commit(projectRoot, "docs", [
