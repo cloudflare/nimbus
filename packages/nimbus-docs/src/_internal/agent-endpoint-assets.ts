@@ -1605,7 +1605,7 @@ export async function bakeAgentEndpointAssets(
     const collection = snapshot.collections.get(collectionName);
     if (!collection) continue;
     assertPreparedCollection(collectionName, collection, base, mountContext(options));
-    candidates.push(...collection.entries.values());
+    candidates.push(...[...collection.entries.values()].sort((a, b) => compare(a.id, b.id)));
   }
   // The build checks this after content sync; dev reaches here first when a
   // page is added under a collection's URL while the server runs.

@@ -126,7 +126,7 @@ test("on request, every factory's body is tagged over the text it returns; a cli
     assert.doesNotMatch(await failing.text(), /secret detail/);
   } finally {
     await server.stop();
-    await rm(site.root, { recursive: true, force: true });
+    await rm(site.root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 
