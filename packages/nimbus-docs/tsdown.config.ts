@@ -126,6 +126,9 @@ const main = defineConfig({
           test: /(?:build-partials|default-markdown-processor|partial-headings|scan-code-langs|lint[\\/]parse|markdown[\\/]render)\.ts$/,
           priority: 10,
         },
+        // Its own chunk, or it can land in `index.js` and every page then loads
+        // the integration. `test/package-chunks.test.ts` checks for that.
+        { name: "page-assets", test: /_internal[\\/]page-assets\.ts$/ },
       ],
     },
   },

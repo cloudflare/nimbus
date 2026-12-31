@@ -131,6 +131,7 @@ import {
 import {
   pageCollectionsFilePath,
   resolvePageCollections,
+  resolvePartialCollections,
 } from "./_internal/page-collections.js";
 import { defaultCodeTransformers } from "./_internal/code-transformers.js";
 import {
@@ -264,6 +265,7 @@ import { reviewClient } from "./_internal/review/client.js";
 import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
 import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
 import { SHALLOW_CLONE_MESSAGE, loadLastUpdatedIndex } from "./_internal/git-last-updated.js";
+import { incrementalContentDataPlugin } from "./_internal/incremental-content-data.js";
 import { virtualLastUpdatedPlugin } from "./_internal/last-updated-virtual.js";
 import {
   markdownRoutesPlugin,
@@ -3348,6 +3350,7 @@ export function nimbus(
               })),
               agentEndpointAssets.agentEndpointHotUpdatePlugin(fileURLToPath(astroConfig.root)),
               agentEndpointAssets.preparedHeadingsPlugin(astroConfig.root),
+              incrementalContentDataPlugin(),
               agentEndpointAssets.agentEndpointAssetsRuntimePlugin(
                 astroConfig.root,
                 () => building && outputModeForBuild === "server",
@@ -3467,6 +3470,7 @@ export function nimbus(
                     ),
                   };
                 },
+                getPartialCollections: () => resolvePartialCollections(projectRoot),
                 getEmptyCollections: async () => {
                   // The page collections outside the slice: empty on
                   // purpose, as opposed to a slice collection that happens

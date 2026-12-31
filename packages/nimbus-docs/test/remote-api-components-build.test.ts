@@ -28,13 +28,21 @@ import { getDocsPage, getDocsStaticPaths } from "@cloudflare/nimbus-docs/runtime
 import ApiExample from "@/components/ui/api-example/ApiExample.astro";
 import ApiFields from "@/components/ui/api-fields/ApiFields.astro";
 import ApiOperations from "@/components/ui/api-operations/ApiOperations.astro";
+import Render from "../components/Render.astro";
 export const prerender = true;
 export const getStaticPaths = getDocsStaticPaths;
 const page = await getDocsPage(Astro);
 if (page instanceof Response) return page;
 const { Content } = page;
 ---
-<main><Content components={{ ApiExample, ApiFields, ApiOperations }} /></main>`;
+<main><Content components={{ ApiExample, ApiFields, ApiOperations, Render }} /></main>`;
+
+const RENDER = `---
+import { getEntry, render } from "astro:content";
+import ApiOperations from "@/components/ui/api-operations/ApiOperations.astro";
+const { Content } = await render(await getEntry("partials", Astro.props.file));
+---
+<Content components={{ ApiOperations }} />`;
 
 const API_PAGE = `---
 import { getApiRoute, getApiStaticPaths } from "@cloudflare/nimbus-docs/runtime";
@@ -61,21 +69,21 @@ async function site(prefix: string, files: Record<string, string>): Promise<stri
   return root;
 }
 
-async function astroBuild(root: string, config: Parameters<typeof nimbus>[0], logs?: string[]) {
+async function astroBuild(root: string, config: Parameters<typeof nimbus>[0], logs?: string[], incremental = false) {
   const writes = [process.stdout, process.stderr].map((stream) => {
     const write = stream.write;
     if (logs) stream.write = ((chunk: unknown, ...rest: unknown[]) => (logs.push(String(chunk)), write.call(stream, chunk as string, ...(rest as []))));
     return () => void (stream.write = write);
   });
   try {
-    await runBuild(root, config);
+    await runBuild(root, config, incremental);
   } finally {
     for (const restore of writes) restore();
   }
   return path.join(root, "dist");
 }
 
-async function runBuild(root: string, config: Parameters<typeof nimbus>[0]) {
+async function runBuild(root: string, config: Parameters<typeof nimbus>[0], incremental: boolean) {
   await build({
     root: pathToFileURL(`${root}${path.sep}`),
     cacheDir: path.join(root, ".astro"),
@@ -90,7 +98,8 @@ async function runBuild(root: string, config: Parameters<typeof nimbus>[0]) {
         ],
       },
     },
-    logLevel: "warn",
+    logLevel: incremental ? "info" : "warn",
+    experimental: { incrementalBuild: incremental },
     integrations: [nimbus(config, { admonitions: false, sitemap: false, validateMdx: false })],
   });
 }
@@ -100,14 +109,15 @@ let apiDist: string;
 const fetched: string[] = [];
 let respond: ((url: string) => Response | undefined) | undefined;
 
-before(async () => {
+async function apiSite(v2: string): Promise<string> {
   const root = await site("nimbus-remote-api-", {
     "src/content.config.ts": `import { defineCollection } from "astro:content";
 import { apiCollection } from "@cloudflare/nimbus-docs/content";
 export const collections = { api: defineCollection(apiCollection()) };`,
     "src/pages/api/[...slug].astro": API_PAGE,
+    "v2.yaml": v2,
   });
-  apiDist = await astroBuild(root, {
+  return astroBuild(root, {
     site: "https://api.example.test",
     title: "API",
     description: "API",
@@ -116,12 +126,16 @@ export const collections = { api: defineCollection(apiCollection()) };`,
       {
         collection: "api",
         versions: [
-          { version: "v2", default: true, spec: fixture("v2.yaml") },
+          { version: "v2", default: true, spec: path.join(root, "v2.yaml") },
           { version: "v1", spec: fixture("v1.yaml") },
         ],
       },
     ],
   });
+}
+
+before(async () => {
+  apiDist = await apiSite(await readFile(fixture("v2.yaml"), "utf8"));
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith(`${API}/`)) return new Response(null, { status: 204 });
@@ -136,12 +150,14 @@ export const collections = { api: defineCollection(apiCollection()) };`,
   }) as typeof fetch;
 });
 
-async function guide(pages: Record<string, string>, logs?: string[], versions: string[] | null = ["v1"]) {
+async function guide(pages: Record<string, string>, logs?: string[], versions: string[] | null = ["v1"], incremental = false) {
   const files: Record<string, string> = {
     "src/content.config.ts": `import { defineCollection } from "astro:content";
-import { docsCollection } from "@cloudflare/nimbus-docs/content";
-export const collections = { docs: defineCollection(docsCollection()) };`,
+import { docsCollection, partialsCollection } from "@cloudflare/nimbus-docs/content";
+export const collections = { docs: defineCollection(docsCollection()), partials: defineCollection(partialsCollection()) };`,
     "src/pages/[...slug].astro": DOCS_PAGE,
+    "src/components/Render.astro": RENDER,
+    "src/content/partials/ping.mdx": '<ApiOperations coordinates={["api:ping"]} />\n',
   };
   for (const [name, body] of Object.entries(pages)) files[`src/content/docs/${name}.mdx`] = `---\ntitle: Guide\n---\n\n${body}\n`;
   const root = await site("nimbus-remote-guide-", files);
@@ -158,6 +174,7 @@ export const collections = { docs: defineCollection(docsCollection()) };`,
         ],
       },
       logs,
+      incremental,
     );
   return { root, dist: await build(), build };
 }
@@ -226,6 +243,47 @@ test("the components render another site's operations, linking to that site", as
   fetched.length = 0;
   await build();
   assert.deepEqual(fetched, [`${API}/nimbus-api/coordinates.json`]);
+});
+
+test("incremental build: the API site's redeploy rebuilds only the pages showing what changed", async () => {
+  const live = apiDist;
+  const spec = await readFile(fixture("v2.yaml"), "utf8");
+  const logs: string[] = [];
+  const { dist, build } = await guide(
+    { forecast: '<ApiOperations coordinates={["api:getForecast"]} />', plain: "Nothing.", shared: '<Render file="ping" />' },
+    logs,
+    ["v1"],
+    true,
+  );
+  const rebuilt = async () => {
+    logs.length = 0;
+    await build();
+    const lines = logs.join("").replace(/\x1b\[[0-9;]*m/g, "").split("\n");
+    return ["forecast", "plain", "shared"].filter((name) => {
+      const line = lines.find((entry) => entry.includes(`\u251c\u2500 /${name}/index.html `));
+      assert.ok(line, `${name} appears in the build log`);
+      return !/\((cached|restored)\)/.test(line);
+    });
+  };
+  try {
+    const unrelated = spec.replace("summary: List zones", "summary: List every zone");
+    assert.notEqual(unrelated, spec);
+    apiDist = await apiSite(unrelated);
+    assert.deepEqual(await rebuilt(), []);
+
+    const forecast = unrelated.replace("summary: Get a forecast", "summary: Read a forecast");
+    apiDist = await apiSite(forecast);
+    assert.deepEqual(await rebuilt(), ["forecast"]);
+    assert.match(await readFile(path.join(dist, "forecast/index.html"), "utf8"), /Read a forecast/);
+
+    const ping = forecast.replace(/(operationId: ping\n\s+summary: ).*/, "$1Ping again");
+    assert.notEqual(ping, forecast);
+    apiDist = await apiSite(ping);
+    assert.deepEqual(await rebuilt(), ["forecast", "plain", "shared"]);
+    assert.match(await readFile(path.join(dist, "shared/index.html"), "utf8"), /Ping again/);
+  } finally {
+    apiDist = live;
+  }
 });
 
 test("a redeploy of the API site during the build reads its references again", async () => {
