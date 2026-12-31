@@ -54,7 +54,7 @@ export const SAFE_HREF = /^(https?:\/\/|mailto:|\/|#|\.{1,2}\/|(?![a-z][a-z0-9+.
 
 export const IGNORED = [
   {
-    tag: "[data-nbr-decoration], a[data-footnote-backref]",
+    tag: "[data-nbr-decoration], a[data-footnote-backref], script, style, template",
     node: "inline_island",
     priority: 100,
     getAttrs: (dom: HTMLElement | string) => ({ html: (dom as HTMLElement).outerHTML, decoration: true }),

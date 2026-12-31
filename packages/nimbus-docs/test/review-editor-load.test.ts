@@ -275,3 +275,12 @@ describe("review editor: line breaks", () => {
     assert.ok(breaks[1] && breaks[2] && breaks[1] !== breaks[2]);
   });
 });
+
+describe("review editor: a component's own script", () => {
+  it("keeps the script on the page without counting it as content", () => {
+    const { loaded } = top('<p data-nbr="1.a.0-60">All <span class="tip">checks</span><script type="module" src="/tip.js"></script> pass</p>');
+    const nodes: unknown[] = [];
+    loaded.doc.firstChild!.forEach((node) => nodes.push(node.isText ? node.text : Boolean(node.attrs.decoration)));
+    assert.deepEqual(nodes, ["All ", false, true, " pass"]);
+  });
+});
