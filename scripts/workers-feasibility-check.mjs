@@ -1267,6 +1267,8 @@ run(
     "--yes",
     "--skip-install",
     "--no-git",
+    "--package-manager",
+    "pnpm",
     "--content",
     "starter",
     "--adapter",
