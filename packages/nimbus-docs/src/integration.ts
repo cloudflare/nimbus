@@ -259,7 +259,7 @@ import { createSitemapSerialize, sitemapSources } from "./_internal/sitemap-last
 import { isSitemapRoutePattern, sitemapAliasIntegration } from "./_internal/sitemap-alias.js";
 import { setMarkdownFeatures } from "./_internal/markdown-features.js";
 import { MATH_PLUGIN } from "./markdown/math.js";
-import { notePreparation } from "./_internal/review/state.js";
+import { loadedSource, notePreparation, noteSource } from "./_internal/review/state.js";
 import { reviewClient } from "./_internal/review/client.js";
 import { DEFAULT_REVIEW_SHORTCUT, parseReviewShortcut } from "./_internal/review/shortcut.js";
 import { CONTENT_CHANGED, installReviewHooks, REVIEW_TOKEN, registerReviewServer, scriptValue } from "./_internal/review/server.js";
@@ -3186,12 +3186,13 @@ export function nimbus(
           source: string,
           sourceId: string | undefined,
           format: "markdown" | "mdx",
+          loaded?: string,
         ) => {
           const prepared = authoredLinks.normalizeAuthoredLinks(
             resolveAuthoredCitations(rewriteSourceLinks(source, sourceId), sourceId),
             { base: authoredLinkBase, format, sourceId },
           );
-          return notePreparation(sourceId, source, prepared, format);
+          return notePreparation(sourceId, source, prepared, format, loaded);
         };
         const preparedMarkdownProcessor = decorateMarkdownProcessor(
           markdownProcessor as import("astro/markdown").MarkdownProcessor,
@@ -3330,7 +3331,20 @@ export function nimbus(
                     );
                 },
               },
-              ...(command === "dev" ? [devContentImportsPlugin(projectRoot)] : []),
+              ...(command === "dev"
+                ? [
+                    {
+                      name: "nimbus-docs:review-source",
+                      transform: {
+                        order: "pre" as const,
+                        handler(this: object, source: string, id: string) {
+                          if (id.endsWith(".mdx")) noteSource(this, source);
+                        },
+                      },
+                    },
+                    devContentImportsPlugin(projectRoot),
+                  ]
+                : []),
               ...(command === "dev" &&
               (astroConfig.experimental?.collectionStorage ?? "single-file") === "single-file"
                 ? [devContentStorePlugin(path.join(projectRoot, ".astro", "data-store.json"))]
@@ -3338,8 +3352,8 @@ export function nimbus(
               markdownSourcePlugin({
                 contentDirs: authoredLinkSourceDirs,
                 isRecorded: isRecordedPageFile,
-                transform: (source, filePath) =>
-                  prepareAuthoredSource(source, filePath, "mdx"),
+                transform: (source, filePath, transform) =>
+                  prepareAuthoredSource(source, filePath, "mdx", loadedSource(transform)),
               }),
               remoteOperations.plugin,
               virtualCoordinatesPlugin(() => ({

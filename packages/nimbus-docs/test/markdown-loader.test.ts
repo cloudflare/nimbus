@@ -194,6 +194,27 @@ describe("Markdown loader preparation", () => {
     );
   });
 
+  test("renders a Markdown page again when its stored HTML still carries review stamps", async () => {
+    registerAuthoredLinkNormalizer(normalizeAuthoredLinks);
+    const root = await mkdtemp(path.join(os.tmpdir(), "nimbus-loader-review-"));
+    temporaryRoots.push(root);
+    const docs = path.join(root, "src/content/docs");
+    await mkdir(docs, { recursive: true });
+    await writeFile(path.join(docs, "reviewed.md"), "Reviewed", "utf8");
+    await writeFile(path.join(docs, "plain.md"), "Plain", "utf8");
+    const harness = createHarness(root);
+    const loader = docsCollection().loader;
+    await loader.load(harness.context);
+    const stale = { ...harness.entries.get("reviewed")!, rendered: { html: '<p data-nbr="1.a.0-8">Reviewed</p>' } };
+    const kept = { ...harness.entries.get("plain")!, rendered: { html: "<p>Kept</p>" } };
+    harness.entries.set("reviewed", stale);
+    harness.entries.set("plain", kept);
+    await loader.load(harness.context);
+    assert.notEqual(harness.entries.get("reviewed"), stale);
+    assert.ok(!JSON.stringify(harness.entries.get("reviewed")).includes("data-nbr"));
+    assert.equal(harness.entries.get("plain"), kept);
+  });
+
   test("preserves a custom loader's prototype, descriptors, and receivers", async () => {
     const schema = {} as never;
     class CustomLoader {

@@ -54,6 +54,7 @@ import {
 import { isCollectionInBuildSlice } from "./_internal/build-slice.js";
 import { getAuthoredLinkNormalizer } from "./_internal/authored-link-normalizer.js";
 import { prepareMarkdownLoader } from "./_internal/markdown-loader.js";
+import { reviewHooks } from "./_internal/review/hooks.js";
 import { NODE_VERSION_RANGE, supportsNodeVersion } from "./_internal/node-version.js";
 import {
   missingContentSource,
@@ -293,8 +294,12 @@ function wrapNimbusMarkdown<T extends Loader>(
       [
         "load",
         async (context: Parameters<Loader["load"]>[0]) => {
-          if (loader.name === "glob-loader" && (context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview)
-            for (const [id, entry] of context.store.entries()) if (entry.filePath?.endsWith(".md")) context.store.delete(id);
+          if (loader.name === "glob-loader") {
+            const activating = (context.refreshContextData as { nimbusReview?: boolean } | undefined)?.nimbusReview;
+            if (activating || !reviewHooks())
+              for (const [id, entry] of context.store.entries())
+                if (entry.filePath?.endsWith(".md") && (activating || entry.rendered?.html.includes(" data-nbr"))) context.store.delete(id);
+          }
           return Reflect.apply(Reflect.get(loader, "load", loader) as Loader["load"], loader, [context]);
         },
       ],

@@ -14,5 +14,6 @@ export { tableScroll } from "./table-scroll";
 export type { TableScrollOptions } from "./table-scroll";
 export { math } from "./math";
 export type { MathOptions } from "./math";
+export { trustForReview, reviewing, reviewWrapper, reviewDecoration } from "./review";
 export { renderMarkdown } from "./render";
 export type { HastPluginDefinition, HastVisitorContext } from "./types";

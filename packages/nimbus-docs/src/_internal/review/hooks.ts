@@ -1,6 +1,8 @@
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
 
 export const REVIEW_DECORATION = "data-nbr-decoration";
+export const REVIEW_WRAPPER = "data-nbr-wrapper";
+export const REVIEWING = Symbol.for("@cloudflare/nimbus-docs/reviewing/v1");
 export const CODE_STAMP = "nimbus-review-source";
 
 export interface ReviewHooks {
@@ -22,6 +24,6 @@ export function reviewHooks(): ReviewHooks | undefined {
   return hooks?.active() ? hooks : undefined;
 }
 
-export function reviewStamp(options: { sitePlugins: boolean }): MdastPluginInput {
-  return (ctx) => reviewHooks()?.stamp(options, ctx) ?? null;
+export function reviewStamp(sitePlugins: () => boolean): MdastPluginInput {
+  return (ctx) => reviewHooks()?.stamp({ sitePlugins: sitePlugins() }, ctx) ?? null;
 }

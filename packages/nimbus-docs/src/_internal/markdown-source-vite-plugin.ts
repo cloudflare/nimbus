@@ -3,7 +3,7 @@ import path from "node:path";
 
 export interface MarkdownSourcePluginOptions {
   contentDirs: ReadonlyArray<string>;
-  transform: (source: string, filePath: string) => string | Promise<string>;
+  transform: (source: string, filePath: string, context: object) => string | Promise<string>;
   /**
    * Also in scope: a file outside `contentDirs` that a page or partials
    * collection recorded, matched by its canonical path.
@@ -31,7 +31,7 @@ export function markdownSourcePlugin(options: MarkdownSourcePluginOptions) {
   return {
     name: "nimbus-docs:markdown-source",
     enforce: "pre" as const,
-    async transform(source: string, id: string) {
+    async transform(this: object, source: string, id: string) {
       if (!id.endsWith(".mdx") || id.includes("\0") || id.includes("?"))
         return null;
 
@@ -61,7 +61,7 @@ export function markdownSourcePlugin(options: MarkdownSourcePluginOptions) {
       }
       if (!canonicallyInScope && !options.isRecorded?.(absolute)) return null;
 
-      const transformed = await options.transform(source, absolute);
+      const transformed = await options.transform(source, absolute, this);
       return { code: transformed, map: null };
     },
   };

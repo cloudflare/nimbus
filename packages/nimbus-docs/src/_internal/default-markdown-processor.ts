@@ -1,21 +1,35 @@
 import { isSatteriProcessor, satteri } from "@astrojs/markdown-satteri";
 import type { Features, HastPluginInput, MdastPluginInput } from "satteri";
-import { isTrustedPlugin } from "../markdown/trusted.js";
+import { isTrustedPlugin, trustPlugin } from "../markdown/trusted.js";
 import { reviewStamp } from "./review/hooks.js";
+
+type Processor = ReturnType<typeof satteri>;
+
+const running = new WeakMap<object, Set<Processor>>();
+
+const addsSitePlugins = ({ options }: Processor) =>
+  !isTrustedPlugin(options.hastPlugins, "hast") || !isTrustedPlugin(options.mdastPlugins, "mdast");
 
 export function createDefaultMarkdownProcessor(options: {
   hastPlugins?: HastPluginInput[];
   mdastPlugins?: MdastPluginInput[];
   features?: Features;
-}): ReturnType<typeof satteri> {
-  const sitePlugins = [...(options.hastPlugins ?? []), ...(options.mdastPlugins ?? [])].some(
-    (plugin) => !isTrustedPlugin(plugin),
-  );
-  return satteri({
+}): Processor {
+  const processors = new Set<Processor>();
+  const stamp = trustPlugin(reviewStamp(() => [...processors].some(addsSitePlugins)) as object) as MdastPluginInput;
+  const processor = satteri({
     hastPlugins: options.hastPlugins ?? [],
-    mdastPlugins: [...(options.mdastPlugins ?? []), reviewStamp({ sitePlugins })],
+    mdastPlugins: [...(options.mdastPlugins ?? []), stamp],
     features: { ...options.features },
   });
+  running.set(processor, processors.add(processor));
+  return processor;
+}
+
+/** Also checks the plugins of `copy`, made from `processor`, before review mode edits a page. */
+export function trackCopy(processor: object, copy: Processor): void {
+  const processors = running.get(processor);
+  if (processors) running.set(copy, processors.add(copy));
 }
 
 /**

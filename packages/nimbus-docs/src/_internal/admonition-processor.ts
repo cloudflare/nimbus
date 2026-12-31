@@ -9,6 +9,8 @@ import {
   type MdastVisitorContext,
 } from "satteri";
 import type { MarkdownProcessor } from "astro/markdown";
+import { trustPlugin } from "../markdown/trusted.js";
+import { trackCopy } from "./default-markdown-processor.js";
 import { transparentProxy } from "./transparent-proxy.js";
 import { reviewHooks } from "./review/hooks.js";
 import {
@@ -130,10 +132,11 @@ export function configureAdmonitions<T extends MarkdownProcessor>(
     ...settings,
     features: { ...settings.features },
     mdastPlugins: [
-      satteriAdmonitions(options, { ...features, ...settings.features }),
+      trustPlugin(satteriAdmonitions(options, { ...features, ...settings.features })),
       ...(settings.mdastPlugins ?? []),
     ],
   });
+  trackCopy(processor, configured);
   const overrides = new Map<PropertyKey, unknown>([
     ["options", configured.options],
     ["createMdxRenderer", configured.createMdxRenderer],
