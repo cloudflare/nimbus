@@ -640,3 +640,34 @@ describe("review saves: line breaks", () => {
     assert.equal(applyOps(file.id, [op()], "000000000000").status, "stale");
   });
 });
+
+describe("review saves: the same formatting written another way", () => {
+  const text = (value: string) => ({ type: "text", value });
+  const node = (type: string, ...children: unknown[]) => ({ type, children });
+  const link = (url: string, ...children: unknown[]) => ({ type: "link", url, children });
+  const save = (name: string, source: string, before: unknown, after: unknown) => {
+    const { file, tree } = open(name, source);
+    const result = applyOps(file.id, [replace(file, tree.children![0]!, before, [after])], file.rev);
+    return result.status === "saved" ? result.text : result;
+  };
+
+  it("edits text around, and inside, a link the file wraps in bold", () => {
+    const source = "See **[the docs](/docs/) today** or *__both__*.\n";
+    const view = (label: string, last: string) =>
+      node("paragraph", text("See "), link("/docs/", node("strong", text(label))), node("strong", text(" today")), text(" or "), node("strong", node("emphasis", text("both"))), text(last));
+    assert.equal(save("bold-link.mdx", source, view("the docs", "."), view("the docs", "!")), source.replace("*.", "*!"));
+    assert.equal(save("bold-link-in.mdx", source, view("the docs", "."), view("the new docs", ".")), source.replace("the docs", "the new docs"));
+  });
+
+  it("still refuses text whose formatting differs", () => {
+    const plain = node("paragraph", text("See the docs."));
+    assert.deepEqual(save("not-bold.mdx", "See **the docs**.\n", plain, node("paragraph", text("See the docs!"))), { status: "refused", reason: "content" });
+  });
+
+  it("edits a spaced list that has a single item", () => {
+    const source = "- One\n\n  - Inner\n\n    Body.\n";
+    const list = (...children: unknown[]) => ({ type: "list", ordered: false, start: null, spread: true, children: [{ type: "listItem", spread: true, checked: null, children }] });
+    const view = (body: string) => list(node("paragraph", text("One")), list(node("paragraph", text("Inner")), node("paragraph", text(body))));
+    assert.equal(save("single.mdx", source, view("Body."), view("Bodies.")), source.replace("Body.", "Bodies."));
+  });
+});

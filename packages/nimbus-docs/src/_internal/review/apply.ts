@@ -85,11 +85,7 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
       delete out.referenceType;
     }
     if (out.type === "image" && !out.alt) delete out.alt;
-    if (node.type === "link" && node.children?.length === 1 && (node.children[0] as Node).type === "text") {
-      const text = String((node.children[0] as Node).value);
-      const url = String(node.url);
-      if (url === text || url === `http://${text}` || url === `https://${text}` || url === `mailto:${text}`) return { type: "text", value: typography(text).replace(/\s+/g, " ") };
-    }
+    if (node.type === "list") out.spread = Boolean(node.spread) || (node.children as Node[]).some((item) => item.spread);
     if (typeof out.value === "string" && node.type === "text") out.value = typography(out.value).replace(/\s+/g, " ");
     if (typeof out.value === "string" && node.type === "inlineCode") out.value = out.value.replace(/\s+/g, " ");
     if (node.children) {
@@ -105,6 +101,7 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
         else merged.push(child);
       }
       out.children = merged.filter((child) => !((child as { type?: string; value?: string }).type === "text" && !(child as { value?: string }).value));
+      if (PHRASING_BLOCKS.has(node.type)) out.children = runs(out.children as Run[]);
     }
     return out;
   };
@@ -113,7 +110,37 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
 
 export const typography = (text: string) => TYPOGRAPHY.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text);
 
-const PHRASING_PARENTS = new Set(["paragraph", "heading", "tableCell", "emphasis", "strong", "delete", "link", "linkReference"]);
+const PHRASING_BLOCKS = new Set(["paragraph", "heading", "tableCell"]);
+const PHRASING_PARENTS = new Set([...PHRASING_BLOCKS, "emphasis", "strong", "delete", "link", "linkReference"]);
+
+type Run = { type: string; value?: string; children?: Run[]; marks?: string[]; url?: string };
+
+/** Text as the reader sees it: each piece with its formatting, whichever way round the file nests that formatting. */
+function runs(nodes: Run[]): Run[] {
+  const join = (pieces: Run[]) => {
+    const out: Run[] = [];
+    for (const piece of pieces) {
+      const last = out.at(-1);
+      if (piece.type === "text" && last?.type === "text" && String(last.marks) === String(piece.marks)) out[out.length - 1] = { ...last, value: `${last.value}${piece.value}` };
+      else out.push(piece);
+    }
+    return out;
+  };
+  const flat = (node: Run, marks: string[]): Run[] => {
+    if (!node.children) return [{ ...node, marks }];
+    const { children, ...mark } = node;
+    return children.flatMap((child) => flat(child, [...new Set([...marks, JSON.stringify(mark)])].sort()));
+  };
+  const bare = (run: Run): Run => {
+    const text = run.value;
+    const named = (mark: string) => {
+      const { type, url } = JSON.parse(mark) as Run;
+      return type === "link" && ["", "http://", "https://", "mailto:"].some((scheme) => typography(url ?? "") === `${scheme}${text}`);
+    };
+    return run.type === "text" ? { ...run, marks: run.marks!.filter((mark) => !named(mark)) } : run;
+  };
+  return join(join(nodes.flatMap((node) => flat(node, []))).map(bare));
+}
 
 function specials(nodes: Node[]): Node[] {
   const out: Node[] = [];
