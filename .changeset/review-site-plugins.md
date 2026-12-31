@@ -14,3 +14,4 @@
 - Review mode updates the table of contents after a heading move on pages where other scripts add to the page.
 - Review mode updates the table of contents on pages whose headings hold a badge or another component.
 - Review mode shows a new title, description or sidebar after a file is edited outside the browser, even when the content store is slow to update.
+- Review mode's move and delete buttons no longer cover the text on small screens.
