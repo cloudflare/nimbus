@@ -132,7 +132,7 @@ describe("derived example + code samples", () => {
     assert.deepEqual(page.samples, [{ id: "go", lang: "go", label: "Go", source: "client.Ping(ctx)" }]);
   });
 
-  test("every x-codeSamples entry for the same request is kept, each with a unique id", async () => {
+  test("every x-codeSamples entry is kept, with an id unique within the operation", async () => {
     // Two samples may share a syntax (an SDK call and a raw request). The rail
     // keys options and panels by id; the first in each language keeps the
     // language as its id, so saved and linked language choices still match.

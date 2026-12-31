@@ -212,7 +212,7 @@ test("the components render another site's operations, linking to that site", as
 
   const named = text(await page("named"));
   assert.match(named, /"month"/);
-  assert.doesNotMatch(named, /subscribe_daily|201 response/);
+  assert.doesNotMatch(named, /"day"|201 response/);
 
   const fields = await page("fields");
   const rows = [...fields.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((row) => text(row[1]!).trim());

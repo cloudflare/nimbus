@@ -89,12 +89,6 @@ paths:
       operationId: createSubscription
       summary: Create a subscription
       tags: [Subscriptions]
-      x-codeSamples:
-        - lang: python
-          source: subscribe_daily()
-        - lang: python
-          example: weekly
-          source: subscribe_weekly()
       requestBody:
         content:
           application/json:

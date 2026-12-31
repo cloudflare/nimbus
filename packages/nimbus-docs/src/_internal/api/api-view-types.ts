@@ -224,7 +224,7 @@ export interface ApiOperationPage extends ApiPageBase {
   example?: ApiExampleView;
   /** Authored named examples for the primary request media type. */
   requestExamples?: ApiRequestExampleView[];
-  /** Default request samples. The spec's `x-codeSamples` without `example` win. */
+  /** Per-language request samples; `x-codeSamples` from the spec win. */
   samples: ApiCodeSampleView[];
   /** The listed `x-*` fields this operation declares (`api[].extensions`). */
   extensions?: ApiExtensionValues;
@@ -242,7 +242,7 @@ export interface ApiRequestExampleView extends ApiExampleView {
   id: string;
   label: string;
   description?: string;
-  /** Code samples for this request body. Absent for webhooks. */
+  /** Generated samples for this request body. Absent for webhooks. */
   samples?: ApiCodeSampleView[];
 }
 

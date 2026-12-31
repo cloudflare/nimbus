@@ -131,8 +131,8 @@ test("the three components render reference data into a prerendered guide", asyn
   assert.doesNotMatch(example, /<div[^>]*\sdata-nb-ax-peek/);
 
   const named = text(await page("named"));
-  assert.match(named, /subscribe_weekly/);
-  assert.doesNotMatch(named, /subscribe_daily|"active"/);
+  assert.match(named, /"week"/);
+  assert.doesNotMatch(named, /"day"|"active"/);
   assert.match(named, /"id"\s*:\s*42/);
 
   const deprecated = await page("deprecated");

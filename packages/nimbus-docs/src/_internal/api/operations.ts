@@ -507,7 +507,7 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
   }
   if (site.sampleTarget) {
     const { method, path } = site.sampleTarget;
-    const samples = (body: OperationSampleInput["body"]) => buildOperationSamples(ctx.sampleTools, {
+    const samples = (body: OperationSampleInput["body"], xCodeSamples?: unknown) => buildOperationSamples(ctx.sampleTools, {
       method,
       path,
       openapiVersion: ctx.doc.openapi,
@@ -520,11 +520,11 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
       },
       securitySchemes: ctx.doc.components?.securitySchemes,
       auth,
-      xCodeSamples: op["x-codeSamples"] ?? op["x-code-samples"],
+      xCodeSamples,
       generate: ctx.samples.generate,
       keepGenerated: ctx.samples.keepGenerated,
     });
-    facts.samples = samples(facts.example);
+    facts.samples = samples(facts.example, op["x-codeSamples"] ?? op["x-code-samples"]);
     for (const example of facts.requestExamples ?? []) example.samples = samples(example);
   }
   if (site.sampleTarget && ctx.tryIt && op["x-nimbus-try-it"] !== false) {

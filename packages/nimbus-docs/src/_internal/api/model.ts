@@ -166,7 +166,7 @@ export interface OperationFacts {
   example?: DerivedExample;
   /** Authored named examples for the primary request media type. */
   requestExamples?: NamedRequestExample[];
-  /** Default request samples. The spec's `x-codeSamples` without `example` win. */
+  /** Per-language; `x-codeSamples` from the spec always win. */
   samples: CodeSample[];
   /**
    * The effective server base URL (first declared server), so the header can
@@ -384,7 +384,7 @@ export interface NamedRequestExample extends DerivedExample {
   id: string;
   label: string;
   description?: string;
-  /** Code samples for this request body. Absent for webhooks. */
+  /** Generated samples for this request body. Absent for webhooks. */
   samples?: CodeSample[];
 }
 

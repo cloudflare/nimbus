@@ -2,4 +2,4 @@
 "@cloudflare/nimbus-docs": patch
 ---
 
-- `ApiExample` takes an `example` prop to show a named OpenAPI request in a guide and its Markdown. Set `example` on an `x-codeSamples` entry to supply an SDK call for that request.
+- Set `example="weekly"` on `ApiExample` to select a named OpenAPI request example. Update your copy of `ApiExample.astro` first so the guide and its Markdown show the same request.
