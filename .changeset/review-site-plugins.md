@@ -22,3 +22,4 @@
 - Review mode saves edits to text with a `<br/>` in it, and edits made in two parts of a page at once.
 - Review mode saves edits to text with a bold link, a component that brings its own script, or a spaced list with one item.
 - Review mode keeps a standalone image as it is in the file when you edit the page around it.
+- Review mode saves edits to a list or paragraph with an image in it.
