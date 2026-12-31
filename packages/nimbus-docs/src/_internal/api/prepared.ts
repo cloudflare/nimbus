@@ -78,7 +78,18 @@ export function isPreparedApiPage(value: unknown): value is PreparedApiPage {
     ) {
       return false;
     }
-    if (!preparedSamples(page.samples)) return false;
+    if (
+      !Array.isArray(page.samples) ||
+      page.samples.some(
+        (sample) =>
+          !sample ||
+          typeof sample !== "object" ||
+          typeof sample.highlightedHtml !== "string" ||
+          sample.highlightedHtml.length === 0,
+      )
+    ) {
+      return false;
+    }
     if (
       !Array.isArray(page.responses) ||
       page.responses.some(
@@ -104,8 +115,7 @@ export function isPreparedApiPage(value: unknown): value is PreparedApiPage {
             !example ||
             typeof example !== "object" ||
             typeof example.highlightedHtml !== "string" ||
-            example.highlightedHtml.length === 0 ||
-            (example.samples !== undefined && !preparedSamples(example.samples)),
+            example.highlightedHtml.length === 0,
         ))
     ) {
       return false;
@@ -114,19 +124,6 @@ export function isPreparedApiPage(value: unknown): value is PreparedApiPage {
     return preparedMediaList(page.additionalBodies);
   }
   return false;
-}
-
-function preparedSamples(samples: unknown): boolean {
-  return (
-    Array.isArray(samples) &&
-    samples.every(
-      (sample) =>
-        sample &&
-        typeof sample === "object" &&
-        typeof sample.highlightedHtml === "string" &&
-        sample.highlightedHtml.length > 0,
-    )
-  );
 }
 
 /** A list of additional media bodies (request or response) whose examples, if

@@ -242,7 +242,7 @@ export interface ApiRequestExampleView extends ApiExampleView {
   id: string;
   label: string;
   description?: string;
-  /** Generated samples for this request body. Absent for webhooks. */
+  /** Generated samples for this request body, as source without `highlightedHtml`. Absent for webhooks. */
   samples?: ApiCodeSampleView[];
 }
 

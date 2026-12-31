@@ -238,12 +238,7 @@ export async function prepareApiPageCode(
     ...(page.requestExamples
       ? {
           requestExamples: await Promise.all(
-            page.requestExamples.map(async (example) => ({
-              ...(await prepareExample(example)),
-              ...(example.samples
-                ? { samples: await Promise.all(example.samples.map(prepareSample)) }
-                : {}),
-            })),
+            page.requestExamples.map(prepareExample),
           ),
         }
       : {}),

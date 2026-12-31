@@ -130,7 +130,11 @@ test("the three components render reference data into a prerendered guide", asyn
   assert.doesNotMatch(text(example), /"days"/);
   assert.doesNotMatch(example, /<div[^>]*\sdata-nb-ax-peek/);
 
-  const named = text(await page("named"));
+  const namedHtml = await page("named");
+  for (const lang of ["bash", "typescript", "python"]) {
+    assert.match(namedHtml, new RegExp(`<pre[^>]*data-nb-lang="${lang}"[^>]*>.*<span style="--shiki-light:`));
+  }
+  const named = text(namedHtml);
   assert.match(named, /"week"/);
   assert.doesNotMatch(named, /"day"|"active"/);
   assert.match(named, /"id"\s*:\s*42/);

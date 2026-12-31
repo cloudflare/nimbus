@@ -547,7 +547,7 @@ function coordinateProps(node: JsxElement & { name: CoordinateComponent }) {
       // An OpenAPI key is exact, including any surrounding spaces.
       const value = prop("example")?.value;
       const example = typeof value === "string" ? value : value ? stringLiteral(value.value) : undefined;
-      if (names.includes("example") && !example) {
+      if (names.includes("example") && example === undefined) {
         throw new Error('nimbus-docs: <ApiExample> takes example as a string, such as example="weekly".');
       }
       return {

@@ -47,14 +47,18 @@ test("prepares every named request example", async () => {
   assert.ok(resume);
   assert.deepEqual(resume.map((sample) => sample.lang), ["curl"]);
   assert.match(resume[0]!.source, /"resume"/);
-  assert.ok(resume.every((sample) => sample.highlightedHtml?.includes("<pre")));
+  assert.ok(resume.every((sample) => !("highlightedHtml" in sample)));
   assert.ok(
     page.requestExamples?.every((example) =>
       example.highlightedHtml?.includes("<pre"),
     ),
   );
-  const prepared = { version: preparedApiVersion, page, navEntryId: page.coordinate };
-  assert.ok(isPreparedApiPage(prepared));
-  delete resume[0]!.highlightedHtml;
-  assert.ok(!isPreparedApiPage(prepared));
+  assert.equal(
+    isPreparedApiPage({
+      version: preparedApiVersion,
+      page,
+      navEntryId: page.coordinate,
+    }),
+    true,
+  );
 });

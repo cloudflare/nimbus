@@ -112,6 +112,8 @@ test("a guide must name an existing request example with a literal key", async (
   const request = '<ApiExample coordinate="api:createSubscription"';
   await assert.rejects(markdown(request + ' example="wekly" />'), /no request example "wekly".*Did you mean "weekly"/);
   await assert.rejects(markdown(request + ' example=" weekly " />'), /no request example " weekly "/);
+  await assert.rejects(markdown(request + ' example="" />'), /no request example ""/);
+  await assert.rejects(markdown(request + ' example />'), /takes example as a string/);
   await assert.rejects(markdown(request + ' example={key} />'), /takes example as a string/);
   await assert.rejects(markdown(request + ' example="weekly" samples={["ruby"]} />'), /no "ruby" sample/);
 });
