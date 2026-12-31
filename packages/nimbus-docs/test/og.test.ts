@@ -178,10 +178,10 @@ test("a missing peer names the install; a broken one keeps its error as the caus
 
 test("no other entry reaches /og, and its peers stay optional", async () => {
   const root = path.resolve(import.meta.dirname, "..");
-  const config = await readFile(path.join(root, "tsdown.config.ts"), "utf8");
+  const config = await readFile(path.join(root, "vite.config.ts"), "utf8");
   const entries = [...config.matchAll(/^\s+"?([\w/-]+)"?:\s*\n?\s*"(src\/[^"]+\.ts)",?$/gmu)].map((m) => [m[1]!, m[2]!] as const);
   assert.ok(entries.some(([name]) => name === "og"), "og is a build entry");
-  assert.ok(entries.length > 10, "the entries were read from tsdown.config.ts");
+  assert.ok(entries.length > 10, "the entries were read from vite.config.ts");
 
   // Every module reachable from `file` through relative imports, static or dynamic.
   const reach = async (file: string, seen = new Set<string>()): Promise<Set<string>> => {

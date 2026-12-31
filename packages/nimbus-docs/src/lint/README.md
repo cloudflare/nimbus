@@ -178,7 +178,7 @@ Custom `generateId` loaders aren't honored by this mirror. The duplicate
 check reads a frontmatter `slug` itself (`enumerateEntries*`); other
 callers holding a final `entry.id` use `entryRouteKey`.
 
-`github-slugger` is bundled into `dist/` via tsdown's `noExternal`, so
+`github-slugger` is bundled into `dist/` via `deps.alwaysBundle` in `vite.config.ts`, so
 this doesn't add a transitive dep for consumers.
 
 ### `internal-link` — route truth

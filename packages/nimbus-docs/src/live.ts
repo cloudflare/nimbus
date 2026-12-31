@@ -15,6 +15,8 @@
  * Entries carry cache tags per API and version for Astro's route cache.
  */
 import type { LiveLoader } from "astro/loaders";
+// Keeps `ApiExtensions` declared in dist/types.d.ts, where sites augment it (see test/api-extensions.test.ts).
+import "./types.js";
 import type { ApiNav, ApiPageProps } from "./_internal/api/api-view-types.js";
 
 /** The live collection name Nimbus's routes read. */

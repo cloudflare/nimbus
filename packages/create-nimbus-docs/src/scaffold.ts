@@ -25,7 +25,7 @@ import { updatePackageJson } from "./transformers/package.js";
 import { applySite, nameSiteFromSpec, type SiteChoice, type SiteResult } from "./transformers/site.js";
 import type { SiteRecord } from "@cloudflare/nimbus-docs/site-parts";
 
-// Injected by tsdown at build time (see tsdown.config.ts). The scaffolder
+// Injected by `vp pack` at build time (see vite.config.ts). The scaffolder
 // fetches templates pinned to the tag that matches its OWN version, so
 // `@cloudflare/create-nimbus-docs@0.5.0` always fetches the `templates-v0.5.0` tag —
 // reproducibly, forever. Never a branch (never `#templates`, never `#main`).
@@ -67,7 +67,7 @@ function writeNimbusJson(
   preview: PreviewProvenance | null,
   parts: SiteResult,
 ): void {
-  // tsdown inlines __APP_VERSION__ at build; guard so the source also runs
+  // `vp pack` inlines __APP_VERSION__ at build; guard so the source also runs
   // under tsx (tests), where the injected constant is undefined.
   const version =
     typeof __APP_VERSION__ === "undefined" ? "0.0.0" : __APP_VERSION__;

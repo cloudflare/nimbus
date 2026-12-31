@@ -11,6 +11,9 @@
 
 import { createHash } from "node:crypto";
 
+// Keeps `ApiExtensions` declared in dist/types.d.ts, where sites augment it (see test/api-extensions.test.ts).
+import "../types.js";
+
 import { parseOpenApi } from "../_internal/api/parse.js";
 import { unwrapModel as unwrap, wrapModel as wrap } from "../_internal/api/model-handle.js";
 import {

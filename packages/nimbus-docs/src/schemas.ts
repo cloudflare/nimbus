@@ -339,7 +339,7 @@ export function defineDocSchema<
     return merged.passthrough() as unknown as typeof merged;
   }
   // Cast back to the underlying ZodObject. Runtime wrap (`.passthrough()
-  // .superRefine()`) stays — the unknown-key check still fires. But tsdown
+  // .superRefine()`) stays — the unknown-key check still fires. But `vp pack`
   // collapses ZodEffects emissions to `ZodObject<Record<string, ZodType<unknown>>>`,
   // erasing every framework field type at every consumer's `entry.data.X`
   // access. The cast preserves the field shapes through .d.ts emission.

@@ -1,7 +1,8 @@
 import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { defineConfig } from "vite-plus";
 
-// Settings for `vp check` and `vp lint`. The packages build with tsdown and the sites with Astro.
+// Settings for `vp check` and `vp lint`. The packages build with `vp pack`
+// (see their own vite.config.ts) and the sites with Astro.
 export default defineConfig({
   check: { fmt: false }, // The repo has no formatter.
 
