@@ -114,7 +114,7 @@ const STYLE = `
 html[data-nbr-inserting], html[data-nbr-inserting] * { cursor: progress !important; }
 .nbr-pm [contenteditable="false"] [contenteditable="true"], .nbr-pm [contenteditable="false"] [contenteditable="plaintext-only"] { caret-color: auto; }
 .nbr-pm pre:not([data-nbr-layered]) > [data-nbr-code-layer] { display: none; }
-.nbr-pm.ProseMirror-hideselection *::selection { background: transparent; }
+.nbr-pm.ProseMirror-hideselection *::selection { background: transparent; color: currentColor; }
 .nbr-pm.ProseMirror-hideselection { caret-color: transparent; }
 .nbr-pm img.ProseMirror-separator { display: inline !important; border: none !important; margin: 0 !important; width: 0 !important; height: 0 !important; }
 .nbr-pm br.ProseMirror-trailingBreak { display: inline; }
