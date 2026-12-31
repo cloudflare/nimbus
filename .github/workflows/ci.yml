@@ -31,7 +31,7 @@ jobs:
 
       - run: vp install --frozen-lockfile
 
-      # Root script builds nimbus-docs, then runs `vp run -r typecheck`.
+      # Root script builds nimbus-docs, checks the types of both packages, then runs `vp run -r typecheck`.
       - run: vp run typecheck
 
   # `next` applies pending changesets exactly as the release PR will (versions,

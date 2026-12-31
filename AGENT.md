@@ -46,7 +46,7 @@ monorepo/
 pnpm build                                       # build all packages and apps (Vite+ task runner)
 pnpm --filter nimbus-docs build                  # framework only
 pnpm check                                       # lint and typecheck both published packages
-pnpm typecheck                                   # typecheck the sites
+pnpm typecheck                                   # typecheck the packages and the sites
 pnpm --filter nimbus-starter-source build        # build the canonical source (kitchen-sink)
 pnpm --filter nimbus-starter-source dev          # run kitchen-sink dev server (every component visible)
 pnpm dev                                         # alias for the above

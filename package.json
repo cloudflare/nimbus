@@ -7,7 +7,7 @@
   "scripts": {
     "build": "vp run -r build",
     "test": "vp run -r test",
-    "typecheck": "vp run @cloudflare/nimbus-docs#build && vp run -r typecheck",
+    "typecheck": "vp run @cloudflare/nimbus-docs#build && vp check --no-lint && vp run -r typecheck",
     "check": "vp run @cloudflare/nimbus-docs#build && vp check",
     "check:fix": "vp run @cloudflare/nimbus-docs#build && vp check --fix",
     "lint": "vp lint",
