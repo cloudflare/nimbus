@@ -76,6 +76,33 @@ const createWidget = {
 };
 
 describe("derived example + code samples", () => {
+  test("TypeScript chooses how to read the declared success responses", async () => {
+    const empty = { description: "No content" };
+    const json = { description: "Data", content: { "application/problem+json; charset=utf-8": {} } };
+    const text = { description: "Text", content: { "text/plain": {} } };
+    const wildcard = { description: "Any", content: { "application/json": {}, "*/*": {} } };
+    const cases = [
+      ["get", { 200: json, 201: json, 400: text, default: text }, "json"],
+      ["get", { 400: text }, "json"],
+      ["get", { "2XX": empty, default: json }, "status"],
+      ["head", { 200: json }, "status"],
+      ["delete", { 204: empty }, "status"],
+      ["get", { default: text }, "text"],
+      ["get", { 200: wildcard }, "text"],
+      ["get", { 200: { ...empty, content: { "application/*+json": {} } } }, "text"],
+      ["get", { 200: json, 204: empty }, "text"],
+    ] as const;
+    for (const [method, responses, expected] of cases) {
+      const paths = { "/sample": { [method]: { operationId: "sample", responses } } };
+      const page = await operationPage({ ...baseSpec, paths }, "sample");
+      const sample = page.samples.find((s) => s.lang === "typescript")!;
+      const ending = expected === "status"
+        ? "  .then(res => console.log(res.status))"
+        : `  .then(res => res.${expected}())\n  .then(${expected} => console.log(${expected}))`;
+      assert.ok(sample.source.includes(ending), sample.source);
+    }
+  });
+
   test("derives a readOnly-free example and three language samples", async () => {
     const page = await operationPage(createWidget, "createWidget");
 
@@ -331,17 +358,7 @@ describe("resilience — best-effort, never fatal", () => {
         [
           "typescript",
           "const url = '<base-url>/x';\nconst options = {method: 'GET', headers: {cookie: 'session=<session>'}};\n\n" +
-            [
-              "fetch(url, options)",
-              "  .then(async res => {",
-              "    const text = await res.text();",
-              "    if (!text) return res.status;",
-              "    const type = res.headers.get('content-type')?.replace(/;.*/, '').trim() ?? '';",
-              "    return /^(application|text)\\/(x-)?json$|\\+json$/i.test(type) ? JSON.parse(text) : text;",
-              "  })",
-              "  .then(data => console.log(data))",
-              "  .catch(err => console.error(err));",
-            ].join("\n"),
+            "fetch(url, options)\n  .then(res => res.json())\n  .then(json => console.log(json))\n  .catch(err => console.error(err));",
         ],
         [
           "python",
@@ -1185,7 +1202,7 @@ describe("generated request bodies", () => {
     let body: unknown;
     const fetch = (_url: string, options: { body?: unknown }) => {
       body = options.body;
-      return { then: () => ({ then: () => ({ catch: () => undefined }) }) };
+      return new Promise<Response>(() => {});
     };
     new Function("fetch", source)(fetch);
     return body;
@@ -1293,7 +1310,7 @@ describe("generated request bodies", () => {
           const request = new Request(url, options);
           assert.equal(request.method, method.toUpperCase());
           assert.equal(request.body, null);
-          return { then: () => ({ then: () => ({ catch: () => undefined }) }) };
+          return new Promise<Response>(() => {});
         };
         new Function("fetch", source)(fetch);
         assert.equal(calls, 1);
@@ -1364,7 +1381,7 @@ describe("form request bodies", () => {
       let body: URLSearchParams | string | undefined;
       const fetch = (_url: string, options: { body: URLSearchParams | string }) => {
         body = options.body;
-        return { then: () => ({ then: () => ({ catch: () => undefined }) }) };
+        return new Promise<Response>(() => {});
       };
       new Function("fetch", source)(fetch);
       assert.ok(body instanceof URLSearchParams || typeof body === "string", source);

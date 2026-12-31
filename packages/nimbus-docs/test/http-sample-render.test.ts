@@ -46,20 +46,11 @@ describe("HTTP sample renderers, without an API front-end", () => {
     },
   );
 
-  test("TypeScript prints the status for empty responses and parses only JSON bodies", async () => {
-    const run = (response: Response) =>
-      new Promise<unknown>((resolve, reject) => {
-        const sample = new Function("fetch", "console", renderFetch(get)!);
-        sample(async () => response, { log: resolve, error: reject });
-      });
-    assert.equal(await run(new Response(null, { status: 204 })), 204);
-    assert.equal(await run(new Response("", { headers: { "Content-Type": "application/json" } })), 200);
-    assert.equal(await run(new Response("ENGM")), "ENGM");
-    assert.equal(await run(new Response("false")), "false");
-    assert.deepEqual(await run(Response.json({ ok: true })), { ok: true });
-    const headers = { "Content-Type": "application/problem+json; charset=utf-8" };
-    assert.deepEqual(await run(new Response('{"status":400}', { headers, status: 400 })), { status: 400 });
-    await assert.rejects(run(new Response("invalid", { headers })), SyntaxError);
+  test("cURL uses --head only when it sends no data", () => {
+    const head = { ...get, method: "HEAD" };
+    const body = { kind: "text" as const, mediaType: "text/plain", text: "" };
+    assert.match(renderCurl({ ...head, body })!, /^curl --head /);
+    assert.match(renderCurl({ ...head, body: { ...body, text: "value" } })!, /^curl --request HEAD /);
   });
 
   test("TypeScript (fetch)", () => {
@@ -70,13 +61,8 @@ describe("HTTP sample renderers, without an API front-end", () => {
         "const options = {method: 'GET', headers: {'X-API-Key': '<X-API-Key>'}};",
         "",
         "fetch(url, options)",
-        "  .then(async res => {",
-        "    const text = await res.text();",
-        "    if (!text) return res.status;",
-        "    const type = res.headers.get('content-type')?.replace(/;.*/, '').trim() ?? '';",
-        "    return /^(application|text)\\/(x-)?json$|\\+json$/i.test(type) ? JSON.parse(text) : text;",
-        "  })",
-        "  .then(data => console.log(data))",
+        "  .then(res => res.json())",
+        "  .then(json => console.log(json))",
         "  .catch(err => console.error(err));",
       ].join("\n"),
     );

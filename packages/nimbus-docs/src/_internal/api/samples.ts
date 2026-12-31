@@ -19,6 +19,7 @@ import type { AuthRequirement, CodeSample } from "./model.js";
 import type {
   OpenApiEncoding,
   OpenApiParameter,
+  OpenApiResponse,
   OpenApiSchema,
   OpenApiSecurityScheme,
 } from "./openapi-types.js";
@@ -32,7 +33,7 @@ import {
   type SampleRequest,
   type Segment,
 } from "./http-sample.js";
-import { HTTP_SAMPLE_TARGETS, type HttpSampleTarget } from "./http-sample-render.js";
+import { HTTP_SAMPLE_TARGETS, type HttpSampleTarget, type SampleResponse } from "./http-sample-render.js";
 import { decodeForm, formFields, formText, partContentType, serializeForm } from "./form-encoding.js";
 
 interface SamplerModule {
@@ -202,6 +203,7 @@ function clampExample(value: unknown): unknown {
 }
 
 export interface OperationSampleInput {
+  responses?: Record<string, OpenApiResponse>;
   method: string;
   path: string;
   openapiVersion?: string;
@@ -296,8 +298,9 @@ function generateSamples(
     const request = sampleRequest(input, mediaType, paramValues(tools, input.params));
     if (bare === "multipart/form-data" && input.body?.value !== undefined && !request.body) return [];
     const samples: Omit<CodeSample, "id">[] = [];
+    const response = sampleResponse(request.method, input.responses);
     for (const lang of langs) {
-      const source = renderSafely(lang, request);
+      const source = renderSafely(lang, request, response);
       if (source) samples.push({ lang: lang.lang, label: lang.label, source });
     }
     return samples;
@@ -306,9 +309,21 @@ function generateSamples(
   }
 }
 
-function renderSafely(lang: HttpSampleTarget, request: SampleRequest): string | undefined {
+function sampleResponse(method: string, responses: Record<string, OpenApiResponse> = {}): SampleResponse {
+  if (method === "HEAD") return "status";
+  const success = Object.keys(responses).filter((code) => /^2(\d{2}|XX)$/.test(code));
+  if (!success.length && responses.default) success.push("default");
+  if (!success.length) return "json";
+
+  const types = success.map((code) => Object.keys(responses[code]!.content ?? {}));
+  if (types.every((media) => media.length === 0)) return "status";
+  if (types.every((media) => media.length > 0 && media.every((type) => !bareMediaType(type).includes("*") && isJsonMediaType(type)))) return "json";
+  return "text";
+}
+
+function renderSafely(lang: HttpSampleTarget, request: SampleRequest, response: SampleResponse): string | undefined {
   try {
-    return lang.render(request);
+    return lang.render(request, response);
   } catch {
     return undefined;
   }
