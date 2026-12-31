@@ -23,7 +23,8 @@ const markNode = (mark: Mark): Md => {
 export function inlineToMdast(parent: PMNode): Md[] {
   const root: Md = { type: "root", children: [] };
   const stack: { mark: Mark | null; node: Md }[] = [{ mark: null, node: root }];
-  parent.forEach((child) => {
+  const coded = (node: PMNode | null) => !!node?.isText && node.marks.some((mark) => mark.type.name === "code");
+  parent.forEach((child, _offset, index) => {
     if (child.type.name === "inline_island" && child.attrs.decoration) return;
     const marks = child.marks.filter((mark) => mark.type.name !== "code");
     let keep = 1;
@@ -38,8 +39,8 @@ export function inlineToMdast(parent: PMNode): Md[] {
     if (child.isText) {
       if (child.marks.some((mark) => mark.type.name === "code")) {
         const value = child.text!;
-        const lead = value.trim() ? /^\s*/.exec(value)![0] : "";
-        const trail = value.trim() ? /\s*$/.exec(value)![0] : "";
+        const lead = value.trim() && !coded(parent.maybeChild(index - 1)) ? /^\s*/.exec(value)![0] : "";
+        const trail = value.trim() && !coded(parent.maybeChild(index + 1)) ? /\s*$/.exec(value)![0] : "";
         if (lead) target.push({ type: "text", value: lead });
         target.push({ type: "inlineCode", value: value.slice(lead.length, value.length - trail.length) });
         if (trail) target.push({ type: "text", value: trail });
@@ -49,8 +50,8 @@ export function inlineToMdast(parent: PMNode): Md[] {
         if (last?.type === "text") last.value += child.text!;
         else target.push({ type: "text", value: child.text });
       }
-    } else if (child.type.name === "hard_break") target.push({ type: "break" });
-    else if (child.type.name === "image") target.push({ type: "image", url: child.attrs.src, alt: child.attrs.alt ?? "", title: child.attrs.title ?? null });
+    } else if (child.type.name === "hard_break") target.push(child.attrs.html ? { type: "nbrIsland", key: child.attrs.html } : { type: "break" });
+    else if (child.type.name === "image") target.push({ type: "image", url: child.attrs.src, alt: child.attrs.alt ?? "", title: child.attrs.title ?? null, key: child.attrs.key });
     else if (child.type.name === "inline_island") target.push({ type: "nbrIsland", key: child.attrs.html });
   });
   const edge = (nodes: Md[], side: "start" | "end"): void => {

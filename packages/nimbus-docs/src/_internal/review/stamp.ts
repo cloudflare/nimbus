@@ -1,8 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { defineMdastPlugin } from "satteri";
 import type { MdastPluginInput, PluginFactoryContext } from "satteri";
-import { CODE_STAMP } from "./hooks.js";
+import { CODE_STAMP, REVIEWING } from "./hooks.js";
 import { ITEM_PARENTS, TEXT_HOLDERS } from "./registry.js";
+import { keptBlocks } from "./rewrite.js";
 import { recordCompile, reviewState, takePreparation } from "./state.js";
 
 type Stampable = {
@@ -32,6 +33,7 @@ const TAGS: Record<string, string> = {
   emphasis: "em",
   strong: "strong",
   delete: "del",
+  break: "br",
   inlineCode: "code",
   link: "a",
   linkReference: "a",
@@ -58,40 +60,44 @@ export function stampPlugin(options: { sitePlugins: boolean }, ctx: PluginFactor
         recordCompile(preparation.file, source, features);
       },
     });
+  (ctx.data as Record<symbol, unknown>)[REVIEWING] = true;
   return defineMdastPlugin({
     name: "nimbus-review-stamp",
     options: { position: true },
     after(root: unknown, context: { setProperty(node: never, key: "data" | "meta", value: unknown): void; appendChild(node: never, child: never): void }) {
       recordCompile(preparation.file, source, features);
+      const kept = preparation.rewrite && keptBlocks(preparation.rewrite.file, preparation.rewrite.text);
       const provable = (node: Stampable): boolean => !UNPROVABLE.has(node.type) && (node.children ?? []).every(provable);
+      const span = (start: number, end: number, endSide: "start" | "end" = "end") => {
+        const from = preparation.map.toOriginal(start + preparation.shift, "start");
+        const to = preparation.map.toOriginal(end + preparation.shift, endSide);
+        if (from === undefined || to === undefined) return undefined;
+        const place = kept ? kept(from, to) : { from: from + preparation.base, to: to + preparation.base };
+        return place && `${preparation.file.id}.${preparation.file.rev}.${place.from}-${place.to}`;
+      };
       const walk = (node: Stampable, ancestors: Stampable[]) => {
         const tag = tagOf(node, ancestors);
         const start = node.position?.start.offset;
         const end = node.position?.end.offset;
         if (node.type === "code" && start !== undefined && end !== undefined) {
-          const from = preparation.map.toOriginal(start + preparation.shift, "start");
-          const to = preparation.map.toOriginal(end + preparation.shift, "end");
-          if (from !== undefined && to !== undefined)
-            context.setProperty(node as never, "meta", `${node.meta ?? ""} ${CODE_STAMP}=${preparation.file.id}.${preparation.file.rev}.${from + preparation.base}-${to + preparation.base}`.trim());
+          const stamp = span(start, end);
+          if (stamp) context.setProperty(node as never, "meta", `${node.meta ?? ""} ${CODE_STAMP}=${stamp}`.trim());
         }
         if (tag && start !== undefined && end !== undefined && provable(node)) {
-          const from = preparation.map.toOriginal(start + preparation.shift, "start");
-          const to = preparation.map.toOriginal(end + preparation.shift, "end");
-          if (from !== undefined && to !== undefined) {
+          const stamp = span(start, end);
+          if (stamp) {
             const data = node.data ?? {};
             const hProperties = (data.hProperties as Record<string, unknown> | undefined) ?? {};
-            const range = `${from + preparation.base}-${to + preparation.base}`;
             context.setProperty(node as never, "data", {
               ...data,
-              hProperties: { ...hProperties, "data-nbr": `${preparation.file.id}.${preparation.file.rev}.${range}`, ...(inItem(ancestors.at(-1), ancestors.at(-2)) ? ITEM_MARK : {}) },
+              hProperties: { ...hProperties, "data-nbr": stamp, ...(inItem(ancestors.at(-1), ancestors.at(-2)) ? ITEM_MARK : {}) },
             });
           }
         }
         if (node.type === "mdxJsxFlowElement" && !node.children?.length && TEXT_HOLDERS.has(node.name ?? "") && start !== undefined && end !== undefined) {
           const close = source.slice(start, end).lastIndexOf("</");
-          const at = close > 0 ? preparation.map.toOriginal(start + close + preparation.shift, "start") : undefined;
-          if (at !== undefined) {
-            const stamp = `${preparation.file.id}.${preparation.file.rev}.${at + preparation.base}-${at + preparation.base}`;
+          const stamp = close > 0 ? span(start + close, start + close, "start") : undefined;
+          if (stamp) {
             context.appendChild(node as never, { type: "paragraph", children: [], data: { hProperties: { "data-nbr": stamp, ...(inItem(node, ancestors.at(-1)) ? ITEM_MARK : {}) } } } as never);
           }
         }

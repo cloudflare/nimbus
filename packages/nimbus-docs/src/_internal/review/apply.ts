@@ -85,23 +85,23 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
       delete out.referenceType;
     }
     if (out.type === "image" && !out.alt) delete out.alt;
-    if (node.type === "link" && node.children?.length === 1 && (node.children[0] as Node).type === "text") {
-      const text = String((node.children[0] as Node).value);
-      const url = String(node.url);
-      if (url === text || url === `http://${text}` || url === `https://${text}` || url === `mailto:${text}`) return { type: "text", value: typography(text).replace(/\s+/g, " ") };
-    }
+    if (node.type === "list") out.spread = Boolean(node.spread) || (node.children as Node[]).some((item) => item.spread);
     if (typeof out.value === "string" && node.type === "text") out.value = typography(out.value).replace(/\s+/g, " ");
     if (typeof out.value === "string" && node.type === "inlineCode") out.value = out.value.replace(/\s+/g, " ");
     if (node.children) {
       const merged: unknown[] = [];
       const childPhrasing = inPhrasing || PHRASING_PARENTS.has(node.type);
-      for (const child of (node.children as Node[]).map((child) => one(child, childPhrasing))) {
+      for (const [index, original] of (node.children as Node[]).entries()) {
+        const child = one(original, childPhrasing);
+        const previous = (node.children as Node[])[index - 1];
+        if (previous?.type === "mdxJsxTextElement" && previous.name === "br" && original.type === "text") (child as { value: string }).value = (child as { value: string }).value.trimStart();
         const last = merged.at(-1) as { type?: string; value?: string } | undefined;
         const current = child as { type?: string; value?: string };
         if (current.type === "text" && last?.type === "text") last.value = (last.value ?? "") + current.value;
         else merged.push(child);
       }
       out.children = merged.filter((child) => !((child as { type?: string; value?: string }).type === "text" && !(child as { value?: string }).value));
+      if (PHRASING_BLOCKS.has(node.type)) out.children = runs(out.children as Run[]);
     }
     return out;
   };
@@ -110,7 +110,37 @@ function normalize(nodes: Node[], definitions: Map<string, { url: string; title:
 
 export const typography = (text: string) => TYPOGRAPHY.reduce((value, [pattern, replacement]) => value.replace(pattern, replacement), text);
 
-const PHRASING_PARENTS = new Set(["paragraph", "heading", "tableCell", "emphasis", "strong", "delete", "link", "linkReference"]);
+const PHRASING_BLOCKS = new Set(["paragraph", "heading", "tableCell"]);
+const PHRASING_PARENTS = new Set([...PHRASING_BLOCKS, "emphasis", "strong", "delete", "link", "linkReference"]);
+
+type Run = { type: string; value?: string; children?: Run[]; marks?: string[]; url?: string };
+
+/** Text as the reader sees it: each piece with its formatting, whichever way round the file nests that formatting. */
+function runs(nodes: Run[]): Run[] {
+  const join = (pieces: Run[]) => {
+    const out: Run[] = [];
+    for (const piece of pieces) {
+      const last = out.at(-1);
+      if (piece.type === "text" && last?.type === "text" && String(last.marks) === String(piece.marks)) out[out.length - 1] = { ...last, value: `${last.value}${piece.value}` };
+      else out.push(piece);
+    }
+    return out;
+  };
+  const flat = (node: Run, marks: string[]): Run[] => {
+    if (!node.children) return [{ ...node, marks }];
+    const { children, ...mark } = node;
+    return children.flatMap((child) => flat(child, [...new Set([...marks, JSON.stringify(mark)])].sort()));
+  };
+  const bare = (run: Run): Run => {
+    const text = run.value;
+    const named = (mark: string) => {
+      const { type, url } = JSON.parse(mark) as Run;
+      return type === "link" && ["", "http://", "https://", "mailto:"].some((scheme) => typography(url ?? "") === `${scheme}${text}`);
+    };
+    return run.type === "text" ? { ...run, marks: run.marks!.filter((mark) => !named(mark)) } : run;
+  };
+  return join(join(nodes.flatMap((node) => flat(node, []))).map(bare));
+}
 
 function specials(nodes: Node[]): Node[] {
   const out: Node[] = [];
@@ -136,6 +166,47 @@ function placeholders(nodes: PatchNode[]): PatchNode[] {
   return out;
 }
 
+const lineEnds = new WeakMap<Node, string>();
+
+/** Notes the whitespace after each `<br/>`, which a browser drops, so an edit nearby can put it back. */
+function noteLineEnds(nodes: Node[]): void {
+  for (const node of nodes) {
+    const children = (node.children as Node[] | undefined) ?? [];
+    children.forEach((child, index) => {
+      const next = children[index + 1];
+      if (child.type === "mdxJsxTextElement" && child.name === "br" && next?.type === "text") lineEnds.set(child, /^\s*/.exec(String(next.value))![0]);
+    });
+    noteLineEnds(children);
+  }
+}
+
+function withLineEnds(children: PatchNode[]): PatchNode[] {
+  return children.flatMap((child, index) => {
+    const end = index > 0 ? lineEnds.get(children[index - 1] as Node) : undefined;
+    if (!end) return [child];
+    return child.type === "text" ? [{ ...child, value: end + String(child.value).trimStart() }] : [{ type: "text", value: end }, child];
+  });
+}
+
+const images = (nodes: PatchNode[]): PatchNode[] => nodes.flatMap((node) => (/^image(Reference)?$/.test(node.type) ? [node] : images(node.children ?? [])));
+
+/** Swaps each image on the page for the one in the file, whose address differs once Astro optimises it. */
+function withFileImages(nodes: PatchNode[], known: Map<string, Node>): PatchNode[] {
+  return nodes.map((node) => {
+    if (node.type !== "image") return node.children ? { ...node, children: withFileImages(node.children, known) } : node;
+    const { key, ...image } = node;
+    return (known.get(`image ${key}`) as PatchNode | undefined) ?? (image as PatchNode);
+  });
+}
+
+function pairImages(shown: PatchNode[], originals: Node[]): Map<string, Node> {
+  const [page, file] = [images(shown), images(originals as PatchNode[])];
+  const pairs = page.flatMap((image, index) => (image.key && file[index]?.type === "image" && (file[index]!.alt ?? "") === (image.alt ?? "") ? [[`image ${image.key}`, file[index] as Node] as const] : []));
+  return new Map(page.length === file.length ? pairs : []);
+}
+
+const onlyShown = (nodes: PatchNode[]) => images(nodes).some((image) => /\/(_image\?|@fs\/)/.test(String(image.url)));
+
 const seenIslands = new Map<number, Map<string, Node>>();
 
 function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<string, Node>): PatchNode[] | undefined {
@@ -147,7 +218,7 @@ function substitute(nodes: PatchNode[], islands: Map<string, Node>, seen?: Map<s
       return (original ?? node) as PatchNode;
     }
     if (node.type === "nbrBlockIsland" || node.type === "nbrContainer") missing = true;
-    return node.children ? { ...node, children: node.children.map(map) } : node;
+    return node.children ? { ...node, children: withLineEnds(node.children.map(map)) } : node;
   };
   const out = nodes.map(map);
   return missing ? undefined : out;
@@ -305,8 +376,13 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
       op.replace = moved;
       const located = locate(tree, op.replace);
       const originals = located ? (located.parent.children as Node[]).slice(located.index, located.index + located.count) : [];
-      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: "stale", reason: "content" };
+      const pictures = pairImages(op.before, originals);
+      for (const [key, node] of pictures) seen.set(key, node);
+      op.before = withFileImages(op.before, pictures);
+      op.after = withFileImages(op.after, new Map([...seen, ...pictures]));
+      if (!located || JSON.stringify(normalize(originals, definitions)) !== JSON.stringify(normalize(op.before as Node[], definitions))) return { status: base === file.rev ? "refused" : "stale", reason: "content" };
       const marks = specials(originals);
+      noteLineEnds(originals);
       const holes = placeholders(op.before);
       if (marks.length !== holes.length) return { status: "stale", reason: "islands" };
       const islands = new Map(holes.map((hole, index) => [String(hole.key), marks[index]!]));
@@ -327,6 +403,11 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
         op.anchor = { ...op.anchor, start: moved[0], end: moved[1] };
       }
       const located = locate(tree, [[op.anchor.start, op.anchor.end]]);
+      if (op.anchor.node && located) {
+        const kept = [(located.parent.children as Node[])[located.index]!];
+        op.anchor.node = withFileImages([op.anchor.node], pairImages([op.anchor.node], kept))[0]!;
+      }
+      op.after = withFileImages(op.after, seen);
       const anchorMatches =
         located && (!op.anchor.node || JSON.stringify(normalize([(located.parent.children as Node[])[located.index]!], definitions)) === JSON.stringify(normalize([op.anchor.node as Node], definitions)));
       if (!located || !anchorMatches) return { status: "stale", reason: "anchor" };
@@ -364,7 +445,7 @@ export function applyOps(fileId: number, input: ApplyOp[], base?: string): Apply
   let failed = 0;
   const results: { op: number; start: number; end: number; delta: number; count: number; located: Located; newEnd: number }[] = [];
   for (const plan of planned) {
-    if (unsafeLinks(plan.after)) {
+    if (unsafeLinks(plan.after) || onlyShown(plan.after)) {
       failed++;
       continue;
     }
