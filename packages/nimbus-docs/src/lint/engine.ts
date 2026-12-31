@@ -11,6 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { writeFileAtomic } from "../cli/fs-atomic.js";
 import type { SourceCollection } from "../_internal/source-links.js";
 import {
   resolveRuleForCollection,
@@ -287,7 +288,7 @@ export function lintPaths(
 }
 
 export interface FixRunResult {
-  /** Diagnostics that remain after fixing (i.e. those with no auto-fix). */
+  /** Diagnostics that remain on disk, including fixes we could not write. */
   diagnostics: Diagnostic[];
   /** Count of diagnostics whose fix was applied. */
   fixed: number;
@@ -340,6 +341,7 @@ export function fixPaths(
       remaining.push(...lintPaths([abs], projectRoot, opts));
       continue;
     }
+    let fileFixed = 0;
     try {
       const original = fs.readFileSync(abs, "utf8");
       let current = original;
@@ -355,7 +357,7 @@ export function fixPaths(
         });
         const diagnostics = lintFile(parsed, opts);
         const result = applyFixes(current, diagnostics);
-        fixed += result.fixed;
+        fileFixed += result.fixed;
         lastDiagnostics = diagnostics;
         lastApplied = result.applied;
         if (result.output === current) break;
@@ -363,7 +365,8 @@ export function fixPaths(
       }
 
       if (current !== original) {
-        writeFileAtomicSync(abs, current);
+        writeFileAtomic(abs, current, { expectedContent: original });
+        fixed += fileFixed;
         filesChanged++;
       }
       for (const d of lastDiagnostics) {
@@ -372,37 +375,14 @@ export function fixPaths(
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       process.stderr.write(`nimbus-docs: skipped ${rel}: ${detail}\n`);
+      // The edits were only in memory. Report the file as it is now.
+      if (fileFixed > 0 && fs.existsSync(abs)) {
+        remaining.push(...lintPaths([abs], projectRoot, opts));
+      }
     }
   }
 
   return { diagnostics: remaining, fixed, filesChanged };
-}
-
-/**
- * Write atomically: serialize to a sibling tmp file, fsync, rename over the
- * target. A crash mid-write leaves the original intact instead of a
- * truncated .mdx. The tmp file lives next to the target so the rename is
- * a same-filesystem atomic op.
- */
-function writeFileAtomicSync(abs: string, content: string): void {
-  const tmp = `${abs}.nimbus-tmp-${process.pid}`;
-  const fd = fs.openSync(tmp, "w");
-  try {
-    fs.writeFileSync(fd, content, "utf8");
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
-    fs.renameSync(tmp, abs);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // best-effort cleanup
-    }
-    throw err;
-  }
 }
 
 export function summarize(diagnostics: Diagnostic[], files: number): LintSummary {
