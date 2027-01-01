@@ -1,5 +1,21 @@
 # @cloudflare/nimbus-docs
 
+## 0.21.2
+
+### Patch Changes
+
+- [#487](https://github.com/cloudflare/nimbus/pull/487) [`f22125d`](https://github.com/cloudflare/nimbus/commit/f22125d9ec2b09fdf7ca8a93241ceb06cfdd37cf) Thanks [@sansynx](https://github.com/sansynx)! - Keep edits saved while `lint --fix` or `check --fix` is linting a file and preserve its permissions when writing fixes. If a write fails, report the remaining findings without counting those fixes as applied.
+
+- [#481](https://github.com/cloudflare/nimbus/pull/481) [`dc82bc3`](https://github.com/cloudflare/nimbus/commit/dc82bc39948a95489373b101aef2a497e0c2cca2) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - Docs pages and API pages with a table of contents no longer jump sideways while they load on wide screens.
+
+- [#482](https://github.com/cloudflare/nimbus/pull/482) [`edb3a2c`](https://github.com/cloudflare/nimbus/commit/edb3a2c7de749146df870b50be3f500bec26a71e) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - Saved API code highlights keep the code builds use most. A build that reuses a highlight marks it recent, so the 64 MiB limit drops unused code first.
+  - Saved API code highlights hold only the length and colour of each piece of code, not HTML, so a shared highlights file can't put other markup or styles on a page. The file is about five times smaller.
+  - A saved highlights file that is damaged, over 64 MiB, or from a different Nimbus version or dependencies now says why it's ignored.
+
+- [#491](https://github.com/cloudflare/nimbus/pull/491) [`b053896`](https://github.com/cloudflare/nimbus/commit/b05389621b1514d4e960442687487230426ec652) Thanks [@sansynx](https://github.com/sansynx)! - - Version links, canonical URLs and redirects now respect YAML comments on `previousSlug` and `draft`, so renamed pages stay connected and links to unpublished drafts are omitted.
+
+- [#500](https://github.com/cloudflare/nimbus/pull/500) [`bb799e5`](https://github.com/cloudflare/nimbus/commit/bb799e5f569faf7457e173d0f41903c0fb6252e2) Thanks [@MohamedH1998](https://github.com/MohamedH1998)! - - `astro dev` on Linux no longer sometimes misses the restart after a collection's route file moves, or an agent route file is added or removed.
+
 ## 0.21.1
 
 ### Patch Changes
