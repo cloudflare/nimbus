@@ -5533,7 +5533,6 @@ export async function runPagefind(
   }> = [];
   const ownedDirectories: Array<{ path: string; dev: bigint; ino: bigint }> =
     [];
-  const bin = process.platform === "win32" ? "pagefind.cmd" : "pagefind";
   let primaryError: unknown;
 
   try {
@@ -5604,7 +5603,7 @@ export async function runPagefind(
     }
 
     const { error, stdout, stderr } = await execute(
-      bin,
+      "pagefind",
       ["--site", siteDir, ...(outputPath ? ["--output-path", outputPath] : [])],
       root,
     );
