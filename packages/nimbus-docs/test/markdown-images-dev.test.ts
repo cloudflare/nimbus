@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
+import { copyMarkdownImages } from "../src/_internal/markdown-images-copy.js";
 import { markdownImageSource, markdownImageType } from "../src/_internal/markdown-images-dev.js";
-import { markdownImageHash, markdownImageRegistry } from "../src/_internal/markdown-images.js";
+import { markdownImageHash, markdownImageRegistry, rewriteRelativeImages } from "../src/_internal/markdown-images.js";
 
 test("dev finds a Markdown image's source by its URL, from the registry or by name", () => {
   const root = mkdtempSync(path.join(tmpdir(), "nimbus-md-img-"));
@@ -38,4 +40,30 @@ test("dev finds a Markdown image's source by its URL, from the registry or by na
     markdownImageSource(root, `/_nimbus/md/${markdownImageHash("src/assets/Photo.PNG")}/Photo.PNG`),
     path.join(root, "src/assets/Photo.PNG"),
   );
+});
+
+test("published image URLs encode spaces and parentheses while file paths stay decoded", () => {
+  const root = mkdtempSync(path.join(tmpdir(), "nimbus-md-img-"));
+  try {
+    const plot = "chart (1).png";
+    const step = "step).png";
+    const input = '![Plot](./chart%20(1).png "One") and ![Step][s]\n\n[s]: ./step%29.png';
+    const plotUrl = `/docs/_nimbus/md/${markdownImageHash(plot)}/chart%20%281%29.png`;
+    const stepUrl = `/docs/_nimbus/md/${markdownImageHash(step)}/step%29.png`;
+    const out = rewriteRelativeImages(input, fromMarkdown(input), "guide.md", "/docs");
+    assert.equal(out, `![Plot](${plotUrl} "One") and ![Step][s]\n\n[s]: ${stepUrl}`);
+
+    const dist = path.join(root, "dist");
+    const images = [[plotUrl, plot], [stepUrl, step]] as const;
+    for (const [, name] of images) writeFileSync(path.join(root, name), name);
+    assert.equal(copyMarkdownImages(dist, root), 2);
+    for (const [url, name] of images) {
+      const pathname = decodeURIComponent(url);
+      assert.equal(readFileSync(path.join(dist, pathname.slice("/docs/".length)), "utf8"), name);
+      assert.equal(markdownImageSource(root, pathname), path.join(root, name));
+    }
+  } finally {
+    markdownImageRegistry().clear();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

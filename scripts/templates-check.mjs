@@ -359,6 +359,8 @@ const site = join(work, "ci-site");
 // gate: unit-level compilation does not exercise content sync or starter renderers.
 const integrityDir = join(site, "src", "content", "docs", "integrity");
 mkdirSync(integrityDir, { recursive: true });
+const chartSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>';
+writeFileSync(join(integrityDir, "chart (1).svg"), chartSvg);
 for (const name of ["plain.md", "composed.mdx"]) {
   writeFileSync(join(integrityDir, name), readFileSync(join(ROOT, "scripts", "fixtures", "content-integrity", name)));
 }
@@ -559,6 +561,10 @@ if (LANE === "static") {
   assert.ok(generated.some(source => source.includes("<!-- Generated Markdown can contain HTML comments and literal {braces}. -->")));
   assert.ok(generated.some(source => source.includes('<a href="/untouched">{notAnExpression}</a>')));
   assert.ok(generated.every(source => source.includes("[literal citation](api.ref:api:untouched)")), "generated sources keep fenced citation examples literal");
+  const plainMarkdown = readFileSync(join(assets, "integrity", "plain", "index.md"), "utf8");
+  const chart = plainMarkdown.match(/!\[Chart\]\(https?:\/\/[^/]+\/(_nimbus\/md\/[a-z0-9]+\/chart%20%281%29\.svg)\)/);
+  assert.ok(chart, "generated Markdown points to the encoded image URL");
+  assert.equal(readFileSync(join(assets, decodeURIComponent(chart[1])), "utf8"), chartSvg);
   const composedMarkdown = readFileSync(join(assets, "integrity", "composed", "index.md"), "utf8");
   assert.ok(composedMarkdown.includes("> ```yaml\n> paths:\n>   /events:\n>     get:\n>       summary: Indented\n> ```"), "generated Markdown keeps code indentation and quotes every line inside <Aside>");
   assert.match(composedMarkdown, /^npx @cloudflare\/nimbus-docs list$/m, "generated Markdown keeps the <PackageManagers> package");
