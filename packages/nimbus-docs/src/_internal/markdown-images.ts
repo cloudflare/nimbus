@@ -78,6 +78,11 @@ function sourceOf(url: string, filePath: string): string | undefined {
   return parts.length > 0 ? `${filePath.startsWith("/") ? "/" : ""}${parts.join("/")}` : undefined;
 }
 
+/** Percent-encode a filename segment for a Markdown URL destination. */
+function encodeImageFileName(fileName: string): string {
+  return encodeURIComponent(fileName).replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
 function walk(node: Positioned, visit: (node: Positioned) => void): void {
   visit(node);
   for (const child of node.children ?? []) walk(child, visit);
@@ -108,9 +113,15 @@ export function rewriteRelativeImages(markdown: string, tree: Positioned, filePa
     const after = text.indexOf(isImage ? "](" : "]:");
     const at = after < 0 ? -1 : text.indexOf(node.url, after);
     if (at < 0) return;
-    const output = `${outputPrefix()}/${markdownImageHash(source)}/${source.slice(source.lastIndexOf("/") + 1)}`;
+    const folder = `${outputPrefix()}/${markdownImageHash(source)}`;
+    const fileName = source.slice(source.lastIndexOf("/") + 1);
+    const output = `${folder}/${fileName}`;
     markdownImageRegistry().set(output, source);
-    edits.push({ at: start + at, length: node.url.length, url: `${base.replace(/\/?$/, "/")}${output}` });
+    edits.push({
+      at: start + at,
+      length: node.url.length,
+      url: `${base.replace(/\/?$/, "/")}${folder}/${encodeImageFileName(fileName)}`,
+    });
   });
   let out = markdown;
   for (const edit of edits.sort((a, b) => b.at - a.at)) {
