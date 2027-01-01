@@ -1,7 +1,8 @@
 import { markdownToMdast, mdxToMdast } from "satteri";
 import { parseAdmonitions } from "../admonition-transform.js";
 import { stringIndexer } from "./offset-map.js";
-import { blankFrontmatter, latestCompile, type ReviewFile } from "./state.js";
+import { blankFrontmatter } from "../frontmatter.js";
+import { latestCompile, type ReviewFile } from "./state.js";
 
 interface Position {
   start: { offset?: number; line: number };

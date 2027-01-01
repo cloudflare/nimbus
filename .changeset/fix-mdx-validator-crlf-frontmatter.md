@@ -2,4 +2,4 @@
 "@cloudflare/nimbus-docs": patch
 ---
 
-Strip CRLF (`\r\n`) frontmatter and frontmatter-only files properly in the MDX component validator, and harden unit test coverage for imports, fenced code blocks, Unicode positions, and failure formatting.
+Reuse Astro's frontmatter matcher (`blankFrontmatter`) in the MDX component validator so unquoted tags in CRLF (`\r\n`) frontmatter are not reported as unknown components.

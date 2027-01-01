@@ -34,6 +34,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { walkFiles } from "./fs-walk.js";
+import { blankFrontmatter } from "./frontmatter.js";
 import { suggest } from "./levenshtein.js";
 
 export interface ValidateMdxContentOptions {
@@ -164,7 +165,7 @@ function scanFile(
   source: string,
   globalsSet: ReadonlySet<string>,
 ): RawFailure[] {
-  const { body, bodyOffset } = stripFrontmatter(source);
+  const body = blankFrontmatter(source);
   const imports = parseImports(body);
   const stripped = stripCodeBlocks(body);
   const tags = findPascalCaseTags(stripped);
@@ -172,7 +173,7 @@ function scanFile(
   const failures: RawFailure[] = [];
   for (const tag of tags) {
     if (globalsSet.has(tag.name) || imports.has(tag.name)) continue;
-    const position = absolutePosition(source, bodyOffset + tag.offset);
+    const position = absolutePosition(source, tag.offset);
     failures.push({
       tag: tag.name,
       line: position.line,
@@ -181,12 +182,6 @@ function scanFile(
     });
   }
   return failures;
-}
-
-function stripFrontmatter(source: string): { body: string; bodyOffset: number } {
-  const match = source.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/);
-  if (!match) return { body: source, bodyOffset: 0 };
-  return { body: source.slice(match[0].length), bodyOffset: match[0].length };
 }
 
 /**

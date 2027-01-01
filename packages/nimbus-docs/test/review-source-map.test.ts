@@ -7,12 +7,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { fromHtml } from "hast-util-from-html";
 import { markdownToHtml, mdxToJs, type Features, type MdastPluginInput } from "satteri";
 import { createDefaultMarkdownProcessor } from "../src/_internal/default-markdown-processor.ts";
+import { blankFrontmatter } from "../src/_internal/frontmatter.ts";
 import { REVIEW_DECORATION } from "../src/_internal/review/hooks.ts";
 import { createOffsetMap } from "../src/_internal/review/offset-map.ts";
 import { installReviewHooks } from "../src/_internal/review/server.ts";
 import { stampPlugin } from "../src/_internal/review/stamp.ts";
 import {
-  blankFrontmatter,
   configureReview,
   notePreparation,
   reviewFileById,
