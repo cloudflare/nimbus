@@ -55,7 +55,7 @@ pnpm templates:check                             # generate + scaffold + build o
 pnpm local                                       # spin up the local sandbox (generates + scaffolds offline)
 ```
 
-Root `build`, `test` and `typecheck` run through `vp run`, which builds `nimbus-docs` first. The two published packages build with `vp pack` from their `vite.config.ts`; the result is cached, so an unchanged package isn't built again. `apps/www`'s `build` no longer builds `nimbus-docs`, so a bare `pnpm --filter @nimbus/www build` on a clean checkout (or after a `nimbus-docs` version bump) fails. Build www with `pnpm exec vp run -t @nimbus/www#build` (www plus its workspace dependencies) or root `pnpm build`. Production deploys only from the Release workflow (see CONTRIBUTING.md, "Releases"); don't deploy it locally.
+Root `build`, `test` and `typecheck` run through `vp run`. `build` and `typecheck` build `nimbus-docs` first; `test` does not, so build it before running the tests on a clean checkout. The two published packages build with `vp pack` from their `vite.config.ts`; the result is cached, so an unchanged package isn't built again. `apps/www`'s `build` no longer builds `nimbus-docs`, so a bare `pnpm --filter @nimbus/www build` on a clean checkout (or after a `nimbus-docs` version bump) fails. Build www with `pnpm exec vp run -t @nimbus/www#build` (www plus its workspace dependencies) or root `pnpm build`. Production deploys only from the Release workflow (see CONTRIBUTING.md, "Releases"); don't deploy it locally.
 
 ## The boundary test (read before adding any file)
 
