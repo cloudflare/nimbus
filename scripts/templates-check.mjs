@@ -49,12 +49,6 @@ if (!LANES.includes(LANE)) {
 // The lanes that serve the site turn on the remote MCP server too.
 const MCP = LANE === "node" || LANE === "cloudflare";
 
-// Override the workspace pnpm with a Corepack spec for scaffold checks.
-const SCAFFOLD_PNPM = process.env.SCAFFOLD_PNPM;
-const [SCAFFOLD_PM_BIN, SCAFFOLD_PM_PREFIX] = SCAFFOLD_PNPM
-  ? ["corepack", [SCAFFOLD_PNPM]]
-  : ["pnpm", []];
-
 const cleanup = [];
 process.on("exit", () => {
   for (const dir of cleanup) rmSync(dir, { recursive: true, force: true });
@@ -106,9 +100,8 @@ async function verifyRuntime(site, lane, port, expectedHomepageMarkdown, base = 
           env: { HOST: "127.0.0.1", PORT: String(port) },
         }
       : {
-          bin: SCAFFOLD_PM_BIN,
+          bin: "pnpm",
           args: [
-            ...SCAFFOLD_PM_PREFIX,
             "exec",
             "astro",
             "preview",
@@ -320,9 +313,7 @@ async function verifyRuntime(site, lane, port, expectedHomepageMarkdown, base = 
 }
 
 // 1. Build framework + scaffolder, then generate every variant.
-console.log(
-  `[templates-check] ${LANE} scaffold install/build via ${SCAFFOLD_PNPM ? `corepack ${SCAFFOLD_PNPM}` : "ambient pnpm"}`,
-);
+console.log(`[templates-check] ${LANE} scaffold install/build`);
 console.log("[templates-check] building nimbus-docs + create-nimbus-docs…");
 run("pnpm", ["--filter", "./packages/nimbus-docs", "--filter", "./packages/create-nimbus-docs", "build"]);
 generateTemplates(GENERATED);
@@ -514,8 +505,8 @@ writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
 // would be: CI's cached store holds the workspace's packages, and esbuild's
 // postinstall then found another version's binary for the one it installed.
 run(
-  SCAFFOLD_PM_BIN,
-  [...SCAFFOLD_PM_PREFIX, "install", "--no-frozen-lockfile", "--store-dir", join(work, "pnpm-store")],
+  "pnpm",
+  ["install", "--no-frozen-lockfile", "--store-dir", join(work, "pnpm-store")],
   { cwd: site },
 );
 assert.equal(
@@ -523,11 +514,11 @@ assert.equal(
   readFileSync(join(ROOT, "apps/www/src/content/docs/ai/docs-for-agents.mdx"), "utf8"),
 );
 assert.match(readFileSync(join(site, "AGENT.md"), "utf8"), /dist\/docs-for-agents\.md/);
-run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "typecheck"], { cwd: site });
+run("pnpm", ["typecheck"], { cwd: site });
 const assets = join(site, ".cloudflare/output/v1/workers/default/assets");
-run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+run("pnpm", ["build"], { cwd: site });
 if (LANE === "static" || LANE === "cloudflare") {
-  run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "exec", "cf", "deploy", "--prebuilt", "--dry-run"], { cwd: site });
+  run("pnpm", ["exec", "cf", "deploy", "--prebuilt", "--dry-run"], { cwd: site });
   const worker = JSON.parse(readFileSync(join(assets, "../worker.config.json"), "utf8"));
   assert.deepEqual(Object.keys(worker.env), ["ASSETS"]);
   assert.equal(Boolean(worker.manifest), LANE === "cloudflare");
@@ -571,7 +562,7 @@ if (LANE === "static") {
   });
   const before = [snapshot(plain), snapshot(composed)];
   const generatedBefore = generated;
-  run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+  run("pnpm", ["build"], { cwd: site });
   assert.deepEqual([snapshot(readPage("plain")), snapshot(readPage("composed"))], before);
   assert.deepEqual(readGenerated(), generatedBefore);
   ok("mixed Markdown/MDX content, partials, literal examples and warm builds preserve their output");
@@ -616,7 +607,7 @@ if (LANE === "cloudflare") {
     join(site, "src", "pages", "index.md.ts"),
     `export const prerender = false;\nexport function GET() { return new Response(${JSON.stringify(ownerMarkdown)}, { headers: { "Content-Type": "text/markdown" } }); }\n`,
   );
-  run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+  run("pnpm", ["build"], { cwd: site });
   await verifyRuntime(site, LANE, undefined, ownerMarkdown);
   ok("Cloudflare negotiation preserves an on-demand homepage Markdown owner");
   const configPath = join(site, "astro.config.ts");
@@ -624,14 +615,14 @@ if (LANE === "cloudflare") {
   const based = config.replace('output: "server",', 'output: "server",\n  base: "/docs",');
   assert.notEqual(based, config, "missing base-path fixture seam");
   writeFileSync(configPath, based);
-  run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+  run("pnpm", ["build"], { cwd: site });
   await verifyRuntime(site, LANE, undefined, ownerMarkdown, "/docs");
   ok("Cloudflare negotiation preserves an on-demand homepage Markdown owner under /docs");
   writeFileSync(configPath, config);
   rmSync(join(site, "src", "pages", "[...slug].astro"));
   const missingCanonical = spawnCommandSync(
-    SCAFFOLD_PM_BIN,
-    [...SCAFFOLD_PM_PREFIX, "build"],
+    "pnpm",
+    ["build"],
     { cwd: site, encoding: "utf8" },
   );
   const output = `${missingCanonical.stdout ?? ""}\n${missingCanonical.stderr ?? ""}`;
@@ -650,8 +641,8 @@ if (LANE === "node") {
     "---\nexport const prerender = true;\n---\n<h1>collision</h1>\n",
   );
   const collision = spawnCommandSync(
-    SCAFFOLD_PM_BIN,
-    [...SCAFFOLD_PM_PREFIX, "build"],
+    "pnpm",
+    ["build"],
     { cwd: site, encoding: "utf8" },
   );
   const output = `${collision.stdout ?? ""}\n${collision.stderr ?? ""}`;
@@ -675,7 +666,7 @@ if (LANE === "static") {
   const config = readFileSync(configPath, "utf8");
   const buildWith = (options) => {
     writeFileSync(configPath, config.replace('output: "static",', `output: "static",\n  ${options}`));
-    run(SCAFFOLD_PM_BIN, [...SCAFFOLD_PM_PREFIX, "build"], { cwd: site });
+    run("pnpm", ["build"], { cwd: site });
   };
   const read = (file) => new JSDOM(readFileSync(join(assets, "docs", file), "utf8")).window.document;
   const hrefs = (document, selector) => [...document.querySelectorAll(selector)].map((node) => node.getAttribute("href"));

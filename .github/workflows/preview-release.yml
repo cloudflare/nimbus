@@ -129,14 +129,12 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
       # Stamp the packages with the version the release PR would give them, as
       # a pre-release such as 0.16.0-pr.<number>.sha<sha>, so installs select the next
@@ -161,7 +159,7 @@ jobs:
       - name: Build preview packages
         run: |
           sha=$(git rev-parse HEAD)
-          NIMBUS_PREVIEW_REF="${sha:0:7}" pnpm --filter ./packages/nimbus-docs --filter ./packages/create-nimbus-docs build
+          NIMBUS_PREVIEW_REF="${sha:0:7}" vp run @cloudflare/create-nimbus-docs#build
         env:
           NIMBUS_PREVIEW: "1"
           PR_NUMBER: ${{ github.event.pull_request.number }}

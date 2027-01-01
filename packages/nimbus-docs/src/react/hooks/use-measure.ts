@@ -67,7 +67,7 @@ export function useMeasure<T extends HTMLElement | SVGElement, R = DOMRectReadOn
     // observed container's box — the ResizeObserver never fires. Re-sample
     // once font metrics settle.
     let cancelled = false;
-    el.ownerDocument.fonts?.ready.then(() => {
+    void el.ownerDocument.fonts?.ready.then(() => {
       if (!cancelled) sampleRef.current();
     });
 
@@ -122,7 +122,7 @@ export function useMeasure<T extends HTMLElement | SVGElement, R = DOMRectReadOn
   // Re-sample when caller-supplied deps change.
   useLayoutEffect(() => {
     sampleRef.current();
-  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  }, deps); // oxlint-disable-line react/exhaustive-deps
 
   return { rect, selected };
 }

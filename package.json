@@ -5,11 +5,13 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "pnpm -r build",
-    "test": "pnpm -r test",
-    "typecheck": "pnpm --filter ./packages/nimbus-docs build && pnpm -r typecheck",
-    "lint": "eslint",
-    "lint:fix": "eslint --fix",
+    "build": "vp run -r build",
+    "test": "vp run -r test",
+    "typecheck": "vp run @cloudflare/nimbus-docs#build && vp check --no-lint && vp run -r typecheck",
+    "check": "vp run @cloudflare/nimbus-docs#build && vp check",
+    "check:fix": "vp run @cloudflare/nimbus-docs#build && vp check --fix",
+    "lint": "vp lint",
+    "lint:fix": "vp lint --fix",
     "dev": "pnpm --filter nimbus-starter-source dev",
     "build:templates": "node packages/create-nimbus-docs/scripts/copy-template.mjs",
     "api-reference:check": "node scripts/api-reference-check.mjs",
@@ -35,14 +37,12 @@
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^2.31.0",
-    "@eslint/js": "^10.0.1",
+    "@cloudflare/oxlint-config": "0.4.0",
     "@playwright/test": "1.65.0",
     "cross-spawn": "7.1.2",
-    "eslint": "^10.14.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
     "pkg-pr-new": "^0.0.93",
     "semver": "7.8.6",
-    "typescript-eslint": "^8.72.2",
+    "vite-plus": "1.12.0",
     "yaml": "2.9.1"
   }
 }

@@ -139,7 +139,7 @@ export function registerDocumentationWebMcp(
               .then(({ createDocumentationSearch }) =>
                 createDocumentationSearch(load, options, resetIndex),
               )
-              .catch((error) => {
+              .catch((error: unknown) => {
                 search = undefined;
                 throw error;
               });

@@ -7,7 +7,6 @@
  * version's route, never in a coordinate or a document.
  */
 
-import { apiVersionQuery, targetUrlFields } from "./resolve-versions.js";
 import { projectMountContext } from "../project-mount-context.js";
 import {
   buildApiModel,
@@ -16,7 +15,7 @@ import {
   getApiPageProps,
   getApiPageSlugs,
 } from "../../api/index.js";
-import type { ApiSpec } from "../../types.js";
+import type { ApiSpec, CoordinatesManifest } from "../../types.js";
 import type { Coordinate, DocsModel } from "./model.js";
 import { unwrapModel } from "./model-handle.js";
 import { readFileSync } from "node:fs";
@@ -31,12 +30,13 @@ import { citationKey } from "./citations.js";
 import type { CoordinateSource, CoordinateSources } from "./coordinate-components.js";
 import { resolveSpecSource } from "./resolve-spec.js";
 import {
+  apiVersionQuery,
   resolveAllApiCollections,
+  targetUrlFields,
   type ResolvedApiVersion,
 } from "./resolve-versions.js";
 
 export type { CoordinatesManifest } from "../../types.js";
-import type { CoordinatesManifest } from "../../types.js";
 
 /** One published version's document: its hash now, its bytes when asked. */
 export interface PublishedCoordinateDocument {

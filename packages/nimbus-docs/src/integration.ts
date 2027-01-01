@@ -143,16 +143,13 @@ import { navBuildId, outdatedApiSidebarError } from "./_internal/api-sidebar-com
 import { agentSurfacesFromRoutes, publishesAgentUrl, type AgentSurfaces } from "./_internal/agent-surfaces.js";
 import { virtualConfigPlugin } from "./_internal/virtual-config.js";
 import { createAgentCapabilities } from "./_internal/agent-capabilities.js";
-import { getPreparedMarkdownEntry } from "./_internal/prepared-markdown-registry.js";
 import {
   agentDiscoveryHeaderRules,
   appendAgentDiscoveryHeaders,
 } from "./_internal/agent-discovery.js";
 import { virtualAgentCapabilitiesPlugin } from "./_internal/virtual-agent-capabilities.js";
 import { API_CATALOG_PATH } from "./_internal/agent-api-catalog.js";
-import { publishesPages, publishOpenApiSpec } from "./_internal/api/publish-spec.js";
-import type { PublishSpecResult } from "./_internal/api/publish-spec.js";
-import type { AgentApiPublication } from "./types.js";
+import { publishesPages, publishOpenApiSpec, type PublishSpecResult } from "./_internal/api/publish-spec.js";
 import {
   AGENT_SKILLS_INDEX_PATH,
   publishAgentSkills,
@@ -296,6 +293,7 @@ import {
 } from "./_internal/mcp/identity.js";
 import {
   beginPreparedMarkdownSession,
+  getPreparedMarkdownEntry,
   getPreparedMarkdownSnapshot,
   isPreparedMarkdownSourceFile,
   preparedMarkdownRootKey,
@@ -303,6 +301,7 @@ import {
 import { currentPageLoadScope } from "./_internal/page-load-scope.js";
 import { invalidateDevModules, invalidatePreparedModules, isDevContentFile } from "./_internal/dev-invalidation.js";
 import type {
+  AgentApiPublication,
   ApiSpecTransform,
   GeneratedMarkdownComponentTransform,
   GeneratedMarkdownPartialResolver,

@@ -43,9 +43,10 @@ monorepo/
 ## Build / dev / test
 
 ```sh
-pnpm -r build                                    # build all packages and apps
+pnpm build                                       # build all packages and apps (Vite+ task runner)
 pnpm --filter nimbus-docs build                  # framework only
-pnpm --filter nimbus-docs typecheck              # tsc --noEmit
+pnpm check                                       # lint and typecheck both published packages
+pnpm typecheck                                   # typecheck the packages and the sites
 pnpm --filter nimbus-starter-source build        # build the canonical source (kitchen-sink)
 pnpm --filter nimbus-starter-source dev          # run kitchen-sink dev server (every component visible)
 pnpm dev                                         # alias for the above
@@ -54,7 +55,7 @@ pnpm templates:check                             # generate + scaffold + build o
 pnpm local                                       # spin up the local sandbox (generates + scaffolds offline)
 ```
 
-Root `build` runs at default concurrency; `pnpm -r` topo order builds `nimbus-docs` first. `apps/www`'s `build` no longer builds `nimbus-docs`, so a bare `pnpm --filter @nimbus/www build` on a clean checkout (or after a `nimbus-docs` version bump) fails. Build www with `pnpm --filter "@nimbus/www..." build` (www plus its workspace dependencies) or root `pnpm build`. Production deploys only from the Release workflow (see CONTRIBUTING.md, "Releases"); don't deploy it locally.
+Root `build`, `test` and `typecheck` run through `vp run`. `build` and `typecheck` build `nimbus-docs` first; `test` does not, so build it before running the tests on a clean checkout. The two published packages build with `vp pack` from their `vite.config.ts`; the result is cached, so an unchanged package isn't built again. `apps/www`'s `build` no longer builds `nimbus-docs`, so a bare `pnpm --filter @nimbus/www build` on a clean checkout (or after a `nimbus-docs` version bump) fails. Build www with `pnpm exec vp run -t @nimbus/www#build` (www plus its workspace dependencies) or root `pnpm build`. Production deploys only from the Release workflow (see CONTRIBUTING.md, "Releases"); don't deploy it locally.
 
 ## The boundary test (read before adding any file)
 

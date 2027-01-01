@@ -17,7 +17,7 @@
     "fixture-api:dev": "wrangler dev --config fixture-api/wrangler.jsonc --port 8787",
     "fixture-api:deploy": "wrangler deploy --config fixture-api/wrangler.jsonc",
     "screenshots": "node scripts/screenshots.mjs",
-    "predeploy": "pnpm --filter @cloudflare/nimbus-docs build && astro check"
+    "predeploy": "vp run @cloudflare/nimbus-docs#build && astro check"
   },
   "dependencies": {
     "@astrojs/cloudflare": "15.0.0",

@@ -1,8 +1,8 @@
-import {
-  type OpenApiParameter,
-  type OpenApiMediaType,
-  type OpenApiSecurityRequirement,
-  type OpenApiSecurityScheme,
+import type {
+  OpenApiParameter,
+  OpenApiMediaType,
+  OpenApiSecurityRequirement,
+  OpenApiSecurityScheme,
 } from "./openapi-types.js";
 import { isPlainObject } from "./schema-algebra.js";
 import type { MediaExample } from "./samples.js";

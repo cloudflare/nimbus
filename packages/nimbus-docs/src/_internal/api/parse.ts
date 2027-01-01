@@ -114,7 +114,7 @@ interface ScalarParserModule {
 
 /**
  * Lazy-load the optional parser through a computed specifier. The indirection
- * keeps the module out of the framework's static graph, so `tsdown` never bundles
+ * keeps the module out of the framework's static graph, so `vp pack` never bundles
  * it and a prose-only consumer never installs it. The legible error names the
  * exact install command.
  */

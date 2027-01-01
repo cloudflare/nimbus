@@ -38,12 +38,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          cache: true
+          run-install: false
+      - run: vp install --frozen-lockfile
       - name: Install Chromium
         # Ubuntu's mirrors can be unreachable from the runners. The image already
         # has Chromium's libraries (today only fonts come from apt), and no check
@@ -53,6 +53,6 @@ jobs:
             echo "::warning::Installing Chromium with its system packages failed; retrying without them."
             pnpm exec playwright install chromium
           }
-      - run: pnpm --filter @cloudflare/nimbus-docs build
-      - run: pnpm webmcp:check
-      - run: pnpm review:check
+      - run: vp run @cloudflare/nimbus-docs#build
+      - run: vp run webmcp:check
+      - run: vp run review:check

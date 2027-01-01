@@ -35,7 +35,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
 const CHANGESET_DIR = resolve(ROOT, ".changeset");
 const STARTER_PREFIX = "packages/nimbus-starter-source/";
-// nimbus-docs source the scaffolder bundles at build time (tsdown noExternal):
+// nimbus-docs source the scaffolder bundles at build time (`deps.alwaysBundle`):
 // a change here reaches `npm create` only through a CLI release.
 const BUNDLED_INTO_CLI = [
   "packages/nimbus-docs/src/adapters.ts",

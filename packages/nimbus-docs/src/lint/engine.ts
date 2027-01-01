@@ -20,14 +20,13 @@ import {
   type CollectionsConfig,
   type RulesConfig,
 } from "./config.js";
-import type { Diagnostic, Severity } from "./diagnostic.js";
+import type { AuthoringRuleCode, Diagnostic, Severity } from "./diagnostic.js";
 import { collectDisables, isDisabled } from "./disables.js";
 import { applyFixes } from "./fix.js";
 import { parseSource, type ParsedFile } from "./parse.js";
 import { readRouteTruth, ROUTE_TRUTH_FILE } from "./route-truth.js";
 import type { RuleReport } from "./rule.js";
 import { RULES } from "./rules/index.js";
-import type { AuthoringRuleCode } from "./diagnostic.js";
 
 export interface LintOptions {
   /** Per-rule severity. Authoring rules are off by default; omitted/empty means no authoring rules run. */

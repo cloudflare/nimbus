@@ -125,12 +125,11 @@
 		"node": ">=22.23.4"
 	},
 	"scripts": {
-		"build": "tsdown",
-		"dev": "tsdown --watch",
-		"typecheck": "tsc --noEmit",
+		"build": "vp run pack",
+		"dev": "cd ../.. && vp pack --workspace packages/nimbus-docs --watch",
 		"test": "node --import tsx --test --test-concurrency=4 \"test/**/*.test.ts\"",
 		"pull:api-fixtures": "node scripts/pull-api-fixtures.mjs",
-		"prepack": "tsdown"
+		"prepack": "cd ../.. && vp pack --workspace packages/nimbus-docs"
 	},
 	"peerDependencies": {
 		"@modelcontextprotocol/server": ">=2.3.0 <3.0.0",
@@ -231,7 +230,6 @@
 		"prosemirror-transform": "^1.12.7",
 		"prosemirror-view": "^1.44.0",
 		"satori": "^0.63.2",
-		"tsdown": "0.20.3",
 		"tsx": "^4.23.15"
 	}
 }

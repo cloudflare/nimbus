@@ -7,7 +7,7 @@
  *
  * Helpers read the user's config from `virtual:nimbus/config` (provided
  * by our Vite plugin) and content entries from `astro:content`. Both
- * are external in tsdown and resolved at the consumer's build time.
+ * are external in `vp pack` and resolved at the consumer's build time.
  */
 
 import { llmsSidebarPosition } from "./_internal/llms-order.js";

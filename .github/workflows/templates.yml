@@ -56,14 +56,16 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
+
+      # Sites created outside the repo use the repo's pnpm version.
+      - run: vp env default "$(jq -r .packageManager package.json)"
 
       - name: Generate, scaffold, and build the ${{ matrix.lane }} template
         env:
@@ -85,14 +87,16 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
+
+      # Sites created outside the repo use the repo's pnpm version.
+      - run: vp env default "$(jq -r .packageManager package.json)"
 
       - name: Scaffold, build and check sites with an API reference
         run: node scripts/site-parts-check.mjs
@@ -107,23 +111,20 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - run: pnpm install --frozen-lockfile
+      - run: vp install --frozen-lockfile
 
-      - name: Enable corepack (for pnpm@latest)
-        run: corepack enable
+      # The repo keeps its own pnpm version; the scaffolded site has none and uses this one.
+      - run: vp env default pnpm@latest
 
       - name: Scaffold + install + build a template under pnpm@latest
         env:
-          SCAFFOLD_PNPM: pnpm@latest
           TEMPLATES_CHECK_LANE: ${{ matrix.lane }}
-          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: node scripts/templates-check.mjs
 
   # Scaffold, install, build, and check both variants with each non-pnpm
@@ -138,21 +139,13 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: voidzero-dev/setup-vp@4cbb64a53e7dfdd97c7d96a8ba859a70b38ed060 # v1.23.3
         with:
           node-version: 24
-          cache: pnpm
+          cache: true
+          run-install: false
 
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: matrix.package-manager == 'bun'
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Enable corepack (for Yarn 4)
-        if: matrix.package-manager == 'yarn'
-        run: corepack enable
+      - run: vp install --frozen-lockfile
 
       - name: Scaffold, install, build, and check both variants with ${{ matrix.package-manager }}
         env:
