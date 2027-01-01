@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
+import { sampleClientUnavailable, startSampleCapture } from "./_api-sample-wire.js";
 import { placeholder, text, type SampleRequest } from "../src/_internal/api/http-sample.js";
 import { HTTP_SAMPLE_TARGETS, renderCurl, renderFetch, renderPython, sampleUrl } from "../src/_internal/api/http-sample-render.js";
 
@@ -32,6 +33,24 @@ describe("HTTP sample renderers, without an API front-end", () => {
         "  --header 'X-API-Key: <X-API-Key>'",
       ].join("\n"),
     );
+  });
+
+  test(
+    "cURL accepts a HEAD response with a nonzero Content-Length",
+    { skip: sampleClientUnavailable.curl },
+    async (t) => {
+      const capture = await startSampleCapture();
+      t.after(() => capture.close());
+      const source = renderCurl({ ...get, method: "HEAD", url: [text(capture.origin)] })!;
+      await capture.run({ lang: "curl", source }, { methods: ["HEAD"] });
+    },
+  );
+
+  test("cURL uses --head only when it sends no data", () => {
+    const head = { ...get, method: "HEAD" };
+    const body = { kind: "text" as const, mediaType: "text/plain", text: "" };
+    assert.match(renderCurl({ ...head, body })!, /^curl --head /);
+    assert.match(renderCurl({ ...head, body: { ...body, text: "value" } })!, /^curl --request HEAD /);
   });
 
   test("TypeScript (fetch)", () => {

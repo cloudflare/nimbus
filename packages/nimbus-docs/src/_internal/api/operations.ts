@@ -508,6 +508,7 @@ export function assembleOperation(ctx: ParseContext, site: OperationSite): Opera
     facts.samples = buildOperationSamples(ctx.sampleTools, {
       method: site.sampleTarget.method,
       path: site.sampleTarget.path,
+      responses: op.responses,
       openapiVersion: ctx.doc.openapi,
       server: ctx.sampleServer,
       params: allParams,

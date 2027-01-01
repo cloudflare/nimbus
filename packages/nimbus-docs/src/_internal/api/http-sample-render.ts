@@ -24,17 +24,19 @@ import {
 
 export type HttpSampleLang = "curl" | "typescript" | "python";
 
+export type SampleResponse = "json" | "status" | "text";
+
 export interface HttpSampleTarget {
   lang: HttpSampleLang;
   label: string;
   /** The sample, or `undefined` when this target can't write the request. */
-  render: (request: SampleRequest) => string | undefined;
+  render: (request: SampleRequest, response?: SampleResponse) => string | undefined;
 }
 
 /** The generated languages, in the order samples list them. */
 export const HTTP_SAMPLE_TARGETS: readonly HttpSampleTarget[] = [
   { lang: "curl", label: "cURL", render: (request) => renderCurl(request) },
-  { lang: "typescript", label: "TypeScript", render: (request) => renderFetch(request) },
+  { lang: "typescript", label: "TypeScript", render: renderFetch },
   { lang: "python", label: "Python", render: (request) => renderPython(request) },
 ];
 
@@ -235,7 +237,11 @@ function shellQuote(text: string): string {
 }
 
 export function renderCurl(request: SampleRequest): string | undefined {
-  const lines: string[] = [`curl --request ${request.method}`, `--url ${shellArg(sampleUrl(request))}`];
+  const data = request.body ? curlBody(request.body) : [];
+  if (data === undefined) return undefined;
+  // --request HEAD changes only the verb, so cURL still waits for a response body.
+  const method = request.method === "HEAD" && data.length === 0 ? "--head" : `--request ${request.method}`;
+  const lines: string[] = [`curl ${method}`, `--url ${shellArg(sampleUrl(request))}`];
   const headers = headerMap(request.headers);
   const body = request.body;
   if ([...headers.keys()].some((name) => name.toLowerCase() === "accept-encoding")) lines.push("--compressed");
@@ -250,11 +256,7 @@ export function renderCurl(request: SampleRequest): string | undefined {
     lines.push(`--header ${shellArg([{ text: `${name}: ` }, ...headers.get(name)!])}`);
   }
   if (request.cookies.length > 0) lines.push(`--cookie ${shellArg(mergedCookies(request)!)}`);
-  if (body) {
-    const data = curlBody(body);
-    if (data === undefined) return undefined;
-    lines.push(...data);
-  }
+  lines.push(...data);
   return lines.join(" \\\n  ");
 }
 
@@ -402,7 +404,7 @@ function jsPart(part: SampleMultipartPart, indent: string): string {
   return `${name}, new Blob([${value}], { type: ${jsString(part.contentType)} })`;
 }
 
-export function renderFetch(request: SampleRequest): string | undefined {
+export function renderFetch(request: SampleRequest, response: SampleResponse = "json"): string | undefined {
   const lines: string[] = [];
   const headers = headerMap(request.headers);
   const body = request.body;
@@ -438,7 +440,13 @@ export function renderFetch(request: SampleRequest): string | undefined {
   if (bodyNode) entries.push(["body", bodyNode]);
   lines.push(`const url = '${inLiteral(sampleUrl(request), "node", (t) => escapeForTarget("node", t))}';`);
   lines.push(`const options = ${renderJsNode({ kind: "object", entries }, "", "const options = ".length, 1)};`, "");
-  lines.push("fetch(url, options)", "  .then(res => res.json())", "  .then(json => console.log(json))", "  .catch(err => console.error(err));");
+  lines.push("fetch(url, options)");
+  if (response === "status") {
+    lines.push("  .then(res => console.log(res.status))");
+  } else {
+    lines.push(`  .then(res => res.${response}())`, `  .then(${response} => console.log(${response}))`);
+  }
+  lines.push("  .catch(err => console.error(err));");
   return lines.join("\n");
 }
 

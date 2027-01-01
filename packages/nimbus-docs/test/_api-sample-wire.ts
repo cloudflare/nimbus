@@ -29,8 +29,13 @@ export async function startSampleCapture() {
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
       requests.push({ method: request.method, url: request.url, headers: request.headers, body: Buffer.concat(chunks) });
-      response.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-      response.end('{"ok":true}');
+      const body = '{"ok":true}';
+      response.writeHead(200, {
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(body),
+        Connection: "close",
+      });
+      response.end(body);
     });
   });
   await new Promise<void>((resolve, reject) => {
