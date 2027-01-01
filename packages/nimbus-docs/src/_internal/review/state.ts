@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
+import { blankFrontmatter, frontmatterSpan } from "../frontmatter.js";
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Features } from "satteri";
@@ -127,24 +128,6 @@ export function reviewFileById(id: number): ReviewFile | undefined {
   if (recorded === undefined || !allowed(recorded)) return undefined;
   const text = readVerified(recorded);
   return text === undefined ? undefined : { id, path: recorded, text, rev: rememberText(text) };
-}
-
-// From astro packages/internal-helpers/src/frontmatter.ts (MIT).
-const FRONTMATTER = /(?:^﻿?|^\s*\n)(?:---|\+\+\+)([\s\S]*?\n)(?:---|\+\+\+)/;
-
-function frontmatterSpan(text: string): { start: number; end: number } | undefined {
-  const match = FRONTMATTER.exec(text);
-  if (!match) return undefined;
-  const delimiter = text.slice(match.index).trimStart().replace(/^﻿/, "").slice(0, 3);
-  const block = `${delimiter}${match[1]}${delimiter}`;
-  const start = text.indexOf(block);
-  return start === -1 ? undefined : { start, end: start + block.length };
-}
-
-export function blankFrontmatter(text: string): string {
-  const span = frontmatterSpan(text);
-  if (!span) return text;
-  return text.slice(0, span.start) + text.slice(span.start, span.end).replace(/[^\r\n]/g, " ") + text.slice(span.end);
 }
 
 const MAX_PREPARATIONS = 500;
